@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-01
+pr: 147
 depends: [opsbot-slack, slack-own-threads, slack-listen-channels]
 specs:
   - specs/skills/opsbot-slack.md
@@ -62,17 +64,35 @@ the screen; trust for a reaction or a `team_join` by context.
 
 ## Validation
 
-- [ ] `trustedList` and `settings` accept and refuse the right values.
-- [ ] `trustedWhy` gives each reason, and null for a one-to-one DM, an operator, the bot, a
+- [x] `trustedList` and `settings` accept and refuse the right values.
+- [x] `trustedWhy` gives each reason, and null for a one-to-one DM, an operator, the bot, a
       `team_join`, and a person with no tie to the operator or the bot.
-- [ ] A group DM thread reply in the bot's thread is kept; the bot's own group DM post is a root.
-- [ ] The running listener under `trusted` records a guest's mention in an operator's group DM
+- [x] A group DM thread reply in the bot's thread is kept; the bot's own group DM post is a root.
+- [x] The running listener under `trusted` records a guest's mention in an operator's group DM
       and reply in an operator's thread, marked; the same guest elsewhere and in a DM is dropped.
-- [ ] Under `operators` the same guest is dropped as before and no operator line is written;
+- [x] Under `operators` the same guest is dropped as before and no operator line is written;
       with `report_dropped` the mention is one ids-only line, with no reaction and no nudge.
-- [ ] The reader marks a trusted item and prints a dropped mention without its text.
-- [ ] Through `opsbot-core check`, a gate word from a trusted person is flagged
+- [x] The reader marks a trusted item and prints a dropped mention without its text.
+- [x] Through `opsbot-core check`, a gate word from a trusted person is flagged
       `present, does not count: not from an operator`; an operator's is `present`.
-- [ ] An intercept rule never takes a trusted item.
-- [ ] `status` rows for `listen_to: "trusted"`, `trusted` and `report_dropped`.
-- [ ] `bun test`, `bun run type-check` and `bun run check` pass.
+- [x] An intercept rule never takes a trusted item.
+- [x] `status` rows for `listen_to: "trusted"`, `trusted` and `report_dropped`.
+- [x] `bun test`, `bun run type-check` and `bun run check` pass.
+
+## Notes
+
+- Context trust reaches a thread in a channel and a whole conversation only in a group DM. One
+  operator mention in a channel must not open the channel to everyone.
+- An operator group DM is known from the operator's own posts there, kept as lines in the
+  existing own-threads file, not from a member lookup. `rootIsMine()` ignores those lines.
+- `report_dropped` is opt-in, so existing `operators` configs record nothing new.
+- The group DM fix in `isChannel()` applies in every mode: a reply without a mention in a group
+  DM thread the bot started or was mentioned in is now kept.
+- Not verified without a live Slack connection: whether an `app_mention` in a thread carries
+  `parent_user_id`, and the exact event shapes in a group DM.
+
+## Follow-ups
+
+- Tracked as: the cherry-pick of this PR onto `develop`, as #146 did for #143.
+- Tracked as: PR #147 body, "Not in this PR": top-level unaddressed group DM messages, a member
+  lookup for group DMs, and screen classes for `trusted`.
