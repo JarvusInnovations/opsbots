@@ -93,7 +93,7 @@ follows in a thread.
 
 ## A bot that answers only you (optional)
 
-An assistant-style bot works for one person. Three settings in `streams.slack` make it one,
+An assistant-style bot works for one person. These settings in `streams.slack` make it one,
 each off by default:
 
 - `"listen_to": "operators"` with your user id in `operators`: the bot hears only you. Anyone
@@ -101,6 +101,12 @@ each off by default:
   To let your team reach it in a few project channels while DMs stay yours alone, list those
   channel ids in `"listen_channels"`: there, anyone's @mention of the bot, or reply in its
   thread, is heard like yours, and the bot is told the person is not you.
+- `"listen_to": "trusted"` is the middle setting. The bot hears you, and also a colleague you
+  bring in: in a group DM you post in, or in a thread you or the bot started, or where you
+  @mentioned the bot. People you list by user id in `"trusted"` are heard anywhere. The bot is
+  told each time that the person is not you, and their words can never give the gate word.
+- `"report_dropped": true`: when the bot drops someone's @mention, it still learns that it
+  happened (where, when and who, never the words), so it can tell you.
 - `"files": { "save": true }`: files you send it (images, PDFs and text, up to 25 MB) are saved
   under `.scratch/slack-files/` in its checkout, where the bot can open them. The `files:read`
   scope in the manifest already covers this.
