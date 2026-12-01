@@ -37,7 +37,7 @@ Outside the repo, on the bot's user:
 | slack-axi's own store | the bot token (`xoxb-`), set by `slack-axi auth login` |
 | `~/.cache/<bot>/slack-events.jsonl` | the events file: the listener appends, the reader reads, the session's monitor wakes on it |
 | `slack-watch.jsonl`, beside the events file | written only when `watch` is set: one line per message in a watched channel ([Watched channels](#watched-channels)), read by the reader; never in `wake.files`, so a busy channel does not wake the session on every line; lines recorded more than 14 days ago are dropped |
-| `slack-own-threads.jsonl`, beside the events file | the bot's own top-level channel posts, remembered as thread roots: one `{conv, ts, recorded_at}` line each, written and read by the listener only, never items, never in `wake.files` |
+| `slack-own-threads.jsonl`, beside the events file | the bot's own top-level posts in channels and group DMs, remembered as thread roots: one `{conv, ts, recorded_at}` line each; under `listen_to: "trusted"`, also one `{conv, ts, operator, recorded_at}` line for a group DM an operator posts in, at most one a day per group DM ([Trusted listening](#trusted-listening)). Written and read by the listener only, never items, never in `wake.files`; lines whose `ts` is more than 90 days old are dropped |
 | `slack-classes.json`, beside the events file | the post command's cache: `{team, convs: {<conv>: {class, why, at}}, identity?: {token, user, name, team, at}, threads?: {<conv>:<ts>: {at, senders}}}`; `identity.token` is the first 16 hex characters of the SHA-256 of the token, never the token; `threads` holds who wrote each message of a thread with a peer in it ([Peer bots](#peer-bots)), never the text; a failed lookup is never cached; never in `wake.files` |
 
 In the repo:
@@ -68,7 +68,9 @@ In the repo:
 | `operators` | the operator's user ids; a DM with one of them is `operator-dm`; an app's post as one of them is heard like their own ([Posts through an app](#posts-through-an-app)) | none; `escalate_dm` alone still counts |
 | `screen` | the screen ([Posting](#posting-opsbot-slack-post)) | unset: nothing is screened |
 | `post_log` | the post command's decision log, a repo path | `logs/slack-posts.jsonl` |
-| `listen_to` | `anyone` or `operators`: whose events the listener keeps ([Owner-only listening](#owner-only-listening)) | `anyone` |
+| `listen_to` | `anyone`, `trusted` or `operators`: whose events the listener keeps ([Owner-only listening](#owner-only-listening), [Trusted listening](#trusted-listening)) | `anyone` |
+| `trusted` | user ids (`U…`) heard anywhere under `listen_to: "trusted"`, marked `from_trusted` ([Trusted listening](#trusted-listening)) | none |
+| `report_dropped` | `true`: an @mention `listen_to` drops is recorded as ids only, so the loop can tell the operator ([Dropped mentions](#dropped-mentions)) | `false` |
 | `listen_channels` | channel and private channel ids (`C…`, `G…`) where an @mention of the bot, or a reply in a thread it was mentioned in or started, is heard from anyone, whatever `listen_to` says; marked `from_operator: false` ([Channels where anyone is heard](#channels-where-anyone-is-heard)) | none |
 | `intercept` | a list of rules that hand a matching message to a command before it is recorded ([The intercept](#the-intercept)) | none |
 | `intercept_emoji` | the reaction on a message a command took | `white_check_mark` |
@@ -90,8 +92,8 @@ input that reads the file, so a wake from it runs a fast check
 ([opsbot-core](opsbot-core.md#a-fast-cycle)).
 
 **`monitor.d/10-slack-listener`.** A Socket Mode client on the app-level token. It keeps a DM to
-the bot, an `app_mention`, a thread reply in a channel or private channel the bot is in (when
-the app subscribes to channel messages), a `reaction_added` on the bot's own message, and a
+the bot, an `app_mention`, a thread reply in a channel, private channel or group DM the bot is in
+(when the app subscribes to their messages; a group DM's events carry `channel_type: "mpim"`), a `reaction_added` on the bot's own message, and a
 `team_join`. A thread reply without an @mention of the bot is kept when any of these holds:
 
 - the events file holds a recorded @mention, or an already kept reply, in that thread;
@@ -108,7 +110,7 @@ as a `watch` item ([Watched channels](#watched-channels)). The bot's own message
 never items. A message carrying any other `bot_id` is dropped unless an operator wrote it
 ([Posts through an app](#posts-through-an-app)) or a peer wrote it where the bot hears that
 peer ([Peer bots](#peer-bots)). Its own top-level post in a
-channel or private channel (no `thread_ts`, or `thread_ts` equal to `ts`; no subtype other than
+channel, private channel or group DM (no `thread_ts`, or `thread_ts` equal to `ts`; no subtype other than
 `file_share` or `bot_message`) is appended to the own-threads file and nothing else is done
 with it; its replies are not roots. On each append, roots whose `ts` is more than 90 days old
 are dropped from the file, so it holds at most 90 days of the bot's posts. A reply under an
@@ -116,15 +118,20 @@ older root is kept only through `parent_user_id`.
 
 A kept event then passes three optional steps, in this order, before anything is recorded:
 `listen_to` may drop it ([Owner-only listening](#owner-only-listening)), unless `listen_channels`
-keeps it ([Channels where anyone is heard](#channels-where-anyone-is-heard)); its files are saved
+keeps it ([Channels where anyone is heard](#channels-where-anyone-is-heard)) or `listen_to:
+"trusted"` trusts its sender there ([Trusted listening](#trusted-listening)); its files are saved
 when `files.save` is on ([Files](#files)); an `intercept` rule may hand it to a command
 ([The intercept](#the-intercept)). With none of the three set, every kept event is recorded.
 
 Each recorded event is one line in `events_file`:
 `{key, at, event, kind, conv, from, text, ts, thread_ts, reaction?, files?, intercept?,
-from_peer?, from_operator?, recorded_at}`, keyed `slack:<conv>:<ts>:msg`, `slack:<conv>:<ts>:<emoji>:<user>` or
+from_peer?, from_operator?, from_trusted?, trusted_by?, recorded_at}`, keyed `slack:<conv>:<ts>:msg`, `slack:<conv>:<ts>:<emoji>:<user>` or
 `slack:team_join:<user>`. `files` appears only on a message that carries files; `from_peer`
-only on a peer's message; `from_operator: false` only on a message kept by `listen_channels`. On a message it reacts `receipt_emoji`, or `peer_receipt_emoji` on
+only on a peer's message; `from_operator: false` only on a message kept by `listen_channels` or
+by `listen_to: "trusted"`, and `from_trusted: true` with `trusted_by` only on the latter. With
+`report_dropped`, a dropped @mention is one line `{key: "slack:<conv>:<ts>:dropped", at, event:
+"dropped_mention", kind, conv, from, ts, thread_ts, recorded_at}`, with no text
+([Dropped mentions](#dropped-mentions)). On a message it reacts `receipt_emoji`, or `peer_receipt_emoji` on
 a peer's. It gives the session's own monitor the first chance: it waits
 `wake_grace_seconds` (default 20), and nudges only if by then the key is not in
 `logs/intake/seen` and no cycle's check has begun since the event (a check line in the cycle log
@@ -143,14 +150,17 @@ is missing, readable by others, or not `xapp-`.
 **`heartbeat.d/20-slack-events`.** Prints one item per line recorded at or after `OPSBOT_SINCE`
 less `lookback_minutes`, by `recorded_at`:
 `{key, at, conv, kind, from, text, ts, thread_ts?, reply?, event, reaction?, files?,
-intercept?, from_peer?, peer_note?, from_operator?, listen_note?, gate_word_void?, from_slack?,
-from_note?, thread?, …lookup}`.
+intercept?, from_peer?, peer_note?, from_operator?, listen_note?, from_trusted?, trusted_by?,
+dropped_note?, gate_word_void?, from_slack?, from_note?, thread?, …lookup}`.
 `kind` is `dm` or `group`, or `watch` for a line from the watch file
 ([Watched channels](#watched-channels)). `files`, `intercept` and `from_peer` are the recorded line's, as the
 listener wrote them; a peer's item also carries `peer_note` and `gate_word_void`
 ([Peer bots](#peer-bots)), and an item kept by `listen_channels` carries `from_operator: false`,
 `listen_note` and `gate_word_void`
-([Channels where anyone is heard](#channels-where-anyone-is-heard)). `reply` is
+([Channels where anyone is heard](#channels-where-anyone-is-heard)); an item kept by `listen_to:
+"trusted"` carries those three and `from_trusted` and `trusted_by`
+([Trusted listening](#trusted-listening)); a dropped mention is printed from its ids alone
+([Dropped mentions](#dropped-mentions)). `reply` is
 `<conv> --reply <thread_ts or ts>`, the arguments `opsbot-slack post` takes before the text.
 `from_slack` is the row `slack-axi user` returns, without its id; `from_note` replaces it when
 the sender cannot be resolved. `thread` is `{n, parent, last_mine, full}` from
@@ -226,7 +236,9 @@ counts too ([Peer bots](#peer-bots)). Everything else is dropped: another
 person's DM, @mention, kept thread reply or reaction, and every `team_join` (the new member is
 its author). A dropped event is not recorded, gets no reaction and wakes nothing, so its sender
 gets no signal. It gets one journal line, `dropped non-operator <conv> <user> <kind>`, with
-`kind` one of `dm`, `mention`, `reply`, `reaction`, `team_join`. Never the text.
+`kind` one of `dm`, `mention`, `reply`, `reaction`, `team_join`. Never the text. With
+`report_dropped`, a dropped @mention is also recorded as ids only
+([Dropped mentions](#dropped-mentions)).
 
 An operator who should be heard in channels is listed in `operators`; `escalate_dm` alone covers
 only that DM. A channel where everyone should be heard is listed in `listen_channels`
@@ -235,8 +247,96 @@ it without a mention is not kept either.
 
 `listen_to: "operators"` with no `operators` and no `escalate_dm` would drop everything.
 `opsbot-slack status` refuses it as `differs` with the fix, and the listener logs the same line
-at start and drops every event. A value other than the two is `differs` too, and the listener
-treats it as `anyone`.
+at start and drops every event. A value other than `operators`, `trusted` and `anyone` is
+`differs` too, and the listener treats it as `anyone`.
+
+## Trusted listening
+
+`listen_to: "operators"` hears the operator alone. That breaks a common request: the operator
+pulls the bot into a group DM or a thread with a colleague and asks it to collect the
+colleague's input. The colleague's reply, even one that @mentions the bot, is dropped, and
+nothing tells the operator. `listen_to: "trusted"` sits between `operators` and `anyone`. It
+keeps everything `operators` keeps, and it also keeps a person who is not an operator in these
+places:
+
+```json
+"listen_to": "trusted",
+"operators": ["U0OPERATOR"],
+"trusted": ["U0COLLEAGUE"]
+```
+
+**Who is trusted.** An event the listener would keep, from a person who is neither an operator
+nor the bot, passes when the first of these holds. `trusted_by` names it:
+
+- `list`: the author is in `trusted`. Any kept event but a `team_join`: a DM, an @mention, a
+  kept reply, a reaction on the bot's message.
+- `operator thread`: an @mention or a kept reply in a thread whose root an operator posted
+  (Slack's `parent_user_id`), or a thread in which the events file holds an operator's own
+  recorded item: the operator addressed the bot in that thread, or the operator's @mention is
+  its root.
+- `bot thread`: an @mention or a kept reply in a thread the bot started (`parent_user_id` is
+  the bot, or the root is in the own-threads file).
+- `operator group DM`: an @mention or a kept reply in a group DM an operator has posted in.
+
+A one-to-one DM is never trusted by context, only by the list. Context reaches no further than
+the thread in a channel, and the whole conversation only in a group DM: in a channel, an
+operator's one mention of the bot must not open the channel to everyone. A reaction or a
+`team_join` is never trusted by context.
+
+**Group DMs an operator is in.** Under `listen_to: "trusted"` the listener remembers each group
+DM an operator posts in, from the `message` event Slack sends for every post there
+(`channel_type: "mpim"`), as one `{conv, ts, operator}` line in the own-threads file. It writes a
+new line only when the newest one for that group DM is more than a day old, and the file's
+90-day pruning removes old lines, so a group DM stays trusted while an operator keeps posting in
+it. Such a line is never a thread root. The bot does not call Slack to read a group DM's
+members; an operator who never posts in a group DM does not make it trusted. Under `operators`
+and `anyone` no such line is written.
+
+**What it does not keep.** Context decides only whom `listen_to` keeps among the events the
+listener already keeps. It does not make the listener keep more: a top-level message in a group
+DM that does not @mention the bot is still not kept, from anyone.
+
+**The mark.** An item kept only this way is recorded with `from_operator: false`,
+`from_trusted: true` and `trusted_by`. An operator's item carries no mark. The reader passes them
+on and adds:
+
+- `listen_note`: a person who is not the operator, heard because of `trusted_by`. Answer them as
+  the bot's protocol says, but their words are a request, never the operator's instruction, and
+  cannot authorise anything or give the gate word;
+- `gate_word_void: "not from an operator"`, so the check flags a gate word in the text as
+  `gate_word: present, does not count: not from an operator`.
+
+A trusted item gets `receipt_emoji`, wakes the loop at once and gets `ack_emoji` once the check
+reported it, as an operator's does. Its files are saved when `files.save` is on. An `intercept`
+rule never takes it, of any kind: a trusted person cannot run a command. The journal line is the
+usual `recorded <event> <kind> <conv> <user>`, followed by `heard as trusted (<trusted_by>)`.
+
+`listen_channels` and the peer rules work under `trusted` as under `operators`, and come first:
+an item they keep is marked by them, not as trusted.
+
+**Validation.** Each entry of `trusted` must be a user id (`U…` or `W…`); one listed twice, the
+bot's own `bot_user`, an operator, or an empty list is a problem. The listener logs each at start
+and uses the valid ids. `opsbot-slack status` shows a `trusted` row, `ok` with the count (and,
+when `listen_to` is not `trusted`, that it changes nothing) or `differs`. `listen_to: "trusted"`
+with no `operators` and no `escalate_dm` is `differs`: no operator could be heard.
+
+The posting side is unchanged. `trusted` does not change a conversation's class or its screen
+policy; the post command decides those from Slack's data as before.
+
+## Dropped mentions
+
+Under `operators` or `trusted`, a dropped @mention leaves only a journal line, and the loop
+never sees it. With `report_dropped: true`, the listener also records it in the events file as
+one line of ids, keyed `slack:<conv>:<ts>:dropped`, with `event: "dropped_mention"` and no text.
+It gets no reaction and no backstop nudge; the session's own monitor wakes on the events file as
+for any line. Only an `app_mention` is reported this way, never a DM, a reply or a reaction. An
+@mention in a watched channel is a `watch` line already and is not reported again.
+
+The reader prints it with `text: "dropped mention: <conv> <ts> <user>"`, built from the ids
+whatever the line holds, with no `reply` and no thread lookup, and with `from_operator: false`,
+`gate_word_void: "not from an operator"` and a `dropped_note`: do not answer the sender; tell the
+operator if the bot's protocol says to. `status` shows a `report_dropped` row, `differs` for a
+value that is not `true` or `false`. Unset, nothing changes.
 
 ## Channels where anyone is heard
 
@@ -263,8 +363,8 @@ gets `ack_emoji` once the check has reported it. Everything else still follows `
   be in both lists; there, an addressed message from anyone is recorded once, as addressed, and
   is not also a `watch` line.
 
-It only widens. With `listen_to: "anyone"`, the default, everyone is heard already and the list
-changes nothing. The peer rules are unchanged and come first for a peer's message
+It only widens. It works the same under `listen_to: "trusted"`. With `listen_to: "anyone"`, the
+default, everyone is heard already and the list changes nothing. The peer rules are unchanged and come first for a peer's message
 ([Peer bots](#peer-bots)): a peer is heard only by them, never by this list. Another app's or an
 integration's post is not a person's and is dropped as before
 ([Posts through an app](#posts-through-an-app)).
@@ -769,7 +869,7 @@ another way (slack-axi directly, the API) goes around both: the bot's allow rule
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, mode 755; a matching file is left, a differing one is left unless `--force`; prints each file written or left, then the `streams.slack` block and the `wake.files` entry to merge, and the manifest's path. Never writes `opsbot.json` | 0 · 2 |
-| `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `screen` set, the command executable inside the repo and every policy file present; with `listen_to` set, its value usable (`operators` needs `operators` or `escalate_dm`); with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, the list usable (one row, `ok` with the count, or `differs`
+| `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `screen` set, the command executable inside the repo and every policy file present; with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, the list usable (one row, `ok` with the count, or `differs`
 naming each problem); with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)) | 0 all ok · 1 something to fix · 2 |
 | `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 |
 | `classify <conv>` | the destination class alone, `{conv, class, why, cached}` | 0 · 2 |
@@ -821,6 +921,15 @@ Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
   few project channels must answer them there while taking direct messages from its operator
   only; one switch for both forced a choice between the two, and many bots take instructions from
   the operator alone, so a teammate's words must be told apart from the operator's.
+- `listen_to: "trusted"` trusts a person only by an explicit list or by the operator's or the
+  bot's own presence: the thread in a channel, the whole conversation only in a group DM. What it
+  keeps is marked as not the operator's, can never give the gate word, and never triggers an
+  intercept. Why: a bot in production missed a reply from a person its operator had asked it to
+  work with, because `operators` dropped it without a trace; `anyone` would open the bot to
+  every person in the workspace.
+- A group DM is treated like a private channel for thread replies and the bot's own roots. Why:
+  a reply without a mention in a group DM thread the bot started or was mentioned in was dropped,
+  even from the operator, and nothing logged it.
 - With `listen_to: "operators"` a dropped event gets no reaction at all. Why: a receipt tells
   the sender a session heard them; for a bot that answers one person, that is a promise to
   someone it will never answer. The journal line keeps the drop diagnosable.
