@@ -59,8 +59,11 @@ command's guard, which counts every post to a peer chat and may want the same ru
 - Other apps (`o`) are skipped when finding who the reply answers, as the turns rule already
   ignores them, so an app's message after a person's does not hide the person.
 - An exempt post does not read the post log, so an unreadable log does not refuse it.
+- Backported to `maint/0.16`, where the hourly count reads `post_log` in the working tree rather
+  than the log branch: the count skips `peer_exempt` lines the same way. A `post_log` that cannot
+  be read counts as zero there, as it did before, so the log-branch test that an unreadable log
+  does not refuse an exempt post is not carried over; the other seven tests are.
 
 ## Follow-ups
 
-- Backport to `maint/0.16` as its own PR.
 - The WhatsApp post command's guard counts every post to a peer chat and may want the same rule.
