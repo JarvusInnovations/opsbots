@@ -309,8 +309,12 @@ shared, tell the senders apart by the text.
   between holds a peer and `peer_turns` (6) messages from the bots, the post is refused, exit 6. A
   person's message, or an operator's, starts the count again. A draft that @mentions an operator
   gets through once per run, so you can ask in the same thread. Past `peer_posts_per_hour` (20)
-  posts to peers in one channel, counted from `post_log`, it refuses too. A peer thread it cannot
-  read is refused rather than guessed.
+  posts to peers in one channel, counted from `post_log`, it refuses too. A reply that answers a
+  person (the newest message in the thread that is not yours or another app's is a person's or an
+  operator's) and @mentions no peer is not a post to a peer: the hourly cap never refuses it and
+  never counts it, even when a peer spoke earlier in the thread; its log line says
+  `peer_exempt: "answers_person"`. @mention a peer in that reply and it counts again. A peer
+  thread it cannot read is refused rather than guessed.
 - Peers change no destination class: a bot of the workspace was already a full member.
 - `status` checks each peer (one equal to `bot_user` or an operator, with neither `user` nor
   `bot_id`, or with no channels, is refused) and that the bot is a member of each listed channel.
@@ -420,7 +424,7 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | `peers` | `[{name, user?, bot_id?, channels}]` (`user` or `bot_id` or both): other bots heard in their own channels (Peer bots, above) | none |
 | `peer_receipt_emoji` | the reaction on arrival of a peer's message | `robot_face` |
 | `peer_turns` | messages in a row between bots, no person between, before a post is refused | `6` |
-| `peer_posts_per_hour` | posts to peers in one channel in an hour before a post is refused | `20` |
+| `peer_posts_per_hour` | posts to peers in one channel in an hour before a post is refused; an answer to a person that @mentions no peer is not one | `20` |
 | `watch` | channel ids (`C…`, `G…`) where every message is recorded as a `watch` item to read (Watched channels, above) | none |
 | `watch_wake_seconds` | at most one wake per this many seconds for watched-only messages; `0` wakes on each (`status` says `differs` for anything but a whole number 0 or more) | `60` |
 
