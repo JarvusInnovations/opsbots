@@ -26,7 +26,9 @@
 // kept as text). With a peer in it, a run of peer_turns (6) messages from this bot and peers with
 // no person between is refused, and so is a post past peer_posts_per_hour (20) posts to peers in
 // that channel, counted from the decision log. A draft that @mentions an operator gets through
-// once per run, so the bot can ask its operator in the same thread.
+// once per run, so the bot can ask its operator in the same thread. A reply that answers a person
+// (the newest message that is not the bot's own or another app's is a person's) and @mentions no
+// peer is not a post to a peer: the hourly cap neither refuses nor counts it (peer_exempt).
 //
 // The destination class comes from `slack-axi audience <conv>` (slack-axi 1.6.0 or later), which
 // reads conversations.info, conversations.members and users.info with slack-axi's own token. The
@@ -459,13 +461,38 @@ function peerPostsLastHour(conv) {
   const since = Date.now() - 3600000;
   const lines = branchPostLines(since);
   if (lines === null) return null;
-  return lines.filter((l) => l.conv === conv && l.posted === true && l.peer && Date.parse(l.at) > since).length;
+  // A line with peer_exempt answered a person (see answersPerson); a line from before that field
+  // existed has none and counts as it always did.
+  return lines.filter((l) => l.conv === conv && l.posted === true && l.peer && !l.peer_exempt && Date.parse(l.at) > since).length;
+}
+
+/**
+ * Whether a reply answers a person: reading the thread back from its newest message, skipping
+ * the bot's own messages ("s", "sa") and other apps' ("o", which neither count nor reset in the
+ * turns rule either), the first message found is a person's ("h": no bot_id, or an operator
+ * through an app). A top-level post never answers a person; a thread whose newest such message
+ * is a peer's ("p:<name>") does not.
+ */
+function answersPerson(reply, senders) {
+  if (!reply) return false;
+  for (let i = senders.length - 1; i >= 0; i--) {
+    const k = senders[i];
+    if (k === "s" || k === "sa" || k === "o") continue;
+    return k === "h";
+  }
+  return false;
 }
 
 /**
  * The loop guard. null when the destination is not one of the peers' channels or the thread
- * involves no peer: posted as before. Otherwise {peer, kind} to post with, or {refuse} with
- * {peer_guard, error, next, peer?}.
+ * involves no peer: posted as before. Otherwise {peer, kind, exempt?} to post with, or {refuse}
+ * with {peer_guard, error, next, peer?}.
+ *
+ * The hourly cap is for posts to peers. A reply that answers a person (answersPerson) and whose
+ * draft @mentions no peer is not one, even in a thread a peer spoke in: the cap neither refuses
+ * nor counts it, and it is returned with exempt "answers_person" for the log's peer_exempt. A
+ * draft that @mentions a peer is a post to that peer even when a person spoke last: counted and
+ * refused at the cap. The turns rule applies to every post as before.
  */
 async function peerGuard(conv, reply, text) {
   if (!peers.length || !peers.some((p) => p.channels.includes(conv))) return null;
@@ -475,9 +502,10 @@ async function peerGuard(conv, reply, text) {
       return { refuse: { peer_guard: "unreadable", error: `could not read the thread to count turns between bots: ${e.message}; nothing posted`, next: "try again shortly, or ask the operator" } };
     }
   }
+  const mentioned = peers.filter((p) => p.user && mentions(text, p.user)).map((p) => p.name);
   const involved = [...new Set([
     ...senders.filter((k) => k.startsWith("p:")).map((k) => k.slice(2)),
-    ...peers.filter((p) => p.user && mentions(text, p.user)).map((p) => p.name),
+    ...mentioned,
   ])];
   if (!involved.length) return null;
   const peer = involved.join(",");
@@ -498,6 +526,7 @@ async function peerGuard(conv, reply, text) {
       next: askedInRun ? "you already asked the operator in this thread; wait for a person to answer there" : "post once in this thread with an @mention of an operator, or wait for a person to answer",
     } };
   }
+  if (!mentioned.length && answersPerson(reply, senders)) return { peer, kind: asks ? "sa" : "s", exempt: "answers_person" };
   const n = peerPostsLastHour(conv);
   if (n === null) {
     return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to peers in ${conv} in the last hour cannot be counted; ask the operator`, next: "run opsbot-core log read posts/slack to see why, or ask the operator" } };
@@ -670,6 +699,7 @@ async function cmdPost(args) {
     emit({ posted: false, conv, class: c.class, why: c.why, screen: "skipped", ...g }, EXIT.peerGuard);
   }
   if (guard) base.peer = guard.peer;
+  if (guard && guard.exempt) base.peer_exempt = guard.exempt;
 
   let screen;
   try { screen = screenFor(c.class); } catch (e) {
@@ -709,7 +739,7 @@ async function cmdPost(args) {
   }
   logDecision({ ...base, screen: verdict, posted: true, ...(sent.ts ? { ts: sent.ts } : {}) });
   if (guard && reply) rememberOwnPost(conv, reply, guard.kind);
-  emit({ posted: true, conv, ...(sent.ts ? { ts: sent.ts } : {}), class: c.class, why: c.why, screen: verdict, ...(guard ? { peer: guard.peer } : {}) }, EXIT.ok);
+  emit({ posted: true, conv, ...(sent.ts ? { ts: sent.ts } : {}), class: c.class, why: c.why, screen: verdict, ...(guard ? { peer: guard.peer } : {}), ...(guard && guard.exempt ? { peer_exempt: guard.exempt } : {}) }, EXIT.ok);
 }
 
 async function cmdClassify(args) {

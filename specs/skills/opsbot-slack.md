@@ -77,7 +77,7 @@ In the repo:
 | `peers` | other bots this bot hears, each only in its own channels ([Peer bots](#peer-bots)) | none: every other bot is dropped |
 | `peer_receipt_emoji` | the listener's reaction on arrival of a peer's message | `robot_face` |
 | `peer_turns` | the most messages in a row between bots, with no person between, before the post command refuses another | `6` |
-| `peer_posts_per_hour` | the most posts this bot makes to peers in one channel in an hour | `20` |
+| `peer_posts_per_hour` | the most posts this bot makes to peers in one channel in an hour; an answer to a person that @mentions no peer is not one | `20` |
 | `watch` | channel and private channel ids (`C…`, `G…`) where the listener records every message, by anyone, as a `watch` item to read ([Watched channels](#watched-channels)) | none |
 | `watch_wake_seconds` | at most one wake per this many seconds for messages that are only watched; `0` wakes on each. Addressed messages always wake at once | `60` |
 
@@ -363,14 +363,26 @@ through an app), or another app. Other apps neither count nor reset. Then:
   One way out: a draft that @mentions an operator is let through once per run, so the bot can ask
   its operator in the same thread. A second such draft in the same run is refused like any other.
 - **Hourly cap.** The bot's own posts that involved a peer, in that channel, in the last hour,
-  counted from the post log (`peer` set and `posted` true). At `peer_posts_per_hour` the post is
-  refused: `peer_guard: "hourly"`, `error: "<n> posts to peers in <conv> in the last hour; ask
-  the operator"`.
+  counted from the post log (`peer` set, `posted` true, and no `peer_exempt`). At
+  `peer_posts_per_hour` the post is refused: `peer_guard: "hourly"`, `error: "<n> posts to peers
+  in <conv> in the last hour; ask the operator"`.
+- **An answer to a person is not a post to a peer.** A post *answers a person* when it is a reply
+  and the newest message of the thread that is neither the bot's own nor another app's is a
+  person's (no `bot_id`, or an operator through an app). When a post answers a person and its
+  draft @mentions no peer, the hourly cap neither refuses it nor counts it, and the post log is
+  not read for it: its log line keeps `peer` (the thread still holds one) and adds
+  `peer_exempt: "answers_person"`, and the hourly count skips lines that carry `peer_exempt`. A
+  draft that @mentions a peer is a post to that peer even when a person spoke last: it is counted,
+  and refused at the cap, as before. The turns rule is unchanged (a person's message already ends
+  the run). A top-level post never answers a person, and a reply whose newest such message is a
+  peer's is guarded exactly as before. A log line written before this rule has no `peer_exempt`
+  and counts as it did.
 - **Unreadable.** When the thread cannot be read, a reply into a peer channel is refused, since
   the guard cannot tell: `peer_guard: "unreadable"`. A doubt fails closed, as with the class.
 
 A refusal posts nothing, exits 6, prints `{posted: false, conv, class, why, screen: "skipped",
-peer_guard, peer?, error, next}`, and logs one line. Both limits apply only when the thread
+peer_guard, peer?, error, next}`, and logs one line. A post the guard lets through prints `peer`
+when the thread involves one, and `peer_exempt` when it answers a person. Both limits apply only when the thread
 involves a peer; a thread with no peer in it, and any conversation outside the peers' channels,
 is posted as before, with no extra read. The thread's senders are cached in
 `slack-classes.json` for 20 seconds, and a post the command makes is added to the cached thread,
