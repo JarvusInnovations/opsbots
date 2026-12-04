@@ -845,6 +845,101 @@ describe("peer bots: the loop guard", () => {
     expect(blind.json.error).toContain("cannot be read");
     expect(posted(b)).toHaveLength(2);
   });
+
+  describe("an answer to a person is not a post to a peer", () => {
+    const recent = () => new Date(Date.now() - 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    /** k earlier posts to the peer in PCHAN, in the log format from before peer_exempt. */
+    let seq = 0;
+    const counted = (b: ReturnType<typeof bot>, k: number, extra: Record<string, unknown> = {}) =>
+      appendPosts(b, Array.from({ length: k }, () => ({ at: recent(), conv: PCHAN, class: "internal", posted: true, peer: "deskbot", draft_sha256: (++seq).toString(16).padStart(64, "0"), ...extra })));
+
+    test("a reply where a person spoke last, in a thread with a peer in it, posts at the hourly limit and is not counted", () => {
+      const b = bot({ ...PEERS, peer_posts_per_hour: 2 }, { fixture: thread("ann", "peer", "me", "peer", "ann"), audience });
+      counted(b, 2);
+      const r = b.run(["post", PCHAN, "--reply", ROOT, "yes, the batch went out at noon"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ posted: true, peer: "deskbot", peer_exempt: "answers_person" });
+      expect(b.log().at(-1)).toMatchObject({ conv: PCHAN, reply_to: ROOT, posted: true, peer: "deskbot", peer_exempt: "answers_person" });
+      // the bot's own posts after the person's message do not change who it is answering
+      const again = b.run(["post", PCHAN, "--reply", ROOT, "and the second one at two"]);
+      expect(again.json).toMatchObject({ posted: true, peer_exempt: "answers_person" });
+      expect(posted(b)).toHaveLength(2);
+      // neither counted: a post to the peer is still refused at 2, not 4
+      expect(b.run(["post", PCHAN, `<@${PEER}> can you take the next batch?`]).json).toMatchObject({ peer_guard: "hourly", error: `2 posts to peers in ${PCHAN} in the last hour; ask the operator` });
+    });
+
+    test("an operator's post through an app is a person; another app after the person changes nothing", () => {
+      const oper = bot({ ...PEERS, peer_posts_per_hour: 1 }, { fixture: thread("peer", "me", "oper-app"), audience });
+      counted(oper, 1);
+      expect(oper.run(["post", PCHAN, "--reply", ROOT, "x"]).json).toMatchObject({ posted: true, peer_exempt: "answers_person" });
+      const other = bot({ ...PEERS, peer_posts_per_hour: 1 }, { fixture: thread("peer", "ann", "other", "me"), audience });
+      counted(other, 1);
+      expect(other.run(["post", PCHAN, "--reply", ROOT, "x"]).json).toMatchObject({ posted: true, peer_exempt: "answers_person" });
+    });
+
+    test("an answer to a person does not need the post log: one it cannot read does not refuse it", () => {
+      const b = bot({ ...PEERS, peer_posts_per_hour: 2 }, { fixture: thread("peer", "ann"), audience });
+      const broken = join(b.dir, "broken-gitsheets");
+      writeFileSync(broken, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const r = b.run(["post", PCHAN, "--reply", ROOT, "x"], { env: { OPSBOT_GITSHEETS_AXI: broken } });
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ posted: true, peer_exempt: "answers_person" });
+    });
+
+    test("a reply where a peer spoke last is counted and refused at the limit, as before", () => {
+      const at = bot({ ...PEERS, peer_posts_per_hour: 2 }, { fixture: thread("ann", "peer", "me", "peer"), audience });
+      counted(at, 2);
+      const no = at.run(["post", PCHAN, "--reply", ROOT, "x"]);
+      expect(no.code).toBe(6);
+      expect(no.json).toMatchObject({ peer_guard: "hourly", peer: "deskbot", error: `2 posts to peers in ${PCHAN} in the last hour; ask the operator` });
+      const under = bot({ ...PEERS, peer_posts_per_hour: 3 }, { fixture: thread("ann", "peer", "me", "peer"), audience });
+      counted(under, 2);
+      const ok = under.run(["post", PCHAN, "--reply", ROOT, "x"]);
+      expect(ok.json).toMatchObject({ posted: true, peer: "deskbot" });
+      expect(ok.json).not.toHaveProperty("peer_exempt");
+      expect(under.log().at(-1)).not.toHaveProperty("peer_exempt");
+      expect(under.run(["post", PCHAN, "--reply", ROOT, "y"]).json).toMatchObject({ peer_guard: "hourly", error: `3 posts to peers in ${PCHAN} in the last hour; ask the operator` });
+    });
+
+    test("a top-level post that @mentions a peer is counted and refused at the limit, as before", () => {
+      const b = bot({ ...PEERS, peer_posts_per_hour: 3 }, { audience });
+      counted(b, 2);
+      const ok = b.run(["post", PCHAN, `<@${PEER}> can you take the batch?`]);
+      expect(ok.json).toMatchObject({ posted: true, peer: "deskbot" });
+      expect(ok.json).not.toHaveProperty("peer_exempt");
+      expect(b.run(["post", PCHAN, `<@${PEER}> and the next?`]).json).toMatchObject({ peer_guard: "hourly", error: `3 posts to peers in ${PCHAN} in the last hour; ask the operator` });
+    });
+
+    test("the turns rule is unchanged: a run of bot turns is refused, a person resets it, even with the hourly count at the limit", () => {
+      const run = bot({ ...PEERS, peer_posts_per_hour: 1 }, { fixture: thread("ann", "peer", "me", "peer", "me", "peer", "me"), audience });
+      expect(run.run(["post", PCHAN, "--reply", ROOT, "x"]).json).toMatchObject({ peer_guard: "turns", error: "6 turns between bots with no person; ask the operator" });
+      const reset = bot({ ...PEERS, peer_posts_per_hour: 1 }, { fixture: thread("peer", "me", "peer", "me", "peer", "me", "ann"), audience });
+      counted(reset, 1);
+      expect(reset.run(["post", PCHAN, "--reply", ROOT, "x"]).json).toMatchObject({ posted: true, peer_exempt: "answers_person" });
+    });
+
+    test("a reply that answers a person but @mentions a peer is a post to that peer: counted, and refused at the limit", () => {
+      const at = bot({ ...PEERS, peer_posts_per_hour: 2 }, { fixture: thread("peer", "ann"), audience });
+      counted(at, 2);
+      expect(at.run(["post", PCHAN, "--reply", ROOT, `<@${PEER}> can you answer her?`]).json).toMatchObject({ peer_guard: "hourly", peer: "deskbot" });
+      const under = bot({ ...PEERS, peer_posts_per_hour: 3 }, { fixture: thread("peer", "ann"), audience });
+      counted(under, 2);
+      const ok = under.run(["post", PCHAN, "--reply", ROOT, `<@${PEER}> can you answer her?`]);
+      expect(ok.json).toMatchObject({ posted: true, peer: "deskbot" });
+      expect(ok.json).not.toHaveProperty("peer_exempt");
+      // counted: the plain answer that follows still posts (exempt), a second ask of the peer does not
+      expect(under.run(["post", PCHAN, "--reply", ROOT, "asked them"]).json).toMatchObject({ posted: true, peer_exempt: "answers_person" });
+      expect(under.run(["post", PCHAN, "--reply", ROOT, `<@${PEER}> and?`]).json).toMatchObject({ peer_guard: "hourly", error: `3 posts to peers in ${PCHAN} in the last hour; ask the operator` });
+    });
+
+    test("log lines without peer_exempt count as before; lines with it do not", () => {
+      const b = bot({ ...PEERS, peer_posts_per_hour: 3 }, { audience });
+      counted(b, 2);
+      counted(b, 3, { peer_exempt: "answers_person" });
+      expect(b.run(["post", PCHAN, `<@${PEER}> one`]).code).toBe(0);
+      expect(b.run(["post", PCHAN, `<@${PEER}> two`]).json).toMatchObject({ peer_guard: "hourly", error: `3 posts to peers in ${PCHAN} in the last hour; ask the operator` });
+    });
+  });
 });
 
 describe("the decision log is the posts/slack sheet of the log branch", () => {
@@ -879,5 +974,36 @@ describe("the decision log is the posts/slack sheet of the log branch", () => {
     expect(r.json).toMatchObject({ posted: true });
     expect(r.err).toContain("warning: could not write the post log on the log branch");
     expect(posted(b)).toHaveLength(1);
+  });
+});
+
+describe("status: watched channels", () => {
+  const WCH = "C0WATCH001";
+  const WOUT = "C0WATCH002";
+  const audience = {
+    ...AUDIENCE,
+    [WCH]: report({ id: WCH, name: "#proj", kind: "channel" }, [bot_, [ANN, "full", ""]]),
+    [WOUT]: report({ id: WOUT, name: "#proj-two", kind: "channel", is_member: false }, [[ANN, "full", ""]]),
+  };
+
+  test("one ok row when the bot is in every watched channel", () => {
+    const r = bot({ watch: [WCH] }, { audience }).run(["status"]);
+    expect(r.out).toMatch(new RegExp(`^ok\\s+watch\\s+1 channel: ${WCH}; every message recorded`, "m"));
+    expect(r.out).toMatch(new RegExp(`^ok\\s+watch-channels\\s+a member of all 1: ${WCH}`, "m"));
+    expect(r.out).not.toMatch(/^\S+\s+watch-channel\s/m);
+  });
+
+  test("a row per channel the bot is not in, or could not tell, with the fix", () => {
+    const r = bot({ watch: [WCH, WOUT, MISSING] }, { audience }).run(["status"]);
+    expect(r.out).toMatch(new RegExp(`^differs\\s+watch-channel\\s+${WOUT} not a member: Slack delivers nothing from it`, "m"));
+    expect(r.out).toMatch(new RegExp(`^\\s+fix: invite the bot to ${WOUT}`, "m"));
+    expect(r.out).toMatch(new RegExp(`^missing\\s+watch-channel\\s+${MISSING} could not tell`, "m"));
+    expect(r.out).not.toMatch(/^ok\s+watch-channels/m);
+    expect(r.code).toBe(1);
+  });
+
+  test("a bad list is differs; no watch means no watch rows", () => {
+    expect(bot({ watch: [DMANN] }, { audience }).run(["status"]).out).toMatch(/^differs\s+watch\s+not a channel id/m);
+    expect(bot({}, { audience }).run(["status"]).out).not.toMatch(/watch/);
   });
 });
