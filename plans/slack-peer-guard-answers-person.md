@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-04
+pr: 148
 depends: [slack-peers, slack-peer-bot-id]
 specs:
   - specs/skills/opsbot-slack.md
@@ -41,11 +43,24 @@ command's guard, which counts every post to a peer chat and may want the same ru
 
 ## Validation
 
-- [ ] A reply where a person spoke last, in a thread holding a peer, posts at the hourly limit,
+- [x] A reply where a person spoke last, in a thread holding a peer, posts at the hourly limit,
       is logged with `peer` and `peer_exempt`, and is not counted by the next post.
-- [ ] A reply where a peer spoke last is counted and refused at the limit.
-- [ ] A top-level post that @mentions a peer is counted and refused at the limit.
-- [ ] The turns rule still refuses a run of bot turns and still resets after a person.
-- [ ] A reply that answers a person but @mentions a peer is counted and refused at the limit.
-- [ ] Log lines without `peer_exempt` count as before.
-- [ ] `bun run type-check`, `bun run check` and `bun test` pass.
+- [x] A reply where a peer spoke last is counted and refused at the limit.
+- [x] A top-level post that @mentions a peer is counted and refused at the limit.
+- [x] The turns rule still refuses a run of bot turns and still resets after a person.
+- [x] A reply that answers a person but @mentions a peer is counted and refused at the limit.
+- [x] Log lines without `peer_exempt` count as before.
+- [x] `bun run type-check`, `bun run check` and `bun test` pass.
+
+## Notes
+
+- Reproduced first: on the old post command, 6 of the 8 new tests fail. The two that pass cover
+  behavior that should not change (a peer spoke last; a top-level post to a peer).
+- Other apps (`o`) are skipped when finding who the reply answers, as the turns rule already
+  ignores them, so an app's message after a person's does not hide the person.
+- An exempt post does not read the post log, so an unreadable log does not refuse it.
+
+## Follow-ups
+
+- Backport to `maint/0.16` as its own PR.
+- The WhatsApp post command's guard counts every post to a peer chat and may want the same rule.
