@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-06
+pr: 150
 depends: [slack-listen-trusted, slack-peer-guard-answers-person]
 specs:
   - specs/skills/opsbot-slack.md
@@ -38,12 +40,18 @@ these through the log branch.
 
 ## Validation
 
-- [ ] Every commit on `maint/0.16` since the merge base is either present on `develop` by
+- [x] Every commit on `maint/0.16` since the merge base is either present on `develop` by
       content or ported here.
-- [ ] `listen_to: "trusted"`, `trusted`, `report_dropped` and group DM threads behave on
+- [x] `listen_to: "trusted"`, `trusted`, `report_dropped` and group DM threads behave on
       `develop` as on `maint/0.16`: the ported tests pass.
-- [ ] `bun run type-check`, `bun run check` and the slack test files pass.
+- [x] `bun run type-check`, `bun run check` and the slack test files pass.
 
 ## Notes
+
+- 40 non-merge commits since the merge base. All but #147 (slack-listen-trusted) were already
+  on `develop` by content; their remaining differences are log-branch wording.
+- #147 was ported whole. Its one `opsbot-core check` test hid gitsheets-axi from PATH, which
+  the log branch needs; it now uses `coreForScripts` like the other skill tests.
+- The peer-guard plan's backport note came across from #149.
 
 ## Follow-ups
