@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { encode } from "@toon-format/toon";
 import { OLD_SEEN } from "../src/opsbot-core/legacy";
-import { BASE_SETTINGS, cli, git, makeBot } from "./helpers";
+import { BASE_SETTINGS, cli, coreForScripts, git, makeBot } from "./helpers";
 
 const SKILL = resolve(import.meta.dir, "..", "skills", "opsbot-slack");
 const LISTENER = join(SKILL, "templates/monitor.d/10-slack-listener");
@@ -2216,7 +2216,9 @@ describe("listen_to trusted: people the operator brought in", () => {
       git(bot.root, "add", "-A");
       git(bot.root, "commit", "-q", "-m", "init");
       const bin = standIn(dir);
-      const r = cli(bot, ["check"], { now: "2026-03-02T15:10:00Z", env: { PATH: `${bin}:/usr/bin:/bin`, OPSBOT_SLACK_AXI: join(bin, "slack-axi") } });
+      // the check writes the log branch through the real gitsheets-axi
+      const core = coreForScripts(dir);
+      const r = cli(bot, ["check"], { now: "2026-03-02T15:10:00Z", env: { PATH: `${bin}:${core.path}:/usr/bin:/bin`, OPSBOT_SLACK_AXI: join(bin, "slack-axi"), ...core.env } });
       expect(r.code).toBe(10);
       expect(r.out).toContain('gate_word: "present, does not count: not from an operator"');
       expect(r.out.match(/gate_word: present$/gm) ?? []).toHaveLength(1);
