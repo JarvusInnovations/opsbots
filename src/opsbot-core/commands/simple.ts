@@ -205,6 +205,11 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
           if (p) problems.push(p);
         }
       }
+      // idle compaction is always off for a bot: start passes idleCompaction false; a repo file
+      // that turns it on says the opposite of what runs
+      if (cs && cs.idleCompaction !== undefined && cs.idleCompaction !== false) {
+        problems.push(`.claude/settings.json sets idleCompaction ${JSON.stringify(cs.idleCompaction)}; a bot is never compacted for being idle (start passes idleCompaction false), so remove it or set it to false`);
+      }
       if (cs && cs.autoCompactWindow !== undefined && String(cs.autoCompactWindow) !== String(loop.autocompact ?? "")) {
         problems.push(
           `.claude/settings.json sets autoCompactWindow ${JSON.stringify(cs.autoCompactWindow)} but loop.autocompact is ${JSON.stringify(loop.autocompact ?? null)}; set it in one place`,

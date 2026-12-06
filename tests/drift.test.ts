@@ -16,20 +16,30 @@ const disp = withDefaults({ ...base, loop: { prompt: "p", mode: "dispatcher" } }
 describe("session drift", () => {
   test("nothing outside a session; nothing when the window and the model match the mode", () => {
     expect(sessionDrift(strat, {}, "claude-opus-5-5")).toEqual([]);
-    expect(sessionDrift(strat, { CLAUDECODE: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "750000" }, "claude-fable-5-2")).toEqual([]);
-    expect(sessionDrift(disp, { CLAUDECODE: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300k" }, "claude-opus-5-5")).toEqual([]);
-    expect(sessionDrift(disp, { CLAUDECODE: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" }, null)).toEqual([]);
+    const off = { CLAUDECODE: "1", OPSBOT_IDLE_COMPACTION: "off" };
+    expect(sessionDrift(strat, { ...off, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "750000" }, "claude-fable-5-2")).toEqual([]);
+    expect(sessionDrift(disp, { ...off, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300k" }, "claude-opus-5-5")).toEqual([]);
+    expect(sessionDrift(disp, { ...off, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" }, null)).toEqual([]);
   });
 
   test("a missing or different window and a model of another class are each named", () => {
-    const none = sessionDrift(strat, { CLAUDECODE: "1" }, "claude-fable-5-2");
+    const none = sessionDrift(strat, { CLAUDECODE: "1", OPSBOT_IDLE_COMPACTION: "off" }, "claude-fable-5-2");
     expect(none).toHaveLength(1);
     expect(none[0]).toContain("none set");
     expect(none[0]).toContain("750000");
-    const both = sessionDrift(disp, { CLAUDECODE: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "750000" }, "claude-fable-5-1");
+    const both = sessionDrift(disp, { CLAUDECODE: "1", OPSBOT_IDLE_COMPACTION: "off", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "750000" }, "claude-fable-5-1");
     expect(both).toHaveLength(2);
     expect(both[0]).toContain("300000");
     expect(both[1]).toContain("opus");
+  });
+
+  test("a session start did not launch is named as one that may compact while idle", () => {
+    const env = { CLAUDECODE: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "750000" };
+    const lines = sessionDrift(strat, env, "claude-fable-5-2");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("idle compaction");
+    expect(sessionDrift(strat, { ...env, OPSBOT_IDLE_COMPACTION: "on" }, "claude-fable-5-2")[0]).toContain("idle compaction");
+    expect(sessionDrift(strat, { ...env, OPSBOT_IDLE_COMPACTION: "off" }, "claude-fable-5-2")).toEqual([]);
   });
 
   test("model classes: an alias matches its ids and its [1m] form", () => {
@@ -48,6 +58,7 @@ describe("session drift", () => {
     const a = cli(bot, ["cycle", "begin"], { now: T0, env });
     expect(a.out).toContain("compaction window");
     expect(a.out).toContain("the strategist loop calls for fable");
+    expect(a.out).toContain("idle compaction");
     expect(a.out).toContain("start --continue");
     const b = cli(bot, ["cycle", "begin"], { now: "2026-03-02T15:10:00Z", env });
     expect(b.out).not.toContain("compaction window");

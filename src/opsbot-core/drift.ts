@@ -1,14 +1,15 @@
 /**
  * Session drift: the running session does not match what opsbot.json's loop mode calls for.
  *
- * `start` sets the model and the compaction window when it launches the session. A session
- * started any other way (by hand, by a runtime's own launcher, by a bare resume) has neither,
+ * `start` sets the model, the compaction window and idle compaction off when it launches the
+ * session. A session started any other way (by hand, by a runtime's own launcher, by a bare
+ * resume) has none of them,
  * and nothing says so until the context runs out. `cycle begin` runs inside the session, so it
- * can see both: the window is in its environment, and the model is on the last reply in the
- * session log. A bot cannot fix either from inside; it tells its operator, once.
+ * can see them: the window and start's idle-compaction mark are in its environment, and the
+ * model is on the last reply in the session log. A bot cannot fix either from inside; it tells its operator, once.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { autocompactTokens } from "./commands/start.js";
+import { autocompactTokens, IDLE_COMPACTION_ENV } from "./commands/start.js";
 import { gitPath } from "./repo.js";
 import { MODE_MODEL, type Settings } from "./settings.js";
 
@@ -34,6 +35,10 @@ export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string 
   const have = env[WINDOW_ENV] ? autocompactTokens(env[WINDOW_ENV]!) : null;
   if (want !== null && have !== want) {
     out.push(`compaction window: this session has ${have ?? "none set"}, the ${s.loop.mode} loop calls for ${want}`);
+  }
+  // start marks the session it launched with idleCompaction false; any other launch has it on
+  if (env[IDLE_COMPACTION_ENV] !== "off") {
+    out.push("idle compaction: this session was not started with it off, so Claude Code may compact it while it idles between cycles or sleeps");
   }
   const wantModel = s.loop.model ?? MODE_MODEL[s.loop.mode];
   if (model && !modelMatches(wantModel, model)) {

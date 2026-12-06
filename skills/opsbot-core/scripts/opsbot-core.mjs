@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "6c3abe0" : "dev";
+    VERSION = true ? "8bf14e9" : "dev";
   }
 });
 
@@ -1933,7 +1933,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), and `loop.prompt` as the first message. `--continue` resumes the last session in this checkout. A bot's `bin/start` shim calls this."
+            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
@@ -2032,7 +2032,7 @@ var init_reference = __esm({
             summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default."
           },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice." }
+          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice." }
         ]
       }
     ];
@@ -3300,7 +3300,7 @@ function validateSettings(raw) {
     if (loop.mode !== void 0 && !LOOP_MODES.includes(loop.mode)) problems.push(`loop.mode must be one of ${LOOP_MODES.join(", ")}`);
     if (loop.schedule !== void 0 && !LOOP_SCHEDULES.includes(loop.schedule)) problems.push(`loop.schedule must be one of ${LOOP_SCHEDULES.join(", ")}`);
     str2(loop, "prompt", "loop.", true);
-    str2(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "must be one word of letters, digits, dots, dashes or underscores");
+    str2(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, "must be one word of letters, digits, dots, colons, dashes or underscores");
     if (loop.schedule === "monitor" && typeof loop.prompt === "string" && loop.prompt.trimStart().startsWith("/")) {
       problems.push("loop.prompt must not start with a slash command when loop.schedule is monitor: every wake would re-read the command's body");
     }
@@ -3540,7 +3540,7 @@ function withDefaults(raw) {
       permission_mode: loop.permission_mode === void 0 ? "auto" : String(loop.permission_mode),
       mode,
       // the main session's name: set when it is created, and how it is found again
-      session_name: typeof loop.session_name === "string" && loop.session_name ? loop.session_name : raw.name,
+      session_name: typeof loop.session_name === "string" && loop.session_name ? loop.session_name : defaultSessionName(raw.name),
       schedule
     },
     cadence,
@@ -3581,6 +3581,9 @@ function logNames(v) {
     out[name] = fields.filter((f) => typeof f === "string" && f !== "");
   }
   return out;
+}
+function defaultSessionName(name) {
+  return `bot:${name}`;
 }
 function parseSettingsText(text, where) {
   let raw;
@@ -11236,8 +11239,8 @@ function startArgv(s, opts) {
   if (model) argv.push("--model", model);
   const window = autocompactTokens(s.loop.autocompact);
   const mem = memorySettings(opts.memory);
-  const env = { ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...mem.env };
-  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, ...mem.settings, ...Object.keys(env).length ? { env } : {} }));
+  const env = { ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...mem.env, ...START_ENV };
+  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env }));
   const name = s.loop.session_name;
   if (opts.cont) argv.push(...opts.loopSession ? ["--resume", opts.loopSession] : name ? ["--resume", name] : ["--continue"]);
   if (name) argv.push("--name", name);
@@ -11266,13 +11269,13 @@ function startCommand(args) {
   if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
   if (memory) mkdirSync4(memory, { recursive: true });
   const window = autocompactTokens(s.loop.autocompact);
-  const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env };
+  const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV };
   if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
   const r = spawnSync2(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
   setExit(r.status ?? 1);
   return r.error ? encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
 }
-var USAGE;
+var USAGE, IDLE_COMPACTION_ENV, START_ENV;
 var init_start = __esm({
   "src/opsbot-core/commands/start.ts"() {
     "use strict";
@@ -11284,6 +11287,8 @@ var init_start = __esm({
     init_settings();
     init_state();
     USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
+    IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
+    START_ENV = { [IDLE_COMPACTION_ENV]: "off" };
   }
 });
 
@@ -11301,6 +11306,9 @@ function sessionDrift(s, env, model) {
   const have = env[WINDOW_ENV] ? autocompactTokens(env[WINDOW_ENV]) : null;
   if (want !== null && have !== want) {
     out.push(`compaction window: this session has ${have ?? "none set"}, the ${s.loop.mode} loop calls for ${want}`);
+  }
+  if (env[IDLE_COMPACTION_ENV] !== "off") {
+    out.push("idle compaction: this session was not started with it off, so Claude Code may compact it while it idles between cycles or sleeps");
   }
   const wantModel = s.loop.model ?? MODE_MODEL[s.loop.mode];
   if (model && !modelMatches(wantModel, model)) {
@@ -14507,6 +14515,9 @@ function settingsCommand(args) {
           const p = autoMemoryDirectoryProblem(root, cs.autoMemoryDirectory, memory);
           if (p) problems.push(p);
         }
+      }
+      if (cs && cs.idleCompaction !== void 0 && cs.idleCompaction !== false) {
+        problems.push(`.claude/settings.json sets idleCompaction ${JSON.stringify(cs.idleCompaction)}; a bot is never compacted for being idle (start passes idleCompaction false), so remove it or set it to false`);
       }
       if (cs && cs.autoCompactWindow !== void 0 && String(cs.autoCompactWindow) !== String(loop.autocompact ?? "")) {
         problems.push(

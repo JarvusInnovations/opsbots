@@ -4,9 +4,16 @@
  *
  *   claude --permission-mode <loop.permission_mode>  (default auto)
  *          [--model <loop.model>]
- *          --settings '{"autoCompactEnabled":true,"autoMemoryEnabled":true,
- *                       "autoMemoryDirectory":"<root>/<memory.dir>","env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"<tokens>"}}'
- *                                                       (compaction can never be off for a bot; the window
+ *          --settings '{"autoCompactEnabled":true,"idleCompaction":false,"autoMemoryEnabled":true,
+ *                       "autoMemoryDirectory":"<root>/<memory.dir>","env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"<tokens>",
+ *                       "OPSBOT_IDLE_COMPACTION":"off"}}'
+ *                                                       (compaction can never be off for a bot, and idle
+ *                                                       compaction always is: a bot idles by design, between
+ *                                                       cycles and asleep, and has its own window and sleep.
+ *                                                       Claude Code has no environment variable for idle
+ *                                                       compaction alone, so OPSBOT_IDLE_COMPACTION is the
+ *                                                       kit's own mark that start set it, which session drift
+ *                                                       reads from inside the session. The window
  *                                                       is the env var, the one control Claude Code honors:
  *                                                       the --autocompact flag and autoCompactWindow were
  *                                                       ignored on two bots, the env var works on a third.
@@ -18,7 +25,7 @@
  *          [--resume <id | name>]                      (with --continue: resume the session that last
  *                                                       ran a cycle here, by id; when none is
  *                                                       recorded, by loop.session_name)
- *          --name <loop.session_name>                  (the bot's name by default)
+ *          --name <loop.session_name>                  (bot:<name> by default)
  *          [extra args after --]
  *          "<loop.prompt>"                             (the first message, so the loop starts)
  *
@@ -54,6 +61,11 @@ export function memorySettings(memory: string | false | undefined): { settings: 
   return { settings: { autoMemoryEnabled: true, autoMemoryDirectory: memory }, env: {} };
 }
 
+/** What start sets in every session's environment besides the window and memory: the kit's mark
+ * that idle compaction is off (Claude Code itself is told by `idleCompaction: false`). */
+export const IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
+export const START_ENV: Record<string, string> = { [IDLE_COMPACTION_ENV]: "off" };
+
 export function startArgv(s: { loop: { prompt: string; autocompact: string | null; model: string | null; permission_mode: string; mode?: LoopMode; session_name?: string } }, opts: { cont: boolean; extra: string[]; loopSession?: string | null; memory?: string | false }): string[] {
   const argv = ["claude", "--permission-mode", s.loop.permission_mode];
   // loop.model wins; else the mode's class (strategist → fable, dispatcher → opus)
@@ -61,9 +73,10 @@ export function startArgv(s: { loop: { prompt: string; autocompact: string | nul
   if (model) argv.push("--model", model);
   const window = autocompactTokens(s.loop.autocompact);
   const mem = memorySettings(opts.memory);
-  const env = { ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...mem.env };
-  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, ...mem.settings, ...(Object.keys(env).length ? { env } : {}) }));
-  // The main session carries a name (loop.session_name, the bot's name by default): set when it
+  const env = { ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...mem.env, ...START_ENV };
+  // idleCompaction false: a bot idles by design and must never be compacted for it
+  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env }));
+  // The main session carries a name (loop.session_name, bot:<name> by default): set when it
   // is created, shown in the picker and the terminal title, and how it is found again.
   // Resuming: by id when a cycle has recorded one (exact); else by that name. Never "the most
   // recent session in the directory": a person's session opened in the bot's checkout would be
@@ -95,7 +108,7 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   if (memory) mkdirSync(memory, { recursive: true });
   // the env vars also go into the process environment: certain to be read at startup
   const window = autocompactTokens(s.loop.autocompact);
-  const env: NodeJS.ProcessEnv = { ...process.env, ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...memorySettings(memory).env };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...memorySettings(memory).env, ...START_ENV };
   // an inherited switch must not turn off the memory opsbot.json turns on
   if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
   const r = spawnSync(argv[0]!, argv.slice(1), { cwd: root, stdio: "inherit", env });
