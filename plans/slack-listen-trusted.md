@@ -88,11 +88,13 @@ the screen; trust for a reaction or a `team_join` by context.
 - `report_dropped` is opt-in, so existing `operators` configs record nothing new.
 - The group DM fix in `isChannel()` applies in every mode: a reply without a mention in a group
   DM thread the bot started or was mentioned in is now kept.
+- Carried to `develop` with the rest of `maint/0.16` (the "port maint/0.16" pull request). On
+  `develop` the listener asks `opsbot-core log seen` for the read reaction rather than reading
+  `logs/intake/seen`, so the cherry-pick kept that and took only this plan's additions.
 - Not verified without a live Slack connection: whether an `app_mention` in a thread carries
   `parent_user_id`, and the exact event shapes in a group DM.
 
 ## Follow-ups
 
-- Tracked as: the cherry-pick of this PR onto `develop`, as #146 did for #143.
 - Tracked as: PR #147 body, "Not in this PR": top-level unaddressed group DM messages, a member
   lookup for group DMs, and screen classes for `trusted`.
