@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-06
+pr: 151
 depends: [start-command, start-resumes-loop-session, session-drift, port-maint-0.16]
 specs:
   - specs/skills/opsbot-core.md
@@ -51,15 +53,22 @@ its threshold, and `DISABLE_AUTO_COMPACT` turns all auto-compaction off, which a
 
 ## Validation
 
-- [ ] `start --dry-run` shows `idleCompaction: false` and `OPSBOT_IDLE_COMPACTION: off` in the
+- [x] `start --dry-run` shows `idleCompaction: false` and `OPSBOT_IDLE_COMPACTION: off` in the
       one `--settings` object.
-- [ ] `settings validate` refuses `idleCompaction` `true`, `"true"` or `1` in
+- [x] `settings validate` refuses `idleCompaction` `true`, `"true"` or `1` in
       `.claude/settings.json` and accepts `false` or no key.
-- [ ] `cycle begin` in a session without the mark prints an idle compaction drift line once.
-- [ ] `start` passes `--name bot:<name>` and `--resume bot:<name>` with nothing recorded; an
+- [x] `cycle begin` in a session without the mark prints an idle compaction drift line once.
+- [x] `start` passes `--name bot:<name>` and `--resume bot:<name>` with nothing recorded; an
       explicit `loop.session_name` wins; a recorded session id still wins over any name.
-- [ ] `bun run type-check`, `bun run check` and the start, drift, cli and memory test files pass.
+- [x] `bun run type-check`, `bun run check` and the start, drift, cli and memory test files pass.
 
 ## Notes
+
+- The kit has no `doctor`; session drift at `cycle begin` is where a running session's settings
+  are reported, so the idle compaction line goes there.
+- Herdr finds the pane by `runtime.agent`, never by the session name. The peer-session reader
+  skips the bot's own sessions by its name as a substring of the title, so `bot:<name>` still
+  matches.
+- 51 tests across the setup, drift, cli and memory files pass.
 
 ## Follow-ups
