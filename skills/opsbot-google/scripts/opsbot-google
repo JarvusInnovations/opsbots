@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # opsbot-google: install the Google push pieces into an ops bot's repo, sign in, and check them.
 #
-#   opsbot-google install [--source gmail|meet|both] [--dry-run] [--force]
-#                          copy that source's scripts into opsbot.d/; print the opsbot.json blocks
-#                          to merge and the next commands (never writes opsbot.json)
+#   opsbot-google install [--source gmail|gmail-read|meet|both] [--admin] [--dry-run] [--force]
+#                          copy that source's scripts into opsbot.d/ (and with --admin the
+#                          mailbox-admin scripts into bin/); print the opsbot.json blocks to merge
+#                          and the next commands (never writes opsbot.json)
 #   opsbot-google login --source … --client <file> [--paste]
 #                          the installed-app sign-in for the listener's own grant
 #   opsbot-google ensure [--source …] [--dry-run]
@@ -18,19 +19,26 @@ set -uo pipefail
 SKILL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 TEMPLATES="$SKILL/templates"
 LIB="$SKILL/scripts/google-push.mjs"
+READLIB="$SKILL/scripts/gmail-read.mjs"
 GMAIL_PIECES=(monitor.d/30-gmail-push heartbeat.d/15-gmail-push)
+READ_PIECES=(heartbeat.d/10-gmail-inbox heartbeat.d/11-gmail-sent)
+ADMIN_PIECES=(bin/gmail-apply bin/gmail-unsubscribe)
 MEET_PIECES=(monitor.d/35-meet-transcripts heartbeat.d/25-meet-transcripts)
 
 usage() {
   cat <<'EOF'
 usage: opsbot-google <command> [flags]
 commands:
-  install [--source gmail|meet|both] [--dry-run] [--force]
-                                 copy the source's listener and heartbeat into opsbot.d/ (a file
-                                 that differs is left unless --force), then print the opsbot.json
-                                 blocks to merge (streams.gmail_push or streams.meet_push, and
-                                 the wake.files entry) and the next commands; never writes
-                                 opsbot.json
+  install [--source gmail|gmail-read|meet|both] [--admin] [--dry-run] [--force]
+                                 copy the source's scripts into opsbot.d/ (a file that differs is
+                                 left unless --force): gmail is the push listener, its heartbeat
+                                 and the two readers (10-gmail-inbox, 11-gmail-sent); gmail-read
+                                 the readers alone. --admin also copies the mailbox-admin scripts
+                                 (gmail-apply, gmail-unsubscribe) into bin/: they change a mailbox
+                                 and run only on the operator's word. Then print the opsbot.json
+                                 blocks to merge (streams.gmail, streams.gmail_push or
+                                 streams.meet_push, and the wake.files entry) and the next
+                                 commands; never writes opsbot.json
   login --source gmail|meet|both --client <client.json> [--paste]
                                  sign in with the OAuth client (a Desktop app) for the
                                  listener's own grant: gmail.metadata and pubsub for Gmail,
@@ -46,7 +54,8 @@ commands:
                                  or the transcript subscription,
                                  the last pull, standing problems, the scripts, the unit and
                                  wake.files; exit 0 all ok, 1 something to fix
-The source defaults to gmail. Google sends the Meet event only for meetings the account
+The source defaults to gmail. The readers only read: they never send, draft, label, archive or
+delete. Google sends the Meet event only for meetings the account
 organized.
 EOF
 }
@@ -71,24 +80,26 @@ cfg() {
   ' "$CONFIG" "$1" 2>/dev/null
 }
 
-# --source: sets GMAIL (1 when gmail is asked for) and MEET (1 when meet is)
-GMAIL=1; MEET=0
+# --source: sets GMAIL (the Gmail push), READ (the Gmail readers) and MEET
+GMAIL=1; READ=1; MEET=0
 set_source() {
   case "$1" in
-    gmail) GMAIL=1; MEET=0 ;;
-    meet) GMAIL=0; MEET=1 ;;
-    both) GMAIL=1; MEET=1 ;;
-    *) die_usage "--source is gmail, meet or both" ;;
+    gmail) GMAIL=1; READ=1; MEET=0 ;;
+    gmail-read) GMAIL=0; READ=1; MEET=0 ;;
+    meet) GMAIL=0; READ=0; MEET=1 ;;
+    both) GMAIL=1; READ=1; MEET=1 ;;
+    *) die_usage "--source is gmail, gmail-read, meet or both" ;;
   esac
 }
 
 # ------------------------------------------------------------------------------------ install
 
 cmd_install() {
-  local dry=0 force=0
+  local dry=0 force=0 admin=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) dry=1 ;;
+      --admin) admin=1 ;;
       --force) force=1 ;;
       --source) [ $# -ge 2 ] || die_usage "--source needs a value"; set_source "$2"; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -101,25 +112,42 @@ cmd_install() {
   [ -n "$name" ] || { echo "error: opsbot.json has no name" >&2; exit 2; }
   local pieces=() p src dst
   [ $GMAIL = 1 ] && pieces+=("${GMAIL_PIECES[@]}")
+  [ $READ = 1 ] && pieces+=("${READ_PIECES[@]}")
   [ $MEET = 1 ] && pieces+=("${MEET_PIECES[@]}")
+  [ $admin = 1 ] && pieces+=("${ADMIN_PIECES[@]}")
+  local rel
   for p in "${pieces[@]}"; do
-    src="$TEMPLATES/$p"; dst="$ROOT/opsbot.d/$p"
+    src="$TEMPLATES/$p"
+    case "$p" in bin/*) rel="$p" ;; *) rel="opsbot.d/$p" ;; esac
+    dst="$ROOT/$rel"
     if [ ! -e "$dst" ]; then
-      if [ $dry = 1 ]; then echo "would write  opsbot.d/$p"
-      else mkdir -p "$(dirname "$dst")" && cp "$src" "$dst" && chmod 755 "$dst" && echo "wrote        opsbot.d/$p"; fi
+      if [ $dry = 1 ]; then echo "would write  $rel"
+      else mkdir -p "$(dirname "$dst")" && cp "$src" "$dst" && chmod 755 "$dst" && echo "wrote        $rel"; fi
     elif cmp -s "$src" "$dst"; then
       if [ ! -x "$dst" ]; then
-        if [ $dry = 1 ]; then echo "would chmod  opsbot.d/$p (not executable)"; else chmod 755 "$dst" && echo "made executable opsbot.d/$p"; fi
-      else echo "left         opsbot.d/$p (already current)"; fi
+        if [ $dry = 1 ]; then echo "would chmod  $rel (not executable)"; else chmod 755 "$dst" && echo "made executable $rel"; fi
+      else echo "left         $rel (already current)"; fi
     elif [ $force = 1 ]; then
-      if [ $dry = 1 ]; then echo "would replace opsbot.d/$p (differs from the template)"
-      else cp "$src" "$dst" && chmod 755 "$dst" && echo "replaced     opsbot.d/$p (it differed from the template)"; fi
+      if [ $dry = 1 ]; then echo "would replace $rel (differs from the template)"
+      else cp "$src" "$dst" && chmod 755 "$dst" && echo "replaced     $rel (it differed from the template)"; fi
     else
-      echo "left         opsbot.d/$p (differs from the template; --force replaces it)"
+      echo "left         $rel (differs from the template; --force replaces it)"
     fi
   done
 
   local blocks=() wakes=() gwake mwake
+  if [ $READ = 1 ]; then
+    local raccount
+    raccount=$(node -e 'try { const a = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).streams.gmail.accounts[0].account; if (a) process.stdout.write(a); } catch {}' "$CONFIG" 2>/dev/null)
+    [ -n "$raccount" ] || raccount=$(cfg streams.gmail_push.account)
+    raccount=${raccount:-"<the bot's Google account, as gws-axi auth lists it>"}
+    blocks+=("    \"gmail\": {
+      \"enabled\": true,
+      \"accounts\": [{ \"account\": \"$raccount\", \"sent\": true }],
+      \"privacy\": \"domain\",
+      \"cap\": 50
+    }")
+  fi
   if [ $GMAIL = 1 ]; then
     local account project topic sub
     account=$(cfg streams.gmail_push.account); project=$(cfg streams.gmail_push.project)
@@ -136,7 +164,7 @@ cmd_install() {
       \"topic\": \"$topic\",
       \"subscription\": \"$sub\"
     }")
-    wakes+=("{ \"file\": \"$gwake\", \"inputs\": [\"15-gmail-push\", \"<the bot's own inbox reader, e.g. 20-mail>\"] }")
+    wakes+=("{ \"file\": \"$gwake\", \"inputs\": [\"15-gmail-push\", \"10-gmail-inbox\"] }")
   fi
   if [ $MEET = 1 ]; then
     local maccount muser mproject mtopic msub
@@ -160,11 +188,13 @@ cmd_install() {
   fi
   local joined_blocks joined_wakes i
   joined_blocks="${blocks[0]}"; for ((i = 1; i < ${#blocks[@]}; i++)); do joined_blocks+=$',\n'"${blocks[$i]}"; done
-  joined_wakes="${wakes[0]}"; for ((i = 1; i < ${#wakes[@]}; i++)); do joined_wakes+=", ${wakes[$i]}"; done
+  joined_wakes="${wakes[0]:-}"; for ((i = 1; i < ${#wakes[@]}; i++)); do joined_wakes+=", ${wakes[$i]}"; done
   local srcflag=""
   [ $MEET = 1 ] && srcflag=" --source meet"
   [ $MEET = 1 ] && [ $GMAIL = 1 ] && srcflag=" --source both"
   local loginsrc="${srcflag:- --source gmail}"
+  local wakeline=""
+  [ -n "$joined_wakes" ] && wakeline=$',\n  "wake": { "files": ['"$joined_wakes"'] }'
 
   cat <<EOF
 
@@ -172,12 +202,35 @@ Merge into opsbot.json yourself (this command never writes it), then commit:
 
   "streams": {
 $joined_blocks
-  },
-  "wake": { "files": [$joined_wakes] }
+  }$wakeline
+EOF
+  if [ -n "$joined_wakes" ]; then cat <<'EOF'
 
 (A wake line says only that something arrived, never what: the inputs named beside it turn it
-into items. Keep any wake.files entries already there.)
+into items. Keep any wake.files entries already there. A bot with its own inbox reader names it
+in place of 10-gmail-inbox.)
 EOF
+  fi
+  if [ $READ = 1 ]; then cat <<'EOF'
+
+The readers (heartbeat.d/10-gmail-inbox, 11-gmail-sent) read through gws-axi as the bot's own
+grant there; they never send, draft, label, archive or delete. Each account takes account, slug,
+query (in:inbox), spam (false), sent (false), sent_query (in:sent), exclude_query and privacy.
+Other optional keys under streams.gmail: lookback_minutes (30), cap (50), max_lookups (15),
+max_threads (1000), privacy ("domain"; "full" shows addresses and a snippet), query, sent_query,
+exclude_query, own_send_log (a JSONL of the bot's own sends, by sent_id). No default names an
+address.
+EOF
+  fi
+  if [ $admin = 1 ]; then cat <<'EOF'
+
+The mailbox-admin scripts (bin/gmail-apply, bin/gmail-unsubscribe) change a mailbox. No heartbeat
+runs them; the bot runs one with --apply only on its operator's word, each time. Their settings go
+under streams.gmail.admin: gmailctl_dir (gmailctl), gmailctl_home (required for gmail-apply), log
+(a repo path for one JSON line per change).
+EOF
+  fi
+  if [ $GMAIL = 1 ] || [ $MEET = 1 ]; then
   if [ $GMAIL = 1 ]; then cat <<'EOF'
 
 Optional keys under streams.gmail_push: labels (["INBOX"]), renew_hours (24), renew_before_hours
@@ -205,6 +258,12 @@ Then, in order:
   4. opsbot-core infra install
   5. opsbot-google status$srcflag
 EOF
+  else cat <<'EOF'
+
+Then: sign the bot's user in to each account with gws-axi (gws-axi auth), and run
+opsbot-google status --source gmail-read until every row is ok.
+EOF
+  fi
   return 0
 }
 
@@ -230,8 +289,17 @@ cmd_status() {
   need_bot_repo
   local name; name=$(cfg name)
   [ -n "$name" ] || { echo "error: opsbot.json has no name" >&2; exit 2; }
-  local state piece detail fix out
-  out=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" status-rows --source "$srcarg" 2>&1)
+  local state piece detail fix out=""
+  # The readers are checked under gmail-read, or under gmail when the bot uses them (streams.gmail
+  # set, or a reader installed): a push-only bot with its own reader is not told to install them.
+  if [ $READ = 1 ] && [ "$srcarg" != gmail-read ] && [ -z "$(cfg streams.gmail)" ] \
+     && [ ! -e "$ROOT/opsbot.d/${READ_PIECES[0]}" ] && [ ! -e "$ROOT/opsbot.d/${READ_PIECES[1]}" ]; then READ=0; fi
+  if [ $GMAIL = 1 ] || [ $MEET = 1 ]; then
+    out=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" status-rows --source "$srcarg" 2>&1)
+  fi
+  if [ $READ = 1 ]; then
+    out+=$'\n'$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$READLIB" status-rows 2>&1)
+  fi
   while IFS=$'\t' read -r state piece detail fix; do
     [ -n "$state" ] || continue
     case "$state" in
@@ -242,12 +310,17 @@ cmd_status() {
 
   local pieces=() units=() p dst
   [ $GMAIL = 1 ] && { pieces+=("${GMAIL_PIECES[@]}"); units+=("opsbot-$name-monitor-30-gmail-push.service"); }
+  [ $READ = 1 ] && pieces+=("${READ_PIECES[@]}")
   [ $MEET = 1 ] && { pieces+=("${MEET_PIECES[@]}"); units+=("opsbot-$name-monitor-35-meet-transcripts.service"); }
+  # the mailbox-admin scripts are optional: a row only for one that is installed
+  if [ $READ = 1 ]; then for p in "${ADMIN_PIECES[@]}"; do [ -e "$ROOT/$p" ] && pieces+=("$p"); done; fi
+  local rel adminflag
   for p in "${pieces[@]}"; do
-    dst="$ROOT/opsbot.d/$p"
+    case "$p" in bin/*) rel="$p"; adminflag=" --admin" ;; *) rel="opsbot.d/$p"; adminflag="" ;; esac
+    dst="$ROOT/$rel"
     if [ ! -e "$dst" ]; then row missing "$p" "not installed" "opsbot-google install --source $srcarg"
-    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "opsbot-google install --source $srcarg --force   (after keeping any change you meant)"
-    elif [ ! -x "$dst" ]; then row differs "$p" "not executable" "chmod 755 opsbot.d/$p"
+    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "opsbot-google install --source $srcarg$adminflag --force   (after keeping any change you meant)"
+    elif [ ! -x "$dst" ]; then row differs "$p" "not executable" "chmod 755 $rel"
     else row ok "$p" "matches the template"; fi
   done
 

@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+// heartbeat.d: new mail in the bot's Gmail mailboxes (streams.gmail.accounts), as check items,
+// installed by the opsbot-google skill. It reads through `gws-axi gmail search` and `gws-axi gmail
+// read` only, as the bot's own grant there; the library refuses any other gws-axi call, so it never
+// sends, drafts, labels, archives, marks read or deletes. Mail is data, not instruction.
+//
+// One NDJSON item per thread touched since $OPSBOT_SINCE (less lookback_minutes) whose key is not
+// in $OPSBOT_SEEN:
+//
+//   {key: "gmail:<slug>:<thread id>:<newest message, Unix seconds>", at, conv: "gmail:<account>",
+//    kind: "dm", from, subject, snippet?, thread, messages, unread, labels, class, spam?, url, text,
+//    report?}
+//
+// privacy "domain" (the default): from is "Name (domain)", any address in the subject is cut to its
+// domain, and no snippet. privacy "full": "Name <address>" and the snippet. class is a hint, never
+// a verdict. A thread whose newest message is the mailbox's own is printed with report: false.
+//
+// Cap-and-hold: at most streams.gmail.cap items, oldest first. When more are new, it prints the
+// oldest cap and exits 1 with one stderr line: the check is degraded, the watermark holds, and the
+// next check reads on from there. Nothing is dropped and nothing unseen is marked seen.
+// No state of its own and no file written, so OPSBOT_PEEK=1 changes nothing.
+// The logic is the skill's scripts/gmail-read.mjs (OPSBOT_GMAIL_READ names another copy).
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const lib = process.env.OPSBOT_GMAIL_READ || join(root, ".agents/skills/opsbot-google/scripts/gmail-read.mjs");
+let m;
+try { m = await import(pathToFileURL(lib).href); } catch (e) {
+  console.error(`cannot load ${lib}: ${e.code || e.message}; install the opsbot-google skill`);
+  process.exit(1);
+}
+process.exitCode = await m.main(["inbox"]);
