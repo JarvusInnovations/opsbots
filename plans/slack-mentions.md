@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-07
+pr: 153
 depends: [opsbot-slack, slack-post-screen, pack-attention]
 specs:
   - specs/skills/opsbot-slack.md
@@ -41,18 +43,26 @@ issue); rewriting a list into `•` lines for the bot (it is refused with that a
 
 ## Validation
 
-- [ ] Every placement rule matches the renderer: allowed mentions render live, refused ones do
+- [x] Every placement rule matches the renderer: allowed mentions render live, refused ones do
       not (`tests/slack-mentions.test.ts`).
-- [ ] A typed name with one matching member posts as `<@U…>` and is listed under `resolved`;
+- [x] A typed name with one matching member posts as `<@U…>` and is listed under `resolved`;
       two, none, a non-member, unreadable members, and `@here` are refused with exit 7 and no
       send.
-- [ ] A resolved name inside a list item is still refused.
-- [ ] `--dry-run` reports the same.
-- [ ] An email address, `@scope/name`, a URL path and code are left alone.
-- [ ] `tests/slack-post.test.ts` and `tests/slack-mentions.test.ts` pass; `bun run type-check`
+- [x] A resolved name inside a list item is still refused.
+- [x] `--dry-run` reports the same.
+- [x] An email address, `@scope/name`, a URL path and code are left alone.
+- [x] `tests/slack-post.test.ts` and `tests/slack-mentions.test.ts` pass; `bun run type-check`
       and `bun run check` pass.
 
 ## Notes
+
+- Refuse over rewrite for a mention in a list: turning `- ` items into `•` lines would flatten
+  nesting and numbering; the bot rewrites better, with the refusal's help line.
+- The pure rules live in `scripts/mentions.mjs`, so the tests can import them; `slack-post.mjs`
+  runs its command on import.
+- A resolved name is checked again for placement, so `- @name: …` is still refused, with what
+  each name resolved to.
+- 95 tests across `slack-post.test.ts` and `slack-mentions.test.ts` pass.
 
 ## Follow-ups
 
