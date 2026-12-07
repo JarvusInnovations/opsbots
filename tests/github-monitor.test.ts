@@ -1,0 +1,233 @@
+/**
+ * opsbot-github's watcher, monitor.d/30-github-activity, against a stand-in GitHub REST API (a
+ * local HTTP server started here, named to the watcher by GITHUB_API_URL) and a stand-in core that
+ * logs each `wake backstop`. What is there at start wakes nothing; an unchanged list is asked with
+ * its ETag and answers 304; a person's comment, review comment, review, merge and new issue each
+ * wake within a poll; a bot, a skipped or ignored login and a marked body do not; a burst is one
+ * line per debounce window; a 5xx, a rate limit, a refused token and a dead network are logged once
+ * and survived; the token is never printed. Every name is invented.
+ */
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+setDefaultTimeout(60000);
+
+const SCRIPT = resolve(import.meta.dir, "..", "skills", "opsbot-github", "templates", "monitor.d", "30-github-activity");
+const NODE = spawnSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
+const TICK = 150;
+const TOKEN = "ghs_STUBTOKEN0123456789secret";
+const R = "example-org/app";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async <T>(f: () => T, ms = 6000): Promise<T> => { const end = Date.now() + ms; while (Date.now() < end) { const v = f(); if (v) return v; await sleep(20); } return f(); };
+const user = (login: string, type = "User") => ({ login, type });
+
+interface Stub {
+  url: string;
+  lists: { comments: any[]; reviewComments: any[]; events: any[]; issues: any[]; reviews: Record<string, any[]> };
+  stats: { ok: number; notModified: number; unconditional: number; auths: Set<string> };
+  fail(n: number, status?: number, headers?: Record<string, string>): void;
+  close(): Promise<void>;
+}
+let cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => { for (const c of cleanups.reverse()) await c(); cleanups = []; });
+
+function startGitHub(): Promise<Stub> {
+  const lists = { comments: [] as any[], reviewComments: [] as any[], events: [] as any[], issues: [] as any[], reviews: {} as Record<string, any[]> };
+  const stats = { ok: 0, notModified: 0, unconditional: 0, auths: new Set<string>() };
+  let failNext = 0;
+  let failWith: { status: number; headers?: Record<string, string> } = { status: 500 };
+  const server: Server = createServer((req, res) => {
+    stats.auths.add(String(req.headers.authorization));
+    if (failNext > 0) {
+      failNext--;
+      res.writeHead(failWith.status, failWith.headers || {});
+      return res.end(JSON.stringify({ message: "stub failure" }));
+    }
+    const p = String(req.url).split("?")[0] ?? "";
+    let body: any;
+    if (p === `/repos/${R}/issues/comments`) body = lists.comments;
+    else if (p === `/repos/${R}/pulls/comments`) body = lists.reviewComments;
+    else if (p === `/repos/${R}/issues/events`) body = lists.events;
+    else if (p === `/repos/${R}/issues`) body = lists.issues;
+    else if (/^\/repos\/example-org\/app\/pulls\/\d+\/reviews$/.test(p)) body = lists.reviews[p.split("/")[5]!] || [];
+    else { res.writeHead(404); return res.end("{}"); }
+    const text = JSON.stringify(body);
+    const etag = `"${createHash("sha1").update(text).digest("hex")}"`;
+    if (req.headers["if-none-match"] === etag) { stats.notModified++; res.writeHead(304, { etag }); return res.end(); }
+    if (!req.headers["if-none-match"] && !p.endsWith("/reviews")) stats.unconditional++;
+    stats.ok++;
+    res.writeHead(200, { "content-type": "application/json", etag, "x-ratelimit-remaining": "4900", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3600) });
+    res.end(text);
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => {
+    let closed = false;
+    const close = () => new Promise<void>((r) => { if (closed) return r(); closed = true; server.closeAllConnections(); server.close(() => r()); });
+    cleanups.push(close);
+    ok({
+      url: `http://127.0.0.1:${(server.address() as any).port}`, lists, stats,
+      fail(n, status = 500, headers) { failNext = n; failWith = { status, headers }; },
+      close,
+    });
+  }));
+}
+
+function startMonitor(gh: Stub, { debounce = 0 } = {}) {
+  const tmp = mkdtempSync(join(tmpdir(), "ghmon-"));
+  const wake = join(tmp, "cache", "github-wake.jsonl");
+  const calls = join(tmp, "core.log");
+  const core = join(tmp, "opsbot-core");
+  writeFileSync(core, `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(calls)}\necho "backstop: woken by monitor"\n`);
+  chmodSync(core, 0o755);
+  const bin = join(tmp, "bin");
+  mkdirSync(bin);
+  const tokenCalls = join(tmp, "token.log");
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\n[ "$1 $2" = "auth token" ] || exit 1\necho x >> ${JSON.stringify(tokenCalls)}\necho ${TOKEN}\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const cfg = join(tmp, "opsbot.json");
+  writeFileSync(cfg, JSON.stringify({ name: "testbot", mark: "🧪", streams: { github: {
+    repos: [R], skip_authors: ["ci-person"], ignore_actors: ["^renovate-"], automated_prefixes: ["🧪", "## Changelog"], wake_file: wake, debounce_seconds: debounce,
+  } } }));
+  const env: Record<string, string> = { PATH: `${bin}:${dirname(NODE)}:${process.env.PATH}`, HOME: tmp, OPSBOT_ROOT: tmp, OPSBOT_CONFIG: cfg, OPSBOT_CORE: core, OPSBOT_GH_TICK_MS: String(TICK), GITHUB_API_URL: gh.url };
+  const out: string[] = [];
+  const child: ChildProcess = spawn(SCRIPT, [], { env, stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout!.on("data", (d) => out.push(String(d)));
+  child.stderr!.on("data", (d) => out.push(String(d)));
+  const lines = (): any[] => (existsSync(wake) ? readFileSync(wake, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const m = {
+    wake, child, lines,
+    keys: () => lines().flatMap((l) => l.events.map((e: any) => e.key)),
+    log: () => out.join(""),
+    coreCalls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : ""),
+    tokenReads: () => (existsSync(tokenCalls) ? readFileSync(tokenCalls, "utf8").trim().split("\n").length : 0),
+  };
+  cleanups.push(async () => { child.kill("SIGTERM"); await sleep(50); rmSync(tmp, { recursive: true, force: true }); });
+  return m;
+}
+
+const later = (s = 60) => new Date(Date.now() + s * 1000).toISOString();
+const comment = (id: number, login: string, body = "a person writes", type = "User") =>
+  ({ id, user: user(login, type), body, created_at: later(), issue_url: `https://api.github.com/repos/${R}/issues/7` });
+
+describe("monitor.d/30-github-activity", () => {
+  test("a person wakes the loop within a poll; unchanged lists cost 304s; bots, skipped, ignored and marked do not wake", async () => {
+    const gh = await startGitHub();
+    gh.lists.comments.push(comment(100, "alice", "there before start"));
+    gh.lists.issues.push({ number: 7, user: user("alice"), body: "x", updated_at: "2026-11-01T00:00:00Z" });
+    gh.lists.issues.push({ number: 8, user: user("bob"), body: "x", updated_at: "2026-11-01T00:00:00Z", pull_request: {} });
+    gh.lists.events.push({ id: 500, event: "merged", actor: user("bob"), issue: { number: 6 } });
+    const m = startMonitor(gh);
+    expect(await until(() => m.log().includes("primed"))).toBe(true);
+    expect(statSync(m.wake).mode & 0o777).toBe(0o600);
+    await sleep(4 * TICK);
+    expect(m.lines()).toEqual([]); // what was there at start wakes nothing
+    expect(gh.stats.unconditional).toBe(4); // each list asked once without an ETag, then always with one
+    expect(gh.stats.notModified).toBeGreaterThanOrEqual(8);
+    const okBefore = gh.stats.ok;
+    await sleep(4 * TICK);
+    expect(gh.stats.ok).toBe(okBefore); // an idle poll costs no 200s
+
+    gh.lists.comments.unshift(comment(101, "preview[bot]", "preview", "Bot"), comment(102, "ci-person"), comment(103, "renovate-runner"), comment(104, "op-login", "🧪 from the bot"), comment(106, "op-login", "## Changelog\n- x"));
+    gh.lists.events.unshift({ id: 501, event: "labeled", actor: user("alice"), issue: { number: 7 } }, { id: 502, event: "closed", actor: user("helper[bot]", "Bot"), issue: { number: 9 } });
+    await sleep(5 * TICK);
+    expect(m.lines()).toEqual([]);
+
+    const t0 = Date.now();
+    gh.lists.comments.unshift(comment(107, "op-login", "6 and 7 both sound good to me"));
+    expect(await until(() => m.lines().length === 1), `${JSON.stringify(m.lines())} ${m.log()}`).toBe(true);
+    const took = Date.now() - t0;
+    expect(m.lines()[0].events).toEqual([{ key: "github:comment:107", kind: "comment", n: 7, who: "op-login", repo: R }]);
+    expect(took).toBeLessThanOrEqual(2 * TICK + 300);
+    expect(await until(() => m.coreCalls())).toMatch(/^wake backstop --key github:comment:107 --at \S+ --grace 20 --reason github activity$/m);
+    expect(readFileSync(m.wake, "utf8")).not.toContain("6 and 7");
+
+    gh.lists.reviewComments.unshift({ id: 900, user: user("carol"), body: "too broad", created_at: later(), pull_request_url: `https://api.github.com/repos/${R}/pulls/8`, path: "a.tf", line: 3 });
+    expect(await until(() => m.keys().includes("github:review-comment:900"))).toBe(true);
+    gh.lists.reviews["8"] = [{ id: 7001, user: user("carol"), state: "CHANGES_REQUESTED", body: "two blockers", submitted_at: later() },
+      { id: 7002, user: user("op-login"), state: "COMMENTED", body: "🧪 review pass", submitted_at: later() }];
+    gh.lists.issues[1] = { ...gh.lists.issues[1], updated_at: later() };
+    expect(await until(() => m.keys().includes("github:review:7001"))).toBe(true);
+    expect(m.keys()).not.toContain("github:review:7002");
+    expect(m.lines().flatMap((l) => l.events).find((e: any) => e.key === "github:review:7001").kind).toBe("review changes requested");
+    const upd = later(5);
+    gh.lists.events.unshift({ id: 503, event: "merged", actor: user("dana"), issue: { number: 8, updated_at: upd } });
+    gh.lists.issues.unshift({ number: 10, user: user("erin"), body: "new issue", updated_at: upd }, { number: 11, user: user("op-login"), body: "🧪 filed by the bot", updated_at: upd });
+    // the keys are the input's: a merge and an opening carry the item's update key
+    expect(await until(() => m.keys().includes(`github:${R}#8@${upd}`) && m.keys().includes(`github:${R}#10@${upd}`))).toBe(true);
+    await sleep(3 * TICK);
+    expect(m.keys()).not.toContain(`github:${R}#11@${upd}`);
+    expect(new Set(m.keys()).size).toBe(m.keys().length);
+    expect(m.child.exitCode).toBe(null);
+  });
+
+  test("a burst is one wake per debounce window: the first at once, the rest in one more line", async () => {
+    const gh = await startGitHub();
+    const m = startMonitor(gh, { debounce: 1.2 });
+    expect(await until(() => m.log().includes("primed"))).toBe(true);
+    gh.lists.comments.unshift(comment(1, "alice"));
+    expect(await until(() => m.lines().length === 1)).toBe(true);
+    for (let i = 2; i <= 4; i++) { gh.lists.comments.unshift(comment(i, "bob")); await sleep(2 * TICK); }
+    expect(m.lines().length).toBe(1);
+    expect(await until(() => m.lines().length === 2, 3000)).toBe(true);
+    expect(m.lines()[1].events.map((e: any) => e.key)).toEqual(["github:comment:2", "github:comment:3", "github:comment:4"]);
+    await sleep(1500);
+    expect(m.lines().length).toBe(2);
+    gh.lists.comments.unshift(comment(5, "alice"), comment(6, "bob"));
+    expect(await until(() => m.lines().length === 3)).toBe(true);
+    expect(m.lines()[2].events.length).toBe(2);
+  });
+
+  test("a 5xx, a rate limit and a refused token are logged once, survived, and never print the token", async () => {
+    const gh = await startGitHub();
+    const m = startMonitor(gh);
+    expect(await until(() => m.log().includes("primed"))).toBe(true);
+    expect([...gh.stats.auths].every((a) => a === `Bearer ${TOKEN}`)).toBe(true);
+
+    gh.fail(4, 502);
+    expect(await until(() => m.log().includes("reading GitHub again"))).toBe(true);
+    expect(m.log().split("HTTP 502").length - 1).toBe(1);
+
+    gh.fail(1, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1) });
+    expect(await until(() => /rate limited/.test(m.log()))).toBe(true);
+    const at = gh.stats.ok + gh.stats.notModified;
+    await sleep(400);
+    expect(gh.stats.ok + gh.stats.notModified).toBeLessThanOrEqual(at + 1);
+    gh.lists.comments.unshift(comment(42, "alice"));
+    expect(await until(() => m.keys().includes("github:comment:42"), 5000)).toBe(true);
+
+    const reads = m.tokenReads();
+    gh.fail(2, 401);
+    expect(await until(() => m.log().includes("HTTP 401"))).toBe(true);
+    expect(await until(() => m.tokenReads() > reads)).toBe(true);
+    gh.lists.comments.unshift(comment(43, "bob"));
+    expect(await until(() => m.keys().includes("github:comment:43"))).toBe(true);
+
+    expect(m.child.exitCode).toBe(null);
+    expect(m.log()).not.toContain("STUBTOKEN");
+    expect(readFileSync(m.wake, "utf8")).not.toContain("STUBTOKEN");
+  });
+
+  test("a network error is survived, logged once, and backs off", async () => {
+    const gh = await startGitHub();
+    const m = startMonitor(gh);
+    expect(await until(() => m.log().includes("primed"))).toBe(true);
+    await gh.close();
+    expect(await until(() => m.log().includes("cannot read GitHub"))).toBe(true);
+    await sleep(6 * TICK);
+    expect(m.log().split("cannot read GitHub").length - 1).toBe(1);
+    expect(m.child.exitCode).toBe(null);
+  });
+
+  test("no repos: it refuses to start and names the setting", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "ghmon-"));
+    cleanups.push(() => rmSync(tmp, { recursive: true, force: true }));
+    writeFileSync(join(tmp, "opsbot.json"), JSON.stringify({ name: "testbot", streams: { github: { org: "example-org" } } }));
+    const r = spawnSync(SCRIPT, [], { encoding: "utf8", env: { PATH: `${dirname(NODE)}:${process.env.PATH}`, HOME: tmp, OPSBOT_ROOT: tmp, OPSBOT_CONFIG: join(tmp, "opsbot.json") } });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("streams.github.repos is not set");
+  });
+});

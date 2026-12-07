@@ -1,0 +1,363 @@
+#!/usr/bin/env node
+// heartbeat.d: GitHub activity as check items, installed by the opsbot-github skill. Reads only,
+// through `gh api graphql` with the login gh is signed in as. Never comments, labels, reviews,
+// merges or marks anything read.
+//
+// Scope, streams.github in opsbot.json (at least one):
+//   repos         ["owner/repo", ...]: each read directly, so a change is seen at once
+//   org           "owner": every repo of it, through search
+//   involves      true: anything the signed-in user is involved in, through search
+//   watch_state   the name of a log-branch baseline holding a watch list, {entries: [{ref, note}]},
+//                 ref "owner/repo" (the whole repo) or "owner/repo#123" (one issue or PR); read with
+//                 `opsbot-core log state get` and changed with `opsbot-github watch add|remove`
+// Who is who:
+//   skip_authors        logins whose items are dropped (a CI account that comments on every PR)
+//   ignore_actors       regular expressions; a matching login's items are recorded, not shown
+//   automated_prefixes  a body that starts with one is `automated: true` (default: the bot's mark)
+//   operator            the operator's login; their items carry `operator: true`
+//   cap                 the most items printed in one check (50)
+//
+// Two queries, so a quiet check costs one cheap one:
+//   1. what changed since OPSBOT_SINCE, every repo and search at once: issue and PR numbers with
+//      their update times, and each repo's newest releases;
+//   2. only for what changed, 20 at a time: each one's comments, reviews, review comments and
+//      open, close, merge and reopen events since OPSBOT_SINCE. A long timeline or a review with
+//      many comments is read on, page by page.
+//
+// One NDJSON item per event, oldest first:
+//   {key, at, conv: "github:<repo>#<n>", kind: "group", from: <login>, text, url, reply: <the
+//    issue or PR's URL>, event, repo, number, type: "issue"|"pr", title, state, ref, draft?,
+//    path?, line?, verdict?, automated?, operator?, bot?, report?}
+//   update          github:<repo>#<n>@<updatedAt>   an issue or PR opened or updated; a later update is new again
+//   comment         github:comment:<id>             on an issue, or in a PR's conversation
+//   review_comment  github:review-comment:<id>      on a line of a PR's diff, with path and line
+//   review          github:review:<id>              a submitted review: its verdict and summary
+//   release         github:release:<repo>@<tag>     conv is github:<repo>
+// `ref` is the link text the kit's references section asks for: TAG#12 or TAG PR#12 when the repo
+// has a tag in references.repos, else owner/repo#12 or owner/repo PR#12. A person's text (a
+// comment, a review, a new issue's body) is in `text` whole, never cut. An update whose only news
+// is a comment or review shown as its own item is recorded, not shown (report: false).
+//
+// Overflow: at most `cap` items are printed, oldest first; past that it exits 1 saying how many
+// wait, so the core holds the watermark and the next check prints the rest. Nothing is dropped and
+// nothing unprinted is marked seen. A read that fails prints what was read, then exits 1 with the
+// reason. Keeps no state, so OPSBOT_PEEK=1 changes nothing.
+// OPSBOT_GITHUB_PAGE (tests only) replaces every page size.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const die = (msg) => { console.error(msg); process.exit(1); };
+let cfg;
+try { cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8")); } catch (e) { die(`cannot read opsbot.json: ${e.code || e.message}`); }
+const st = (cfg.streams && cfg.streams.github) || {};
+const errors = [];
+const lc = (s) => String(s).toLowerCase();
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
+
+const repos = [];
+for (const r of Array.isArray(st.repos) ? st.repos : []) {
+  if (typeof r === "string" && REPO_RE.test(r)) repos.push(r);
+  else errors.push(`streams.github.repos has ${JSON.stringify(r)}, not owner/repo`);
+}
+const org = typeof st.org === "string" && /^[\w.-]+$/.test(st.org) ? st.org : null;
+if (st.org !== undefined && !org) errors.push(`streams.github.org is ${JSON.stringify(st.org)}, not an owner name`);
+const involves = st.involves === true;
+const watchState = typeof st.watch_state === "string" && st.watch_state ? st.watch_state : null;
+const operator = typeof st.operator === "string" && st.operator ? lc(st.operator) : null;
+const skip = new Set(strings(st.skip_authors).map((s) => lc(s).replace(/\[bot\]$/, "")));
+const ignore = [];
+for (const re of strings(st.ignore_actors)) {
+  try { ignore.push(new RegExp(re)); } catch { errors.push(`streams.github.ignore_actors has ${JSON.stringify(re)}, not a regular expression`); }
+}
+const prefixes = (Array.isArray(st.automated_prefixes) ? strings(st.automated_prefixes) : strings([cfg.mark]));
+const cap = Number.isInteger(st.cap) && st.cap > 0 ? st.cap : 50;
+const tags = new Map();
+const refRepos = cfg.references && cfg.references.repos && typeof cfg.references.repos === "object" ? cfg.references.repos : {};
+for (const [tag, repo] of Object.entries(refRepos)) if (typeof repo === "string") tags.set(lc(repo), tag);
+
+const PAGE = Number(process.env.OPSBOT_GITHUB_PAGE) > 0 ? Number(process.env.OPSBOT_GITHUB_PAGE) : 100;
+const BATCH = Number(process.env.OPSBOT_GITHUB_PAGE) > 0 ? Number(process.env.OPSBOT_GITHUB_PAGE) : 20;
+const MAX_PAGES = 10;
+
+const givenSince = Date.parse(process.env.OPSBOT_SINCE || "");
+if (process.env.OPSBOT_SINCE && !Number.isFinite(givenSince)) die(`OPSBOT_SINCE is not a time: ${process.env.OPSBOT_SINCE}`);
+const SINCE = new Date(Number.isFinite(givenSince) ? givenSince : Date.now() - 864e5).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+const seen = new Set();
+if (process.env.OPSBOT_SEEN && existsSync(process.env.OPSBOT_SEEN)) {
+  for (const l of readFileSync(process.env.OPSBOT_SEEN, "utf8").split("\n")) if (l.trim()) seen.add(l.trim());
+}
+
+// ------------------------------------------------------------------ the watch list
+
+const watchRepos = [];
+const watchItems = [];
+function parseRef(s) {
+  const t = String(s || "").trim().replace(/^https?:\/\//, "").replace(/^(www\.)?github\.com\//, "");
+  let m = t.match(/^([\w.-]+)\/([\w.-]+?)(?:\.git)?\/(?:pull|issues)\/(\d+)(?:[/?#].*)?$/) || t.match(/^([\w.-]+)\/([\w.-]+?)#(\d+)$/);
+  if (m) return { repo: `${m[1]}/${m[2]}`, number: Number(m[3]) };
+  m = t.match(/^([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+  return m ? { repo: `${m[1]}/${m[2]}` } : null;
+}
+if (watchState) {
+  const core = process.env.OPSBOT_CORE || join(root, ".agents/skills/opsbot-core/scripts/opsbot-core");
+  const dir = mkdtempSync(join(tmpdir(), "opsbot-github-watch-"));
+  try {
+    const out = join(dir, "value.json");
+    const r = spawnSync(core, ["log", "state", "get", watchState, "--json-out", out], { cwd: root, env: { ...process.env, OPSBOT_ROOT: root }, encoding: "utf8", timeout: 60000 });
+    if (r.status !== 0) throw new Error(String(r.stderr || r.stdout || r.error?.code || "error").split("\n").find((l) => l.trim()) || `exit ${r.status}`);
+    const v = JSON.parse(readFileSync(out, "utf8"));
+    (v && Array.isArray(v.entries) ? v.entries : []).forEach((e, i) => {
+      const ref = parseRef(e && e.ref);
+      if (!ref) errors.push(`watch list entry ${i + 1} (${JSON.stringify(e && e.ref)}) is not owner/repo, owner/repo#n or a GitHub URL`);
+      else (ref.number ? watchItems : watchRepos).push(ref.number ? ref : ref.repo);
+    });
+  } catch (e) {
+    errors.push(`the watch list (log state ${watchState}) could not be read: ${e.message}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (!repos.length && !org && !involves && !watchState) {
+  die("streams.github sets no scope: give repos, org, involves or watch_state in opsbot.json");
+}
+
+// ------------------------------------------------------------------ reading GitHub
+
+const J = JSON.stringify;
+const GH = process.env.OPSBOT_GH || "gh";
+/** One GraphQL call. {data, errors: [messages]}; throws when there is no data at all. */
+function gql(body, vars = {}) {
+  const decl = [/\$since\b/.test(body) && "$since: DateTime!", /\$after\b/.test(body) && "$after: String!"].filter(Boolean);
+  const query = `query${decl.length ? `(${decl.join(", ")})` : ""} {\n${body}\n}`;
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  if (/\$since\b/.test(body)) args.push("-f", `since=${SINCE}`);
+  for (const [k, v] of Object.entries(vars)) args.push("-f", `${k}=${v}`);
+  const r = spawnSync(GH, args, { encoding: "utf8", maxBuffer: 256 << 20, timeout: 120000 });
+  if (r.error) throw new Error(`gh could not run: ${r.error.code || r.error.message}`);
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch { out = null; }
+  const msgs = out && Array.isArray(out.errors) ? [...new Set(out.errors.map((e) => e && e.message).filter(Boolean))] : [];
+  if (!out || !out.data || typeof out.data !== "object") {
+    throw new Error(msgs.join("; ") || String(r.stderr || "").trim().split("\n")[0] || `gh exit ${r.status}, no data`);
+  }
+  return { data: out.data, errors: msgs };
+}
+const repoArgs = (r) => { const [o, n] = r.split("/"); return `owner: ${J(o)}, name: ${J(n)}`; };
+
+// the canonical spelling of a repo: as written in settings when it is there, else GitHub's
+const spelled = new Map();
+for (const r of [...repos, ...watchRepos, ...watchItems.map((w) => w.repo)]) if (!spelled.has(lc(r))) spelled.set(lc(r), r);
+const spell = (r) => spelled.get(lc(r)) || r;
+
+// ------------------------------------------------------------------ 1. what changed
+
+const changed = new Map(); // lc "repo#n" -> {repo, n}
+const releases = []; // {repo, node}
+const addChanged = (repo, n) => { const k = `${lc(repo)}#${n}`; if (!changed.has(k)) changed.set(k, { repo: spell(repo), n }); };
+
+const ISSUES = (after) => `issues(first: ${PAGE}${after ? ", after: $after" : ""}, filterBy: {since: $since}, orderBy: {field: UPDATED_AT, direction: DESC}) { pageInfo { hasNextPage endCursor } nodes { number updatedAt } }`;
+const PULLS = (after) => `pullRequests(first: ${PAGE}${after ? ", after: $after" : ""}, orderBy: {field: UPDATED_AT, direction: DESC}) { pageInfo { hasNextPage endCursor } nodes { number updatedAt } }`;
+const STAMP = "... on Issue { number updatedAt repository { nameWithOwner } } ... on PullRequest { number updatedAt repository { nameWithOwner } }";
+const SEARCH = (q, after) => `search(type: ISSUE, first: ${PAGE}${after ? ", after: $after" : ""}, query: ${J(`${q} updated:>=${SINCE}`)}) { issueCount pageInfo { hasNextPage endCursor } nodes { ${STAMP} } }`;
+
+const allRepos = [];
+for (const r of [...repos, ...watchRepos]) if (!allRepos.some((x) => lc(x) === lc(r))) allRepos.push(r);
+const searches = [];
+if (org) searches.push(`org:${org}`);
+if (involves) searches.push("involves:@me");
+const singles = watchItems.filter((w) => !allRepos.some((r) => lc(r) === lc(w.repo)));
+
+/** Read on a connection page by page; `sel(after)` is the query body. Returns the extra nodes. */
+function readOn(what, sel, conn, first) {
+  const nodes = [];
+  let info = first;
+  for (let p = 1; info && info.hasNextPage; p++) {
+    if (p >= MAX_PAGES) { errors.push(`${what}: more than ${MAX_PAGES} pages changed; not all were read`); break; }
+    const { data } = gql(`x: ${sel}`, { after: info.endCursor });
+    const c = conn(data.x);
+    if (!c) { errors.push(`${what}: could not read on`); break; }
+    nodes.push(...(c.nodes || []));
+    info = c.pageInfo;
+  }
+  return nodes;
+}
+
+const lines = [];
+allRepos.forEach((r, i) => lines.push(`  r${i}: repository(${repoArgs(r)}) { ${ISSUES()} ${PULLS()} releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName name publishedAt isDraft url author { login } } } }`));
+searches.forEach((q, i) => lines.push(`  s${i}: ${SEARCH(q)}`));
+singles.forEach((w, i) => lines.push(`  w${i}: repository(${repoArgs(w.repo)}) { issueOrPullRequest(number: ${w.number}) { ${STAMP} } }`));
+try {
+  const { data, errors: said } = gql(lines.join("\n"));
+  if (said.length) errors.push(`GitHub said: ${said.join("; ")}`);
+  allRepos.forEach((r, i) => {
+    const x = data[`r${i}`];
+    if (!x) { errors.push(`${r}: not found, or not readable with this login`); return; }
+    const iss = [...(x.issues.nodes || []), ...readOn(`${r} issues`, `repository(${repoArgs(r)}) { ${ISSUES(true)} }`, (d) => d && d.issues, x.issues.pageInfo)];
+    for (const n of iss) addChanged(r, n.number);
+    let prs = (x.pullRequests.nodes || []).filter((n) => n.updatedAt >= SINCE);
+    const last = (x.pullRequests.nodes || []).slice(-1)[0];
+    if (last && last.updatedAt >= SINCE) {
+      // ordered newest first: read on only while the pages still reach into the window
+      let info = x.pullRequests.pageInfo;
+      for (let p = 1; info && info.hasNextPage; p++) {
+        if (p >= MAX_PAGES) { errors.push(`${r} pull requests: more than ${MAX_PAGES} pages changed; not all were read`); break; }
+        const { data: d } = gql(`x: repository(${repoArgs(r)}) { ${PULLS(true)} }`, { after: info.endCursor });
+        const nodes = (d.x && d.x.pullRequests.nodes) || [];
+        prs = prs.concat(nodes.filter((n) => n.updatedAt >= SINCE));
+        if (!nodes.length || nodes[nodes.length - 1].updatedAt < SINCE) break;
+        info = d.x.pullRequests.pageInfo;
+      }
+    }
+    for (const n of prs) addChanged(r, n.number);
+    for (const node of (x.releases && x.releases.nodes) || []) releases.push({ repo: r, node });
+  });
+  searches.forEach((q, i) => {
+    const x = data[`s${i}`];
+    if (!x) { errors.push(`search ${q}: no answer`); return; }
+    const nodes = [...(x.nodes || []), ...readOn(`search ${q}`, SEARCH(q, true), (d) => d, x.pageInfo)];
+    for (const n of nodes) if (n && n.repository && Number.isInteger(n.number)) addChanged(n.repository.nameWithOwner, n.number);
+  });
+  singles.forEach((w, i) => {
+    const x = data[`w${i}`];
+    const it = x && x.issueOrPullRequest;
+    if (!it) { errors.push(`watched ${w.repo}#${w.number}: not found`); return; }
+    if (it.updatedAt >= SINCE) addChanged(w.repo, w.number);
+  });
+} catch (e) {
+  errors.unshift(`GitHub could not be read: ${e.message}`);
+}
+
+// ------------------------------------------------------------------ 2. each one's events
+
+const ACTOR = "author { __typename login }";
+const REVIEW_COMMENTS = (after) => `comments(first: ${PAGE}${after ? ", after: $after" : ""}) { pageInfo { hasNextPage endCursor } nodes { databaseId url body path line originalLine createdAt ${ACTOR} replyTo { databaseId } } }`;
+const TL_ISSUE = `pageInfo { hasNextPage endCursor } nodes { __typename
+      ... on IssueComment { databaseId url body createdAt ${ACTOR} }
+      ... on ClosedEvent { id createdAt actor { __typename login } }
+      ... on ReopenedEvent { id createdAt actor { __typename login } } }`;
+const TL_PR = `pageInfo { hasNextPage endCursor } nodes { __typename
+      ... on IssueComment { databaseId url body createdAt ${ACTOR} }
+      ... on ClosedEvent { id createdAt actor { __typename login } }
+      ... on ReopenedEvent { id createdAt actor { __typename login } }
+      ... on MergedEvent { id createdAt actor { __typename login } }
+      ... on PullRequestReview { id databaseId url body state submittedAt createdAt ${ACTOR} ${REVIEW_COMMENTS()} } }`;
+const TL_ARGS = (after, types) => `since: $since, first: ${PAGE}${after ? ", after: $after" : ""}, itemTypes: [${types}]`;
+const ISSUE_TYPES = "ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT";
+const PR_TYPES = "ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, MERGED_EVENT, PULL_REQUEST_REVIEW";
+const ITEM = `... on Issue { __typename id number title url state createdAt updatedAt body ${ACTOR}
+    timelineItems(${TL_ARGS(false, ISSUE_TYPES)}) { ${TL_ISSUE} } }
+  ... on PullRequest { __typename id number title url state isDraft createdAt updatedAt body ${ACTOR}
+    timelineItems(${TL_ARGS(false, PR_TYPES)}) { ${TL_PR} } }`;
+
+const details = []; // {repo, x}
+const list = [...changed.values()];
+for (let b = 0; b < list.length; b += BATCH) {
+  const batch = list.slice(b, b + BATCH);
+  const q = `${batch.map((c, j) => `  i${j}: repository(${repoArgs(c.repo)}) { issueOrPullRequest(number: ${c.n}) { ${ITEM} } }`).join("\n")}`;
+  let res;
+  try { res = gql(q); } catch (e) { errors.push(`GitHub could not be read for ${batch.map((c) => `${c.repo}#${c.n}`).join(", ")}: ${e.message}`); continue; }
+  batch.forEach((c, j) => {
+    const x = res.data[`i${j}`] && res.data[`i${j}`].issueOrPullRequest;
+    if (!x) { errors.push(`${c.repo}#${c.n}: not found`); return; }
+    try {
+      const pr = x.__typename === "PullRequest";
+      const more = readOn(`${c.repo}#${c.n} timeline`, `node(id: ${J(x.id)}) { ... on ${pr ? "PullRequest" : "Issue"} { timelineItems(${TL_ARGS(true, pr ? PR_TYPES : ISSUE_TYPES)}) { ${pr ? TL_PR : TL_ISSUE} } } }`, (d) => d && d.timelineItems, x.timelineItems.pageInfo);
+      x.timelineItems.nodes = [...(x.timelineItems.nodes || []), ...more];
+      for (const t of x.timelineItems.nodes) {
+        if (t && t.__typename === "PullRequestReview" && t.comments && t.comments.pageInfo && t.comments.pageInfo.hasNextPage) {
+          t.comments.nodes = [...t.comments.nodes, ...readOn(`${c.repo}#${c.n} review ${t.databaseId}`, `node(id: ${J(t.id)}) { ... on PullRequestReview { ${REVIEW_COMMENTS(true)} } }`, (d) => d && d.comments, t.comments.pageInfo)];
+        }
+      }
+      details.push({ repo: c.repo, x });
+    } catch (e) { errors.push(`${c.repo}#${c.n}: ${e.message}`); details.push({ repo: c.repo, x }); }
+  });
+}
+
+// ------------------------------------------------------------------ items
+
+const loginOf = (a) => (a && typeof a.login === "string" ? a.login : "ghost");
+const isBot = (a) => !!a && (a.__typename === "Bot" || /\[bot\]$/.test(a.login || ""));
+const items = [];
+/** Who-is-who on an item; null when its author is skipped. */
+function decorate(item, actor, body) {
+  const login = loginOf(actor);
+  if (skip.has(lc(login).replace(/\[bot\]$/, ""))) return null;
+  item.from = login;
+  if (typeof body === "string" && prefixes.some((p) => body.trimStart().startsWith(p))) item.automated = true;
+  if (operator && lc(login) === operator) item.operator = true;
+  if (isBot(actor)) item.bot = true;
+  if (ignore.some((re) => re.test(login))) item.report = false;
+  return item;
+}
+const refOf = (repo, n, pr) => { const tag = tags.get(lc(repo)); return tag ? `${tag}${pr ? " PR" : ""}#${n}` : `${repo}${pr ? " PR" : ""}#${n}`; };
+const keep = (it) => { if (it) items.push(it); };
+
+for (const { repo, x } of details) {
+  const pr = x.__typename === "PullRequest";
+  const ref = refOf(repo, x.number, pr);
+  const state = lc(x.state || "");
+  const base = { conv: `github:${repo}#${x.number}`, kind: "group", reply: x.url, repo, number: x.number, type: pr ? "pr" : "issue", title: x.title, state, ref, ...(pr && x.isDraft ? { draft: true } : {}) };
+  const own = [];
+  const changes = []; // {what, actor, at}
+  if (x.createdAt >= SINCE) changes.push({ what: "opened", actor: x.author, at: x.createdAt });
+  for (const t of (x.timelineItems && x.timelineItems.nodes) || []) {
+    if (!t) continue;
+    if (t.__typename === "IssueComment") {
+      if (t.createdAt < SINCE) continue;
+      own.push(decorate({ key: `github:comment:${t.databaseId}`, at: t.createdAt, ...base, event: "comment", url: t.url, text: `comment on ${ref}: ${t.body || ""}` }, t.author, t.body));
+    } else if (t.__typename === "ClosedEvent" || t.__typename === "ReopenedEvent" || t.__typename === "MergedEvent") {
+      if (t.createdAt < SINCE) continue;
+      changes.push({ what: { ClosedEvent: "closed", ReopenedEvent: "reopened", MergedEvent: "merged" }[t.__typename], actor: t.actor, at: t.createdAt });
+    } else if (t.__typename === "PullRequestReview") {
+      if (t.state === "PENDING") continue;
+      const at = t.submittedAt || t.createdAt;
+      const body = t.body || "";
+      if (at >= SINCE && !(t.state === "COMMENTED" && !body.trim())) {
+        const verdict = lc(t.state).replace(/_/g, " ");
+        own.push(decorate({ key: `github:review:${t.databaseId}`, at, ...base, event: "review", verdict, url: t.url, text: `review of ${ref}: ${verdict}${body ? `: ${body}` : ""}` }, t.author, body));
+      }
+      for (const c of (t.comments && t.comments.nodes) || []) {
+        if (!c || c.createdAt < SINCE) continue;
+        const line = c.line ?? c.originalLine ?? null;
+        own.push(decorate({ key: `github:review-comment:${c.databaseId}`, at: c.createdAt, ...base, event: "review_comment", path: c.path, line, url: c.url,
+          text: `review comment on ${ref} at ${c.path}${line ? `:${line}` : ""}${c.replyTo ? " (a reply)" : ""}: ${c.body || ""}` }, c.author, c.body));
+      }
+    }
+  }
+  // a merge closes too: the merge says it
+  const merged = changes.some((c) => c.what === "merged");
+  const shown = merged ? changes.filter((c) => c.what !== "closed") : changes;
+  if (x.updatedAt >= SINCE) {
+    shown.sort((a, b) => (a.at < b.at ? -1 : 1));
+    const latest = shown[shown.length - 1];
+    const opened = shown.find((c) => c.what === "opened");
+    const says = shown.map((c) => `${c.what} by ${loginOf(c.actor)}`).join(", ");
+    const text = `${ref} ${state}${x.isDraft ? " draft" : ""}: ${x.title}${says ? ` (${says})` : ""}${opened && x.body ? `\n\n${x.body}` : ""}`;
+    const up = decorate({ key: `github:${repo}#${x.number}@${x.updatedAt}`, at: x.updatedAt, ...base, event: "update", url: x.url, text }, latest ? latest.actor : x.author, opened ? x.body : undefined);
+    if (up && !shown.length && own.some((o) => o && o.report !== false)) up.report = false;
+    keep(up);
+  }
+  own.forEach(keep);
+}
+for (const { repo, node } of releases) {
+  if (node.isDraft || !node.publishedAt || node.publishedAt < SINCE) continue;
+  keep(decorate({ key: `github:release:${repo}@${node.tagName}`, at: node.publishedAt, conv: `github:${repo}`, kind: "group", event: "release", repo, url: node.url,
+    text: `release ${node.tagName} of ${repo}${node.name && node.name !== node.tagName ? ` (${node.name})` : ""}` }, node.author || { login: "release" }));
+}
+
+// ------------------------------------------------------------------ print, capped, oldest first
+
+const fresh = items.filter((i) => !seen.has(i.key)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+const out = fresh.slice(0, cap);
+for (const it of out) console.log(JSON.stringify(it));
+const waiting = fresh.length - out.length;
+const said = [];
+if (errors.length) said.push(errors.length === 1 ? errors[0] : `${errors[0]} (and ${errors.length - 1} more: ${errors.slice(1).join("; ")})`);
+if (waiting > 0) said.push(`${waiting} more GitHub item${waiting === 1 ? "" : "s"} past the cap of ${cap}; the watermark holds and the next check prints them`);
+if (said.length) die(said.join("; "));
