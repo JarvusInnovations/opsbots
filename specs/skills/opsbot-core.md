@@ -120,7 +120,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `wake wait --until <epoch seconds>` | the schedule monitor's poller, run by the session's one `Monitor` call and by nothing else: polls every 2 seconds from the line counts the last check recorded; prints the new lines of any wake file, each prefixed with the file's basename and cut to 300 characters, at most 20, and exits 0; or prints `cycle due` and exits 0 when the time passes. Without a recorded count for a file it starts at that file's end. A time more than 1 800 seconds ahead is refused | 0 · 2 |
 | `next-delay` | reads the log and the cadence table; prints `<seconds> <reason>`. With `loop.schedule: "monitor"` no delay passes 1 740 seconds (29 minutes: the delay plus the monitor's one-minute margin stays inside the harness's 30-minute limit), and a capped reason says so: `night (capped at 29 min: a monitor's limit)` | 0 |
 | `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
-| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, delegation rubric); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, and a few lines naming the other due routines) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
+| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, delegation rubric); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, and a few lines naming the other due routines) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status|release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
 | `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · session-ended · stopped`; times default to now; end closes the open one | 0 |
@@ -351,6 +351,46 @@ a tag, `cold-start` prints, right after the section's text and inside the same s
 `Your tags:` and a table `| Tag | Repository |`, one row per tag in the order written. When
 `references` is unset or `repos` is empty, nothing is added. The file in `references/pack/` stays
 the spec's text; the table is the bot's.
+
+## Mentions and attention
+
+A fourth kit section rides every cold-start pack, after the references section and ahead of the
+mode section. A bot that mentions people casually, or in threads they never followed, spends
+their attention for them. A typed `@name` notifies nobody, and to the bot it looks as if it did.
+
+**`references/pack/18-attention.md`**, verbatim:
+
+> # A mention costs the person something
+>
+> Everyone on a busy team has more threads than attention. A mention pulls a person out of
+> what they were doing, and where it lands decides what it costs them. This holds in every
+> team channel: Slack, Discord, a WhatsApp group, a comment on an issue.
+>
+> - **Do not pull someone new into a deep thread.** A mention in a long thread a person has
+>   not been following hands them the whole thread to read. Done casually, and in many
+>   threads, it floods them. Before you mention anyone in a thread, check whether they have
+>   already been part of it.
+> - **When a thread is blocked on one person and the question has to be asked there,** write
+>   the message so it stands alone: what you need from them, the facts they need to answer,
+>   and by when. Say plainly that they only need to read and answer this one message, not
+>   catch up on the thread.
+> - **Otherwise start fresh.** A new thread in the right channel, with the people you need
+>   named at the top and a self-contained statement of the task or the question: what it is,
+>   why now, what you need from each of them, links to the records. Link the old thread for
+>   anyone who wants the history; never make reading it the price of answering.
+> - **Mention a person only when you need something from them, or they asked to be told.**
+>   Not for an FYI, not to credit them, not because they were discussed: write the name
+>   without the mention.
+> - **One message, one clear ask per person.** Gather what you need from someone into one
+>   message. Do not mention them again for the same thing until they answer or it is due.
+> - **A group mention** (everyone in a channel, everyone online, a whole team) is for
+>   something that affects all of them now, like an outage. Otherwise never.
+> - **A mention is the platform's real mention, made from the person's id in your record**
+>   (in Slack, `<@U…>`). An `@name` you typed is plain text that notifies nobody and looks
+>   like it did.
+>
+> The test: a person who arrives at your mention knowing nothing can act on it within a
+> minute or two of reading.
 
 ## Rules the commands enforce
 
