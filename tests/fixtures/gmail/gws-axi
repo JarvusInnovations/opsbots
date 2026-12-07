@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+// A stand-in gws-axi for the opsbot-google Gmail reader tests. It serves invented mail from
+// $STUB_DIR/mail.json, renders it with the TOON encoder gws-axi uses, and appends each call's
+// arguments (one JSON array per line) to $STUB_DIR/calls. It never touches a network.
+//
+// mail.json: {
+//   threads: {<thread id>: {labels?: [..], snippet?, spam?, messages: [{id, from, to?, cc?, sent,
+//     body?, subject?, attachments?, message_id?, draft?, trashed?}]}},
+//   fail?: {search?: "<message>", read?: {<id>: "<message>"}, confirm?: "<message>"},
+//   rate_limit_once?: true }
+// A search lists threads newest first, honours --limit and --page, `after:` / `before:` (epoch
+// seconds) on any message's time, `from:<address>` (positive only), `in:spam` against spam threads (only with --include-spam-trash)
+// and `rfc822msgid:<id>` against messages that are neither drafts nor trashed. Any other word of
+// the query is ignored.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { encode } from "@toon-format/toon";
+
+const dir = process.env.STUB_DIR;
+const args = process.argv.slice(2);
+appendFileSync(join(dir, "calls"), JSON.stringify(args) + "\n");
+const mail = JSON.parse(readFileSync(join(dir, "mail.json"), "utf8"));
+const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+const fail = (msg, code = "API_ERROR") => { console.log(encode({ error: msg, code })); process.exit(1); };
+const trunc = (v, n) => (typeof v === "string" && v.length > n ? `${v.slice(0, n - 1)}…` : v);
+const [svc, cmd] = args;
+if (svc !== "gmail") fail("stub knows gmail only");
+if (mail.rate_limit_once && !existsSync(join(dir, "limited"))) { writeFileSync(join(dir, "limited"), ""); fail("Quota exceeded: rateLimitExceeded", "RATE_LIMITED"); }
+const threads = Object.entries(mail.threads || {}).map(([id, t]) => ({ id, ...t }));
+const secs = (m) => Math.floor(Date.parse(m.sent) / 1000);
+
+if (cmd === "search") {
+  const q = opt("--query") || "in:inbox";
+  const rfc = q.match(/rfc822msgid:(\S+)/);
+  if (rfc && mail.fail && mail.fail.confirm) fail(mail.fail.confirm);
+  if (!rfc && mail.fail && mail.fail.search) fail(mail.fail.search);
+  const after = Number((q.match(/after:(\d+)/) || [])[1] || 0);
+  const before = Number((q.match(/before:(\d+)/) || [])[1] || Infinity);
+  const spamQ = /in:spam/.test(q);
+  const from = (q.match(/(?:^|\s)from:(\S+)/) || [])[1];
+  let hits = threads.filter((t) => {
+    if (rfc) return t.messages.some((m) => m.message_id === rfc[1] && !m.draft && !m.trashed);
+    if (from && !t.messages.some((m) => m.from.toLowerCase().includes(from.toLowerCase()))) return false;
+    if (!!t.spam !== spamQ) return false;
+    if (spamQ && !args.includes("--include-spam-trash")) return false;
+    return t.messages.some((m) => secs(m) > after && secs(m) < before);
+  });
+  hits.sort((a, b) => Math.max(...b.messages.map(secs)) - Math.max(...a.messages.map(secs)));
+  const limit = Number(opt("--limit") || 25), start = Number(opt("--page") || 0);
+  const page = hits.slice(start, start + limit);
+  const header = { account: opt("--account") || "x", effective_query: q };
+  if (start + limit < hits.length) header.next_page = String(start + limit);
+  const out = [encode(header), encode({ count: page.length, ...(hits.length > page.length ? { estimated_total: hits.length } : {}) })];
+  if (!page.length) out.push(encode({ threads: `no threads matched \`${q}\`` }));
+  else out.push(encode({ threads: page.map((t) => {
+    const last = t.messages[t.messages.length - 1];
+    return { id: t.id, from: trunc(last.from, 40), subject: trunc(t.messages[0].subject || t.subject || "", 60), last_date: last.sent,
+      message_count: t.messages.length, unread: t.unread ? "✓" : "", labels: (t.labels || []).join(","), snippet: trunc(t.snippet || "", 100) };
+  }) }));
+  console.log(out.join("\n"));
+} else if (cmd === "read") {
+  const id = args[2];
+  if (mail.fail && mail.fail.read && mail.fail.read[id]) fail(mail.fail.read[id]);
+  const byMsg = threads.find((t) => t.messages.some((m) => m.id === id));
+  const thread = threads.find((t) => t.id === id) || byMsg;
+  if (!thread) fail(`No thread or message found with ID '${id}'`, "THREAD_NOT_FOUND");
+  if (args.includes("--headers")) {
+    const m = thread.messages.find((x) => x.id === id) || thread.messages[thread.messages.length - 1];
+    const h = [{ name: "From", value: m.from }, ...(m.message_id ? [{ name: "Message-ID", value: m.message_id }] : []), { name: "Subject", value: m.subject || thread.subject || "" }, ...Object.entries(m.headers || {}).map(([name, value]) => ({ name, value }))];
+    console.log([encode({ account: opt("--account") }), encode({ message: { id: m.id, thread_id: thread.id, internal_date: String(Date.parse(m.sent)) } }), encode({ headers: h }), encode({ body: { from: m.from, body: m.body || "" } })].join("\n"));
+  } else {
+    const rows = thread.messages.map((m, index) => ({ index, id: m.id, from: m.from, to: m.to || "", cc: m.cc || "", date: m.sent, sent: m.sent, unread: false, body_source: "text", body: m.body || "", attachments: (m.attachments || []).map((f) => ({ filename: f, mime_type: "application/octet-stream", size_bytes: 1, attachment_id: "a" })) }));
+    console.log([encode({ account: opt("--account") }), encode({ thread: { id: thread.id, subject: thread.messages[0].subject || thread.subject || "", message_count: rows.length, unread: false } }), encode({ messages: rows })].join("\n"));
+  }
+} else {
+  fail(`stub: gws-axi gmail ${cmd} is not served (a reader must never call it)`);
+}
