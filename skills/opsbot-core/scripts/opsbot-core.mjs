@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "76a51ca" : "dev";
+    VERSION = true ? "a57ce28" : "dev";
   }
 });
 
@@ -621,8 +621,8 @@ function homebrewFormulaFromPath(path, env) {
     if (!isPathInsideRoot(path, root)) {
       continue;
     }
-    const relative5 = path.slice(root.length).replace(/^\/+/, "");
-    const formula = relative5.split("/")[0];
+    const relative6 = path.slice(root.length).replace(/^\/+/, "");
+    const formula = relative6.split("/")[0];
     if (formula) {
       return formula;
     }
@@ -654,8 +654,8 @@ function isKnownPnpmGlobalStore(path, env) {
     if (!isPathInsideRoot(path, root)) {
       return false;
     }
-    const relative5 = path.slice(root.length).replace(/^\/+/, "");
-    return /^\d+\/\.pnpm\//.test(relative5);
+    const relative6 = path.slice(root.length).replace(/^\/+/, "");
+    return /^\d+\/\.pnpm\//.test(relative6);
   });
 }
 function pnpmGlobalStoreRoots(env) {
@@ -2032,7 +2032,7 @@ var init_reference = __esm({
             summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default."
           },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice." }
+          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
         ]
       }
     ];
@@ -3189,7 +3189,7 @@ var init_record = __esm({
 
 // src/opsbot-core/settings.ts
 import { existsSync as existsSync6, readFileSync as readFileSync4 } from "node:fs";
-import { join as join5 } from "node:path";
+import { isAbsolute, join as join5, relative } from "node:path";
 function wakeEntry(v) {
   if (typeof v === "string") return v.trim() ? { entry: { file: v, inputs: null } } : { problem: "wake.files entries must not be empty" };
   if (typeof v !== "object" || v === null || Array.isArray(v)) return { problem: "wake.files entries must be file paths (strings) or {file, inputs} objects" };
@@ -3263,6 +3263,7 @@ function validateSettings(raw) {
     "timezone",
     "rule_card",
     "gate_word",
+    "display_name",
     "loop",
     "cadence",
     "lock_max_minutes",
@@ -3283,6 +3284,7 @@ function validateSettings(raw) {
   ]);
   str2(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
   str2(raw, "mark", "", true);
+  str2(raw, "display_name", "", false, /^[^\n]+$/, "must be one line");
   str2(raw, "timezone", "", false);
   if (typeof raw.timezone === "string" && raw.timezone && !isValidTimeZone(raw.timezone)) {
     problems.push(`timezone ${JSON.stringify(raw.timezone)} is not an IANA time zone`);
@@ -3294,12 +3296,13 @@ function validateSettings(raw) {
   if (raw.repo_sync !== void 0 && raw.repo_sync !== "pull" && raw.repo_sync !== "never" && raw.repo_sync !== "pull-on-clean" && raw.repo_sync !== "never-pull") {
     problems.push(`repo_sync must be pull or never (got ${JSON.stringify(raw.repo_sync)})`);
   }
-  const loop = obj(raw, "loop", "", true);
+  const loop = obj(raw, "loop", "", false);
   if (loop) {
-    allow(loop, "loop.", ["prompt", "autocompact", "model", "permission_mode", "mode", "session_name", "schedule"]);
+    allow(loop, "loop.", ["prompt", "prompt_suffix", "autocompact", "model", "permission_mode", "mode", "session_name", "schedule"]);
     if (loop.mode !== void 0 && !LOOP_MODES.includes(loop.mode)) problems.push(`loop.mode must be one of ${LOOP_MODES.join(", ")}`);
     if (loop.schedule !== void 0 && !LOOP_SCHEDULES.includes(loop.schedule)) problems.push(`loop.schedule must be one of ${LOOP_SCHEDULES.join(", ")}`);
-    str2(loop, "prompt", "loop.", true);
+    str2(loop, "prompt", "loop.", false);
+    str2(loop, "prompt_suffix", "loop.", false, /^[^\n]+$/, "must be one line");
     str2(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, "must be one word of letters, digits, dots, colons, dashes or underscores");
     if (loop.schedule === "monitor" && typeof loop.prompt === "string" && loop.prompt.trimStart().startsWith("/")) {
       problems.push("loop.prompt must not start with a slash command when loop.schedule is monitor: every wake would re-read the command's body");
@@ -3485,8 +3488,11 @@ function repoDirProblems(v, key) {
 function cleanDir(v, d) {
   return typeof v === "string" ? v.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : d;
 }
-function withDefaults(raw) {
+function withDefaults(raw, root) {
   const loop = raw.loop ?? {};
+  const displayName = typeof raw.display_name === "string" && raw.display_name.trim() ? raw.display_name.trim() : raw.name;
+  const promptSuffix = typeof loop.prompt_suffix === "string" && loop.prompt_suffix.trim() ? loop.prompt_suffix.trim() : null;
+  const explicitPrompt = typeof loop.prompt === "string" && loop.prompt.trim() ? loop.prompt : null;
   const cad = raw.cadence ?? {};
   const wh = cad.working_hours ?? {};
   const nh = cad.night_hours ?? {};
@@ -3529,12 +3535,15 @@ function withDefaults(raw) {
   );
   return {
     name: raw.name,
+    display_name: displayName,
     mark: raw.mark,
     timezone: pick(raw.timezone, "UTC"),
     rule_card: pick(raw.rule_card, null),
     gate_word: pick(raw.gate_word, null),
     loop: {
-      prompt: loop.prompt,
+      prompt: explicitPrompt ?? buildLoopPrompt({ name: raw.name, display_name: displayName, suffix: promptSuffix, schedule }, root),
+      prompt_built: explicitPrompt === null,
+      prompt_suffix: promptSuffix,
       autocompact: loop.autocompact === void 0 ? MODE_AUTOCOMPACT[mode] : String(loop.autocompact),
       model: loop.model === void 0 ? null : String(loop.model),
       permission_mode: loop.permission_mode === void 0 ? "auto" : String(loop.permission_mode),
@@ -3585,6 +3594,25 @@ function logNames(v) {
 function defaultSessionName(name) {
   return `bot:${name}`;
 }
+function promptCorePath(root) {
+  if (root) {
+    const shim = shimPath();
+    const rel = relative(root, shim);
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel) && !/\.(ts|mjs)$/.test(rel)) return rel;
+  }
+  return INSTALLED_CORE;
+}
+function buildLoopPrompt(o, root) {
+  const who = o.display_name && o.display_name.trim() ? o.display_name.trim() : o.name;
+  const body = `${who} cycle${o.suffix ? ` (${o.suffix})` : ""}. Follow the opsbot-core skill: start with \`${promptCorePath(root)} cycle begin\`.`;
+  return o.schedule === "self" ? `/loop ${body}` : body;
+}
+function loopPromptForms(prompt) {
+  const p = prompt.trim();
+  if (!p) return [];
+  const body = p.replace(/^\/loop\s+/, "").trim();
+  return body && body !== p ? [p, body] : [p];
+}
 function parseSettingsText(text, where) {
   let raw;
   try {
@@ -3608,26 +3636,27 @@ function loadSettings(root) {
       "Fix it, commit it, and run `settings validate`"
     ]);
   }
-  return { settings: withDefaults(raw), text };
+  return { settings: withDefaults(raw, root), text };
 }
 function trySettings(root) {
   const tryText = (text) => {
     if (text === null) return null;
     const { raw, problems } = parseSettingsText(text, SETTINGS_FILE);
-    return raw && problems.length === 0 ? withDefaults(raw) : null;
+    return raw && problems.length === 0 ? withDefaults(raw, root) : null;
   };
   const head2 = tryText(showHead(root, SETTINGS_FILE));
   if (head2) return head2;
   const p = join5(root, SETTINGS_FILE);
   return existsSync6(p) ? tryText(readFileSync4(p, "utf8")) : null;
 }
-var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, REFERENCE_TAG, REFERENCE_REPO;
+var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE;
 var init_settings = __esm({
   "src/opsbot-core/settings.ts"() {
     "use strict";
     init_dist2();
     init_legacy();
     init_log();
+    init_invocation();
     init_repo();
     init_record();
     SETTINGS_FILE = "opsbot.json";
@@ -3668,12 +3697,13 @@ var init_settings = __esm({
     LOG_BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\.lock(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
     REFERENCE_TAG = /^[A-Z][A-Z0-9]*$/;
     REFERENCE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+    INSTALLED_CORE = ".agents/skills/opsbot-core/scripts/opsbot-core";
   }
 });
 
 // src/opsbot-core/lifecycle.ts
 import { accessSync as accessSync2, constants as constants2, existsSync as existsSync7, mkdirSync, readdirSync as readdirSync2, realpathSync as realpathSync2, statSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join6, relative } from "node:path";
+import { join as join6, relative as relative2 } from "node:path";
 function parsePoint(s) {
   const t = s.replace(/\/+$/, "");
   for (const p of POINTS) {
@@ -3713,7 +3743,7 @@ function discover(root, point) {
       real2 = realpathSync2(path);
     } catch {
     }
-    const rel = relative(root, real2);
+    const rel = relative2(root, real2);
     scripts.push({ point, name, path, source: rel.startsWith("..") ? real2 : rel });
   }
   return { scripts, skipped };
@@ -4105,7 +4135,7 @@ var init_frontmatter = __esm({
 
 // src/opsbot-core/routine-store.ts
 import { existsSync as existsSync9, readdirSync as readdirSync3, readFileSync as readFileSync6 } from "node:fs";
-import { basename as basename3, join as join7, relative as relative2, resolve as resolve3, sep } from "node:path";
+import { basename as basename3, join as join7, relative as relative3, resolve as resolve3, sep } from "node:path";
 function zonedParts(ms, timeZone) {
   const f = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -4410,7 +4440,7 @@ var init_routine_store = __esm({
 import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync10, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync3, rmSync as rmSync4, statSync as statSync2, writeFileSync as writeFileSync5 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename as basename4, dirname as dirname4, join as join8, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
+import { basename as basename4, dirname as dirname4, join as join8, relative as relative4, resolve as resolve4, sep as sep2 } from "node:path";
 function memoryDir(root, s) {
   return s.memory ? resolve4(root, s.memory.dir) : null;
 }
@@ -4468,7 +4498,7 @@ function walk(dir, base = dir) {
     if (e.name.startsWith(".")) continue;
     const p = join8(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p, base));
-    else if (e.isFile()) out.push(relative3(base, p).split(sep2).join("/"));
+    else if (e.isFile()) out.push(relative4(base, p).split(sep2).join("/"));
   }
   return out.sort();
 }
@@ -4492,13 +4522,13 @@ function commitTimes(root, dir) {
 function listMemory(root, dir) {
   const commits = commitTimes(root, dir);
   const dirty = new Set(
-    changedPaths(root, dir).map((p) => relative3(dir, p).split(sep2).join("/"))
+    changedPaths(root, dir).map((p) => relative4(dir, p).split(sep2).join("/"))
   );
   return walk(dir).filter((n) => n !== MEMORY_INDEX).map((name) => {
     const abs = join8(dir, name);
     const buf = readFileSync7(abs);
     const mtime2 = statSync2(abs).mtimeMs;
-    const committed2 = commits.get(relative3(root, abs).split(sep2).join("/"));
+    const committed2 = commits.get(relative4(root, abs).split(sep2).join("/"));
     const changed = dirty.has(name) || committed2 === void 0 ? mtime2 : Math.min(committed2, mtime2);
     return {
       name,
@@ -9812,7 +9842,8 @@ function sessionLogSection(path, opts = {}) {
   if (evs.length === 0) return null;
   const from = Math.max(0, lastCompaction(evs));
   const scope = from > 0 ? "since the last compaction" : "this session";
-  const human = humanMessages2(evs, from + 1);
+  const forms = loopPromptForms(opts.loopPrompt ?? "");
+  const human = humanMessages2(evs, from + 1).filter((h) => !forms.some((f) => h.text.trim().startsWith(f)));
   const calls = toolCalls2(evs, opts.calls ?? 12, from + 1);
   const said = assistantStatements(evs, opts.statements ?? 3, from + 1);
   const pm = opts.perMessage ?? 700;
@@ -9831,8 +9862,11 @@ async function sessionLogSectionLib(path, opts = {}) {
     const lib = await Promise.resolve().then(() => (init_lib(), lib_exports));
     const session = await lib.openSession(path);
     const all = (await lib.humanMessages(session, { window: "last", budget: 0 })).messages;
-    const loop = (opts.loopPrompt ?? "").trim();
-    const spoken = loop ? all.filter((m) => !String(m.text ?? "").trim().startsWith(loop)) : all;
+    const forms = loopPromptForms(opts.loopPrompt ?? "");
+    const spoken = forms.length ? all.filter((m) => {
+      const t = String(m.text ?? "").trim();
+      return !forms.some((f) => t.startsWith(f));
+    }) : all;
     const budget = opts.humanBudget ?? 2400;
     const kept = [];
     let used = 0;
@@ -9877,6 +9911,7 @@ var COMPACTION_MARK, MIDTURN_MARK, TAIL_BYTES, parts, partText, NOISE, clip, hhm
 var init_transcript = __esm({
   "src/opsbot-core/transcript.ts"() {
     "use strict";
+    init_settings();
     COMPACTION_MARK = "This session is being continued from a previous conversation";
     MIDTURN_MARK = "The user sent a new message while you were working:";
     TAIL_BYTES = 16 * 1024 * 1024;
@@ -10157,11 +10192,11 @@ function wakeLineCounts(s, base = null) {
   return Object.fromEntries(wakeFiles(s).map((f) => [f, baseFor(base, f) ?? lineCount(f)]));
 }
 function lastOperatorAt(evs, loopPrompt, after, typed = []) {
-  const prompt = loopPrompt.trim();
+  const forms = loopPromptForms(loopPrompt);
   const own = new Set(typed.map((t) => t.trim()));
   let last = null;
   for (const m of humanMessages2(evs)) {
-    if (m.text.startsWith(prompt) || m.text.startsWith("<task-notification") || m.text.startsWith("<system-reminder")) continue;
+    if (forms.some((f) => m.text.startsWith(f)) || m.text.startsWith("<task-notification") || m.text.startsWith("<system-reminder")) continue;
     if (SLASH_COMMAND.test(m.text) || own.has(m.text)) continue;
     if (after && m.at <= after) continue;
     if (!last || m.at > last) last = m.at;
@@ -10302,6 +10337,7 @@ var init_sleep = __esm({
     init_lifecycle();
     init_repo();
     init_routines();
+    init_settings();
     init_state();
     init_cadence();
     init_transcript();
@@ -11018,7 +11054,7 @@ ${text.replace(/\n+$/, "")}`;
   const kit = kitSections(s.loop.mode, { memory: s.memory !== null, routines: (routines?.files ?? 0) > 0, repos: s.references.repos }).map((k, i) => `\u2550\u2550\u2550 1.${i + 1} ${k.title} (the kit's; updates with the skill)
 ${k.body}`);
   if (transcript) {
-    const body = sessionLog ?? sessionLogSection(transcript);
+    const body = sessionLog ?? sessionLogSection(transcript, { loopPrompt: s.loop.prompt });
     if (body) kit.push(`\u2550\u2550\u2550 1.${kit.length + 1} Before this start
 ${capSection(body, SESSION_LOG_CAP)}`);
   }
@@ -11113,7 +11149,7 @@ async function coldStartCommand(args) {
   let s = null;
   if (text !== null) {
     const { raw, problems } = parseSettingsText(text, SETTINGS_FILE);
-    if (raw && problems.length === 0) s = withDefaults(raw);
+    if (raw && problems.length === 0) s = withDefaults(raw, root);
   }
   s ??= trySettings(root);
   if (!s) {
@@ -12446,7 +12482,7 @@ var init_infra = __esm({
 // src/opsbot-core/commands/hook.ts
 import { existsSync as existsSync18, mkdirSync as mkdirSync6, readFileSync as readFileSync19, writeFileSync as writeFileSync13 } from "node:fs";
 import { homedir as homedir13 } from "node:os";
-import { dirname as dirname11, join as join23, relative as relative4 } from "node:path";
+import { dirname as dirname11, join as join23, relative as relative5 } from "node:path";
 function settingsPath(scope, dir) {
   if (scope === "global") return join23(homedir13(), ".claude", "settings.json");
   return join23(dir, ".claude", "settings.json");
@@ -12454,7 +12490,7 @@ function settingsPath(scope, dir) {
 function hookBase(scope, dir) {
   const shim = shimPath();
   if (scope === "project" && dir) {
-    const rel = relative4(dir, shim);
+    const rel = relative5(dir, shim);
     if (!rel.startsWith("..") && !rel.startsWith("/")) return `"\${CLAUDE_PROJECT_DIR}/${rel}"`;
   }
   return JSON.stringify(shim);
@@ -13478,7 +13514,7 @@ var init_record2 = __esm({
 // src/opsbot-core/commands/logbranch.ts
 import { createHash as createHash5 } from "node:crypto";
 import { existsSync as existsSync21, mkdirSync as mkdirSync8, readFileSync as readFileSync21, writeFileSync as writeFileSync15 } from "node:fs";
-import { isAbsolute, join as join25, resolve as resolve10 } from "node:path";
+import { isAbsolute as isAbsolute2, join as join25, resolve as resolve10 } from "node:path";
 function needBranch(root, _what) {
   return logBranch(root);
 }
@@ -13640,7 +13676,7 @@ function scalar(v) {
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 function writeJsonOut(path, v) {
-  const abs = isAbsolute(path) ? path : resolve10(process.cwd(), path);
+  const abs = isAbsolute2(path) ? path : resolve10(process.cwd(), path);
   writeFileSync15(abs, `${JSON.stringify(v)}
 `);
 }
@@ -14507,7 +14543,7 @@ function settingsCommand(args) {
       if (cs && cs.autoMemoryDirectory !== void 0) {
         let memory;
         try {
-          memory = withDefaults(raw).memory;
+          memory = withDefaults(raw, root).memory;
         } catch {
           memory = void 0;
         }
@@ -14527,9 +14563,9 @@ function settingsCommand(args) {
     } catch {
     }
   }
-  if (raw && problems.length === 0) problems.push(...routineProblems(root, withDefaults(raw), flags.head === true));
+  if (raw && problems.length === 0) problems.push(...routineProblems(root, withDefaults(raw, root), flags.head === true));
   if (raw && problems.length === 0) {
-    const s = withDefaults(raw);
+    const s = withDefaults(raw, root);
     const missing = recallSheetProblems(root, s.record.recall, flags.head === true);
     problems.push(...missing);
     if (missing.length === 0) {
@@ -14552,7 +14588,15 @@ function settingsCommand(args) {
     setExit(1);
     return { settings: `invalid \xB7 ${where} \xB7 ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems };
   }
-  return { settings: `valid \xB7 ${where}` };
+  const notes = [];
+  if (raw) {
+    const st = withDefaults(raw, root);
+    if (!st.loop.prompt_built) {
+      const built = buildLoopPrompt({ name: st.name, display_name: st.display_name, suffix: st.loop.prompt_suffix, schedule: st.loop.schedule }, root);
+      if (st.loop.prompt.trim() !== built) notes.push(`loop.prompt differs from the standard prompt the kit would build: ${JSON.stringify(built)}. Remove loop.prompt to use it (set display_name or loop.prompt_suffix for the parts that vary), or keep yours`);
+    }
+  }
+  return { settings: `valid \xB7 ${where}`, ...notes.length ? { notes } : {} };
 }
 function isLogObj(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);

@@ -255,7 +255,7 @@ export function buildPack(root: string, s: Settings, settingsText: string | null
   }
   const kit = kitSections(s.loop.mode, { memory: s.memory !== null, routines: (routines?.files ?? 0) > 0, repos: s.references.repos }).map((k, i) => `═══ 1.${i + 1} ${k.title} (the kit's; updates with the skill)\n${k.body}`);
   if (transcript) {
-    const body = sessionLog ?? sessionLogSection(transcript);
+    const body = sessionLog ?? sessionLogSection(transcript, { loopPrompt: s.loop.prompt });
     if (body) kit.push(`═══ 1.${kit.length + 1} Before this start\n${capSection(body, SESSION_LOG_CAP)}`);
   }
   if (s.loop.schedule === "monitor") {
@@ -351,7 +351,7 @@ export async function coldStartCommand(args: string[]): Promise<string> {
   let s: Settings | null = null;
   if (text !== null) {
     const { raw, problems } = parseSettingsText(text, SETTINGS_FILE);
-    if (raw && problems.length === 0) s = withDefaults(raw);
+    if (raw && problems.length === 0) s = withDefaults(raw, root);
   }
   s ??= trySettings(root);
   if (!s) {

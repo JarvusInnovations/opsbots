@@ -1,13 +1,14 @@
 {
   "//": "The bot's settings: the only place any loop value is set. Copy to the repo root as opsbot.json, fill in, commit, then run `scripts/opsbot-core settings validate`. A \"//\" key is a comment and is allowed at any level. Values below are examples.",
   "name": "examplebot",
+  "display_name": "Example Bot",
   "mark": "🤖",
   "timezone": "America/New_York",
   "rule_card": "protocols/rule-card.md",
   "gate_word": "GOAHEAD",
   "loop": {
-    "//": "prompt is sent verbatim by the nudge; include any cold-cache suffix your setup uses. mode (strategist or dispatcher) picks the model and the compaction window; set loop.model or loop.autocompact only to override it. schedule is self (the default: the session schedules its own wakeup with this prompt) or monitor (one bounded Monitor armed at the end of every cycle wakes it when a wake file grows or the next cycle is due; the prompt must then be a plain message, not a slash command, and the nudge defaults tighten to 35 minutes).",
-    "prompt": "/loop examplebot cycle. Follow the opsbot-core skill: start with `cycle begin`.",
+    "//": "prompt is unset: the kit builds the standard one (\"<display_name> cycle (<prompt_suffix>). Follow the opsbot-core skill: start with `<core> cycle begin`.\", /loop-prefixed with schedule self). Set prompt_suffix to a keyword your hooks need in every automated prompt; set prompt only to override the standard prompt. mode (strategist or dispatcher) picks the model and the compaction window; set loop.model or loop.autocompact only to override it. schedule is self (the default: the session schedules its own wakeup with this prompt) or monitor (one bounded Monitor armed at the end of every cycle wakes it when a wake file grows or the next cycle is due; the prompt must then be a plain message, not a slash command, and the nudge defaults tighten to 35 minutes).",
+    "prompt_suffix": "EXAMPLE-KEYWORD",
     "mode": "strategist",
     "permission_mode": "auto"
   },
