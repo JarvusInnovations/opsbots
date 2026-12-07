@@ -119,14 +119,17 @@ describe("start", () => {
       expect(r.out).toContain('"--model",fable');
       expect(r.out).not.toContain('"--autocompact"');
       expect(r.out).toContain('autoCompactEnabled');
+      // idle compaction is always off, with the kit's mark in the settings env
+      expect(r.out).toContain('\\"idleCompaction\\":false');
+      expect(r.out).toContain('\\"OPSBOT_IDLE_COMPACTION\\":\\"off\\"');
       expect(r.out).toContain('CLAUDE_CODE_AUTO_COMPACT_WINDOW');
       expect(r.out).toContain('300000');
       expect(r.out).toContain('"--effort",high,/loop go');
       const c = cli(bot, ["start", "--continue", "--dry-run"]);
       // nothing recorded yet: resume by the session's name, never the directory's most recent
-      expect(c.out).toContain('"--resume",testbot');
+      expect(c.out).toContain('"--resume","bot:testbot"');
       expect(c.out).not.toContain('"--continue"');
-      expect(r.out).toContain('"--name",testbot');
+      expect(r.out).toContain('"--name","bot:testbot"');
     } finally { bot.cleanup(); }
   });
 
@@ -137,12 +140,30 @@ describe("start", () => {
       expect(cli(bot, ["start", "--continue", "--dry-run"]).out).toContain('"--resume",main-loop');
     } finally { bot.cleanup(); }
     expect(validateSettings({ name: "x", mark: "m", loop: { prompt: "p", session_name: "two words" }, runtime: { agent: "x" } }).join(" ")).toContain("session_name");
+    // a colon is allowed, as in the default
+    expect(validateSettings({ name: "x", mark: "m", loop: { prompt: "p", session_name: "ops:main" }, runtime: { agent: "x" } })).toEqual([]);
+    expect(withDefaults({ name: "x", mark: "m", loop: { prompt: "p" }, runtime: { agent: "x" } }).loop.session_name).toBe("bot:x");
+    expect(withDefaults({ name: "x", mark: "m", loop: { prompt: "p", session_name: "x" }, runtime: { agent: "x" } }).loop.session_name).toBe("x");
+  });
+
+  test("a bot whose running session has the old name still resumes it by the recorded session id", () => {
+    const bot = makeBot({ points: ["heartbeat.d"] });
+    try {
+      // the session was started as plain "testbot"; its first cycle recorded its id
+      const r = cli(bot, ["cycle", "begin"], { env: { CLAUDE_CODE_SESSION_ID: "22222222-3333-4444-5555-666666666666" } });
+      expect([0, 10]).toContain(r.code);
+      const c = cli(bot, ["start", "--continue", "--dry-run"]).out;
+      expect(c).toContain('"--resume",22222222-3333-4444-5555-666666666666');
+      expect(c).not.toContain('"--resume","bot:testbot"');
+      // the new name rides along, so the resumed session is renamed bot:testbot
+      expect(c).toContain('"--name","bot:testbot"');
+    } finally { bot.cleanup(); }
   });
 
   test("--continue resumes the session that last ran a cycle, by id, not the directory's most recent", () => {
     const bot = makeBot({ points: ["heartbeat.d"] });
     try {
-      expect(cli(bot, ["start", "--continue", "--dry-run"]).out).toContain('"--resume",testbot');
+      expect(cli(bot, ["start", "--continue", "--dry-run"]).out).toContain('"--resume","bot:testbot"');
       // a cycle begun inside a session marks it as the loop's
       const r = cli(bot, ["cycle", "begin"], { env: { CLAUDE_CODE_SESSION_ID: "11111111-2222-3333-4444-555555555555" } });
       expect([0, 10]).toContain(r.code);

@@ -305,7 +305,7 @@ export function validateSettings(raw: unknown): string[] {
     if (loop.mode !== undefined && !LOOP_MODES.includes(loop.mode as LoopMode)) problems.push(`loop.mode must be one of ${LOOP_MODES.join(", ")}`);
     if (loop.schedule !== undefined && !LOOP_SCHEDULES.includes(loop.schedule as LoopSchedule)) problems.push(`loop.schedule must be one of ${LOOP_SCHEDULES.join(", ")}`);
     str(loop, "prompt", "loop.", true);
-    str(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "must be one word of letters, digits, dots, dashes or underscores");
+    str(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, "must be one word of letters, digits, dots, colons, dashes or underscores");
     if (loop.schedule === "monitor" && typeof loop.prompt === "string" && loop.prompt.trimStart().startsWith("/")) {
       problems.push("loop.prompt must not start with a slash command when loop.schedule is monitor: every wake would re-read the command's body");
     }
@@ -577,7 +577,7 @@ export function withDefaults(raw: Json): Settings {
       permission_mode: loop.permission_mode === undefined ? "auto" : String(loop.permission_mode),
       mode,
       // the main session's name: set when it is created, and how it is found again
-      session_name: typeof loop.session_name === "string" && loop.session_name ? loop.session_name : (raw.name as string),
+      session_name: typeof loop.session_name === "string" && loop.session_name ? loop.session_name : defaultSessionName(raw.name as string),
       schedule,
     },
     cadence,
@@ -624,6 +624,12 @@ function logNames(v: unknown): Record<string, string[]> {
     out[name] = fields.filter((f): f is string => typeof f === "string" && f !== "");
   }
   return out;
+}
+
+/** The main session's name when `loop.session_name` is unset: `bot:<name>`, so a bot's session
+ * stands out among a person's own sessions in the picker and in peer lists. */
+export function defaultSessionName(name: string): string {
+  return `bot:${name}`;
 }
 
 export interface LoadedSettings {
