@@ -9,15 +9,18 @@ Google Meet wrote a transcript for one of its meetings. Without it, the bot sees
 next scheduled check. With it, Google tells a small listener, the listener writes one line saying
 "mail arrived, this many" or "a transcript was written", and the bot's session wakes and looks.
 
-The two halves are independent: install either or both. Each listener only listens. The Gmail
+The two halves are independent: install either or both. Nothing here sends mail: the listeners
+only listen, and the skill's two Gmail readers (below) only read. The Gmail
 listener cannot read a message: its permission is to see that mail exists, not what it says. The
 Meet listener writes the transcript's resource name and nothing else, and the skill's Meet reader
 looks up only when and where the meeting was and where the transcript document is. It never
 reads the transcript itself; the bot's own tools, with their own credential, do that.
 
 You need: the bot's repo with `opsbot-core` installed; a shell as the bot's Linux user; Node 22;
-and a Google Cloud project you can create Pub/Sub objects and an OAuth client in. For Gmail, an
-inbox reader of the bot's own (a `heartbeat.d/` script that turns mail into items). For Meet, a
+and a Google Cloud project you can create Pub/Sub objects and an OAuth client in. For Gmail, the
+`gws-axi` CLI signed in as the bot's user to each mailbox (`gws-axi auth`), for the skill's
+readers, or an inbox reader of the bot's own (a `heartbeat.d/` script that turns mail into
+items). For Meet, a
 Google Workspace account (the Meet API's events need one) and its directory id (step 4).
 
 ## 1. The cloud objects
@@ -57,10 +60,17 @@ From the bot's repo, with `--source gmail` (the default), `meet` or `both`:
 
 It copies the source's two scripts into `opsbot.d/` and prints the blocks for `opsbot.json`. It
 never edits `opsbot.json` itself: merge them, fill in your account and the names from step 1,
-and for Gmail replace the inbox-reader placeholder with the name of the bot's own mail input:
+and for Gmail list the mailboxes the readers read. If the bot has its own inbox reader, name it in
+place of `10-gmail-inbox` and delete the kit's readers from `opsbot.d/heartbeat.d/`.
 
 ```json
 "streams": {
+  "gmail": {
+    "enabled": true,
+    "accounts": [{ "account": "bot@example.com", "sent": true }],
+    "privacy": "domain",
+    "cap": 50
+  },
   "gmail_push": {
     "enabled": true,
     "account": "bot@example.com",
@@ -78,12 +88,23 @@ and for Gmail replace the inbox-reader placeholder with the name of the bot's ow
   }
 },
 "wake": { "files": [
-  { "file": "~/.cache/examplebot/gmail-push.jsonl", "inputs": ["15-gmail-push", "20-mail"] },
+  { "file": "~/.cache/examplebot/gmail-push.jsonl", "inputs": ["15-gmail-push", "10-gmail-inbox"] },
   { "file": "~/.cache/examplebot/meet-push.jsonl", "inputs": ["25-meet-transcripts"] }
 ] }
 ```
 
 Commit the change.
+
+The readers (`10-gmail-inbox`, `11-gmail-sent`) never change a mailbox. By default they show a
+sender as a name and a domain and never a message's text (`"privacy": "full"` shows addresses and
+a short snippet). When a burst brings more than `cap` new threads, the bot gets the oldest `cap`
+and the rest at the next check. For readers without the push, install with
+`--source gmail-read`.
+
+`install --admin` adds two scripts that do change a mailbox, for when you want the bot's help
+with it: `bin/gmail-apply` (apply a gmailctl filter config committed in the repo) and
+`bin/gmail-unsubscribe` (one-click unsubscribe from senders you name). Each only shows what it
+would do unless run with `--apply`, and the bot runs that only when you tell it to.
 
 ## 4. Meet: the account's directory id
 

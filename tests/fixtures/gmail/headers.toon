@@ -1,0 +1,20 @@
+account: bot@example.org
+message:
+  id: 19a0c1d2e3f40011
+  thread_id: 19a0c1d2e3f40010
+  internal_date: "1763125800000"
+headers[4]{name,value}:
+  From,Operator Name <bot@example.org>
+  Message-ID,<CAB+abc123@mail.example.org>
+  List-Unsubscribe,"<https://u.example.com/x?a=1>, <mailto:u@example.com>"
+  Subject,"Re: a, b"
+body:
+  from: Operator Name <bot@example.org>
+  to: Pat Doe <pat@example.org>
+  cc: ""
+  date: x
+  sent: "2026-11-14T08:10:00-05:00"
+  subject: "Re: a, b"
+  body_source: text
+  body: hi
+  attachments: []

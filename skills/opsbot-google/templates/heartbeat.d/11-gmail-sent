@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+// heartbeat.d: the mail the bot's mailboxes sent (each account with sent: true in
+// streams.gmail.accounts), as check items, installed by the opsbot-google skill. Context only: an
+// item says that something was sent, so whatever waited on that send can be closed. It is never an
+// instruction to the bot: every item carries gate_word_void saying so. Reads only, like
+// 10-gmail-inbox: `gws-axi gmail search` and `gws-axi gmail read`, nothing else.
+//
+// One NDJSON item per message sent from the account (or a plus-address of it) since $OPSBOT_SINCE
+// (less lookback_minutes), not in $OPSBOT_SEEN, and confirmed sent:
+//
+//   {key: "gmail-sent:<slug>:<message id>", at, conv: "gmail:<account>", kind: "dm", from, to?,
+//    cc?, subject, thread, message, messages, attachments, sent: true, own, text, gate_word_void}
+//
+// Confirmed sent: a thread read shows live and trashed drafts too, from the account like a send.
+// A message counts only when its id is in the bot's own send log (own_send_log, JSONL with
+// sent_id; own: true), or its Message-ID header finds it under `in:sent rfc822msgid:<id>` in the
+// same thread. A message not confirmed is skipped and counted on stderr; a failed confirming call
+// fails the input. privacy "domain": to and cc as domains, no body; "full": the addresses and the
+// first 200 characters of what was written, quoted history cut.
+//
+// Cap-and-hold as 10-gmail-inbox. No state, no file written: OPSBOT_PEEK=1 changes nothing.
+// The logic is the skill's scripts/gmail-read.mjs (OPSBOT_GMAIL_READ names another copy).
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const lib = process.env.OPSBOT_GMAIL_READ || join(root, ".agents/skills/opsbot-google/scripts/gmail-read.mjs");
+let m;
+try { m = await import(pathToFileURL(lib).href); } catch (e) {
+  console.error(`cannot load ${lib}: ${e.code || e.message}; install the opsbot-google skill`);
+  process.exit(1);
+}
+process.exitCode = await m.main(["sent"]);

@@ -1,0 +1,4 @@
+error: "Account bot@example.org is not authenticated"
+code: AUTH_REQUIRED
+help[1]:
+  Run `gws-axi auth`

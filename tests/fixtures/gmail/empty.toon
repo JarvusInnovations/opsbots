@@ -1,0 +1,6 @@
+account: bot@example.org
+effective_query: "in:sent after:1"
+count: 0
+threads: "no threads matched `in:sent after:1`"
+help[1]:
+  No matches — broaden --query

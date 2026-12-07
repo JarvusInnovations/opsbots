@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# gmail-apply: apply the bot's committed gmailctl filter config to its mailbox. A mailbox-admin
+# script of the opsbot-google skill (installed with `opsbot-google install --admin`). It changes a
+# mailbox, so it is never run by a heartbeat, and the bot runs it with --apply only on its
+# operator's word, given for this change, each time.
+#
+#   bin/gmail-apply             check (the default): compiles the config, runs its offline tests,
+#                               prints `gmailctl diff`; changes nothing
+#   bin/gmail-apply --apply     applies, only when all of these hold:
+#                                 - the config directory has no uncommitted changes
+#                                 - the config compiles and its offline tests pass
+#                                 - gmailctl_home/config.jsonnet is a symlink to this checkout's
+#                                   config, so what is applied is what was reviewed
+#                               It never passes --remove-labels: a label the config drops stays in
+#                               the mailbox until a separate, reviewed step.
+#
+# Settings (streams.gmail.admin in opsbot.json):
+#   gmailctl_dir    the config directory in the repo (config.jsonnet)      default gmailctl
+#   gmailctl_home   gmailctl's own directory, with the credentials and a config.jsonnet symlink
+#                   to the repo's; required
+#   log             a repo path; one JSON line per apply is appended          unset: none
+# Environment: GMAILCTL (the binary; default gmailctl on PATH).
+set -euo pipefail
+ROOT="${OPSBOT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+CONFIG="${OPSBOT_CONFIG:-$ROOT/opsbot.json}"
+cd "$ROOT"
+usage() { echo "usage: bin/gmail-apply [--apply]" >&2; exit 2; }
+[ $# -le 1 ] || usage
+mode=check
+case "${1:-}" in "") ;; --apply) mode=apply ;; -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) usage ;; esac
+cfg() { node -e 'let v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));for(const k of process.argv[2].split("."))v=v==null?undefined:v[k];if(v!=null)process.stdout.write(String(v))' "$CONFIG" "$1" 2>/dev/null || true; }
+dir=$(cfg streams.gmail.admin.gmailctl_dir); dir=${dir:-gmailctl}
+home=$(cfg streams.gmail.admin.gmailctl_home); home=${home/#\~/$HOME}
+log=$(cfg streams.gmail.admin.log)
+gm="${GMAILCTL:-gmailctl}"
+[ -f "$dir/config.jsonnet" ] || { echo "refused: $dir/config.jsonnet is missing (streams.gmail.admin.gmailctl_dir)" >&2; exit 1; }
+[ -n "$home" ] || { echo "refused: streams.gmail.admin.gmailctl_home is not set" >&2; exit 1; }
+"$gm" --config "$dir" debug >/dev/null || { echo "refused: $dir/config.jsonnet does not compile" >&2; exit 1; }
+"$gm" --config "$dir" test >/dev/null 2>&1 || { echo "refused: the offline tests fail ($gm --config $dir test)" >&2; exit 1; }
+[ -e "$home/config.jsonnet" ] || { echo "not wired: $home/config.jsonnet is missing; link it to $ROOT/$dir/config.jsonnet" >&2; exit 1; }
+
+if [ "$mode" = check ]; then
+  git diff --quiet HEAD -- "$dir" 2>/dev/null || echo "note: $dir has uncommitted changes; the diff below is of the working copy and cannot be applied"
+  "$gm" --config "$home" diff
+  echo "check only: nothing was applied. --apply applies, on the operator's word."
+  exit 0
+fi
+
+git diff --quiet HEAD -- "$dir" || { echo "refused: $dir has uncommitted changes; commit and review them first" >&2; exit 1; }
+[ -n "$(git ls-files "$dir/config.jsonnet")" ] || { echo "refused: $dir/config.jsonnet is not committed" >&2; exit 1; }
+[ "$(readlink -f "$home/config.jsonnet")" = "$(readlink -f "$dir/config.jsonnet")" ] || { echo "refused: $home/config.jsonnet does not point at this checkout's $dir/config.jsonnet" >&2; exit 1; }
+commit=$(git rev-parse --short HEAD)
+"$gm" --config "$home" apply --yes
+line=$(node -e 'console.log(JSON.stringify({at:new Date().toISOString(),kind:"filters",by:"gmail-apply",commit:process.argv[1],config_blob:process.argv[2]}))' "$commit" "$(git rev-parse "HEAD:$dir/config.jsonnet")")
+if [ -n "$log" ]; then mkdir -p "$(dirname "$log")"; printf '%s\n' "$line" >>"$log"; fi
+echo "applied: $dir/config.jsonnet at $commit"

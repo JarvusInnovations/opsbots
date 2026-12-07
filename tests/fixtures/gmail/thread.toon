@@ -1,0 +1,45 @@
+account: bot@example.org
+thread:
+  id: 19a0c1d2e3f40010
+  subject: "Report: Q4, \"final\""
+  message_count: 3
+  unread: false
+  attachments: 1
+  attachment_bytes: 12345
+messages[3]:
+  - index: 0
+    id: 19a0c1d2e3f40010
+    from: Pat Doe <pat@example.org>
+    to: bot@example.org
+    cc: ""
+    date: "Fri, 14 Nov 2026 08:00:00 -0500"
+    sent: "2026-11-14T08:00:00-05:00"
+    unread: false
+    body_source: text
+    body: Where is the report?
+    attachments: []
+  - index: 1
+    id: 19a0c1d2e3f40011
+    from: Operator Name <bot@example.org>
+    to: Pat Doe <pat@example.org>
+    cc: "Sam <sam@example.org>, lee@example.org"
+    date: "Fri, 14 Nov 2026 08:10:00 -0500"
+    sent: "2026-11-14T08:10:00-05:00"
+    unread: false
+    body_source: text
+    body: "Sent it this morning, see attached.\r\n\r\n-- \r\nOperator Name\r\n\r\nOn Fri, Nov 14, 2026 at 8:00 AM Pat Doe <pat@example.org> wrote:\r\n> Where is the report?"
+    attachments[1]{filename,mime_type,size_bytes,attachment_id}:
+      "report, final.pdf",application/pdf,12345,ANGjdJ_abc
+  - index: 2
+    id: 19a0c1d2e3f40012
+    from: bot@example.org
+    to: Pat Doe <pat@example.org>
+    cc: ""
+    date: "Fri, 14 Nov 2026 08:20:00 -0500"
+    sent: "2026-11-14T08:20:00-05:00"
+    unread: false
+    body_source: text
+    body: a draft not yet sent
+    attachments: []
+help[1]:
+  1 attachment across this thread
