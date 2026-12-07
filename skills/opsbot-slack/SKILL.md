@@ -220,8 +220,16 @@ through slack-axi in bot mode, and logs the decision. It prints one JSON object.
 | 4 | the screen failed; the operator was told once | wait for it, or ask the operator; nothing was posted |
 | 5 | the token slack-axi would post with is not `bot_user`'s (`auth.test`), or that could not be checked | fix the slack-axi login (`opsbot-slack status`); never post another way |
 | 6 | the loop guard: `{peer_guard: "turns" \| "hourly" \| "unreadable", error, next}` | stop answering the peer; do what `next` says. Never post another way |
+| 7 | a mention would notify nobody: `{mentions: [{line, mention, where?, problem}], resolved?, help}` | write `<@U…>` from your record, or move the mention out of the list, heading, table or link into a sentence (or write the list as `•` lines). Never post another way |
 
-`--dry-run` classifies and screens and posts nothing. `opsbot-slack classify <conv>` prints the
+**Mentions.** Only `<@U…>` notifies anyone. A typed `@name` is turned into `<@U…>` when exactly
+one member of the destination goes by that name (handle, display name or full name, any case),
+and the output lists it under `resolved`; otherwise the post is refused (exit 7). In bot mode a
+real mention survives in a sentence, in bold, in a quote and in `•` lines, but not in a `- ` or
+`1. ` list item, a heading, a table or a link's label: those are refused too, before any Slack
+call. Write a list of people as `• <@U…>: …` lines, or name them in a sentence above a list.
+
+`--dry-run` classifies and screens and posts nothing. A mention problem is refused the same way. `opsbot-slack classify <conv>` prints the
 class alone.
 
 **The posting identity.** A bot that runs as a person's Unix user may share a slack-axi store
