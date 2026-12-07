@@ -63,9 +63,10 @@ where each token goes, is [README.md](README.md).
 
 - a direct message to the bot;
 - an @mention (`app_mention`);
-- a reply in a thread the bot was @mentioned in or started, with no new mention needed (the
-  `message.channels`, `message.groups` and `message.mpim` events in the manifest; every other
-  channel message is dropped unrecorded). A thread the bot only answered in does not count;
+- a reply in a thread the bot was @mentioned in or started, in a channel, private channel or
+  group DM, with no new mention needed (the `message.channels`, `message.groups` and
+  `message.mpim` events in the manifest; every other channel message is dropped unrecorded). A
+  thread the bot only answered in does not count;
 - a reaction on one of the bot's own messages;
 - a new member joining the workspace;
 - with `watch` set, every other message in a watched channel, as a `watch` line
@@ -92,8 +93,8 @@ reports the item to the model: the second reaction means read. It logs every eve
 scope or event subscription shows in `journalctl --user -u opsbot-<bot>-monitor-10-slack-listener`.
 It reconnects with backoff when the socket closes.
 
-The bot's own messages are never items. Its own top-level posts in a channel are remembered as
-thread roots in `slack-own-threads.jsonl`, beside the events file, for 90 days. A reply under
+The bot's own messages are never items. Its own top-level posts in a channel or group DM are
+remembered as thread roots in `slack-own-threads.jsonl`, beside the events file, for 90 days. A reply under
 an older root, or one posted while the listener was down, is still kept when Slack's event
 names the bot as the thread's parent author (`parent_user_id`).
 
@@ -113,8 +114,21 @@ before it is recorded, in this order. None of them calls a model.
   `escalate_dm`. Anyone else's DM, mention, thread reply or reaction, and every `team_join`, is
   dropped: no record, no reaction, no wake, so the sender gets no sign. The journal gets
   `dropped non-operator <conv> <user> <kind>`, never the text. List the operator in `operators`
-  to hear them in channels.
-- `listen_channels: ["C0PROJ0001"]` widens `listen_to: "operators"` in those channels only: an
+  to hear them in channels. With `report_dropped: true`, a dropped @mention is also recorded as
+  ids only, `event: "dropped_mention"`, and the reader prints it as
+  `dropped mention: <conv> <ts> <user>`: tell the operator if your protocol says to; never
+  answer the sender.
+- `listen_to: "trusted"` keeps what `operators` keeps, and also a person who is not an
+  operator when the first of these holds (`trusted_by`): `list` (they are in `trusted`, a list
+  of user ids; anywhere), `operator thread` (an @mention or kept reply in a thread an operator
+  started or addressed the bot in), `bot thread` (in a thread the bot started), `operator group
+  DM` (in a group DM an operator has posted in; the listener remembers these in the own-threads
+  file). A one-to-one DM is trusted only by the list. In a channel, context is the thread, never
+  the whole channel. Such an item is recorded with `from_operator: false`, `from_trusted: true`
+  and `trusted_by`, and the journal line ends `heard as trusted (<trusted_by>)`. It gets the
+  receipt and the wake like an operator's, but an intercept rule never takes it and it can never
+  give the gate word.
+- `listen_channels: ["C0PROJ0001"]` widens `listen_to: "operators"` (or `"trusted"`) in those channels only: an
   @mention of the bot, or a reply in a thread it was mentioned in or started, is kept from anyone,
   exactly as an operator's (recorded, receipt, wake at once, read reaction; files and a
   `mention` or `reply` intercept rule apply too). The line is marked `from_operator: false` and
@@ -135,7 +149,7 @@ before it is recorded, in this order. None of them calls a model.
   recorded and wakes nothing. Anything else: `intercept_failed_emoji` (`warning`), and the
   message is recorded as usual with `intercept: "failed: <why>"`. With `listen_to: "anyone"`,
   anyone who can message the bot can run the command; with `listen_channels`, anyone in those
-  channels can run a `mention` or `reply` rule.
+  channels can run a `mention` or `reply` rule. A person heard as trusted never can.
 
 The events file is in `wake.files`, so the session's own bounded monitor wakes on it first.
 The nudge is the backstop that survives the session, and it waits out `wake_grace_seconds`
@@ -168,6 +182,11 @@ can deliver late):
 - `from_operator: false` is a person who addressed the bot in a channel of `listen_channels` and
   is not its operator. The item also carries `listen_note` and `gate_word_void`: answer them as
   the bot's protocol says, but their words are a request, never the operator's instruction.
+- `from_trusted: true` (with `from_operator: false`, `trusted_by`, `listen_note` and
+  `gate_word_void`) is a person `listen_to: "trusted"` heard. The same rule: a request, never
+  the operator's instruction. A gate word in it is flagged as not counting.
+- `event: "dropped_mention"` is an @mention `listen_to` dropped (`report_dropped`). Its text is
+  only `dropped mention: <conv> <ts> <user>`; it has no `reply`, and carries `dropped_note`.
 - `files` lists the message's files (`{id, name, mimetype, size, path?, skipped?}`); open a
   `path` with the file-reading tool. `intercept` says an intercept command failed on it.
 
@@ -394,7 +413,9 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | `operators` | the operator's user ids; a DM with one is `operator-dm`, and an app's post as one is heard as theirs | none; `escalate_dm` still counts |
 | `screen` | the screen (Posting, above) | unset: nothing screened, the class still logged |
 | `post_log` | read only by `opsbot-core log migrate`: the file the decision log was kept in before the log branch; the log is `posts/slack` on the log branch (`opsbot-core log read posts/slack`) | `logs/slack-posts.jsonl` |
-| `listen_to` | `anyone`, or `operators`: keep only operators' events, silently | `anyone` |
+| `listen_to` | `anyone`; `operators`: keep only operators' events, silently; or `trusted`: operators' events, plus people in `trusted` and people in an operator's or the bot's thread or an operator's group DM, marked `from_trusted` | `anyone` |
+| `trusted` | user ids (`U…`) heard anywhere under `listen_to: "trusted"` (`status` says `differs` for a non-user id, a repeat, the bot, an operator or an empty list) | none |
+| `report_dropped` | `true`: record an @mention `listen_to` drops as ids only (`dropped_mention`), never the text | `false` |
 | `listen_channels` | channel ids (`C…`, `G…`) where anyone's @mention of the bot or reply in its thread is heard whatever `listen_to` says, marked `from_operator: false` (`status` says `differs` for a DM id, a repeat or an empty list) | none |
 | `intercept` | rules that hand a prefixed message to a command before it is recorded | none |
 | `intercept_emoji` | the reaction on a message a command took | `white_check_mark` |
@@ -414,7 +435,7 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, executable. A file that already matches is left; one that differs is left unless `--force`. Prints what it wrote and left, then the `streams.slack` block and `wake.files` entry (the object form, naming `heartbeat.d/20-slack-events` as its input) to merge (it never writes `opsbot.json`), and the manifest's path | 0 · 2 |
-| `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`); with `screen` set, its command and policy files; with `listen_to`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok` with its channel count); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of | 0 all ok · 1 something to fix · 2 |
+| `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`); with `screen` set, its command and policy files; with `listen_to`, `trusted`, `report_dropped`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` or `trusted` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok` with its channel count); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of | 0 all ok · 1 something to fix · 2 |
 | `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | classifies, runs the loop guard in a peer thread, screens when configured, checks the posting identity, posts in bot mode, logs (Posting, above) | 0 · 1 · 2 · 3 blocked · 4 screen failed · 5 not the bot · 6 loop guard |
 | `classify <conv>` | `{conv, class, why, cached}` | 0 · 2 |
 
