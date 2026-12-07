@@ -20,7 +20,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { baseEnv, configSnapshot, discover, runScript } from "./lifecycle.js";
 import { gitPath, iso, nowMs, parseIso } from "./repo.js";
 import { loadRoutines, routineNextTimes } from "./routines.js";
-import type { Settings } from "./settings.js";
+import { loopPromptForms, type Settings } from "./settings.js";
 import { CYCLE_OUTCOMES, lastCheck, type LogLine } from "./state.js";
 import { lastArrival } from "./cadence.js";
 import { type Ev, humanMessages } from "./transcript.js";
@@ -105,11 +105,11 @@ export const SLASH_COMMAND = /^\/[A-Za-z][\w:.-]*(?:\s|$)/;
  * sleep timer type), any text in `typed` (what the sleep timer recorded typing), a slash command
  * in either form, harness notifications, and Claude Code's own entries. */
 export function lastOperatorAt(evs: Ev[], loopPrompt: string, after?: string, typed: string[] = []): string | null {
-  const prompt = loopPrompt.trim();
+  const forms = loopPromptForms(loopPrompt);
   const own = new Set(typed.map((t) => t.trim()));
   let last: string | null = null;
   for (const m of humanMessages(evs)) {
-    if (m.text.startsWith(prompt) || m.text.startsWith("<task-notification") || m.text.startsWith("<system-reminder")) continue;
+    if (forms.some((f) => m.text.startsWith(f)) || m.text.startsWith("<task-notification") || m.text.startsWith("<system-reminder")) continue;
     if (SLASH_COMMAND.test(m.text) || own.has(m.text)) continue;
     if (after && m.at <= after) continue;
     if (!last || m.at > last) last = m.at;

@@ -6,6 +6,7 @@
  * summarized by a model; the pack is what the model reads.
  */
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { loopPromptForms } from "./settings.js";
 
 export interface Ev {
   type: string;
@@ -204,12 +205,14 @@ const hhmm = (ts: string) => (ts.length >= 16 ? ts.slice(11, 16) + "Z" : ts);
  * chars), then the last tool calls as data, then the bot's last statements flagged as
  * claims; `since` is the last compaction when there is one, else the whole log.
  */
-export function sessionLogSection(path: string, opts: { calls?: number; statements?: number; perMessage?: number } = {}): string | null {
+export function sessionLogSection(path: string, opts: { calls?: number; statements?: number; perMessage?: number; loopPrompt?: string } = {}): string | null {
   const evs = readEvents(path);
   if (evs.length === 0) return null;
   const from = Math.max(0, lastCompaction(evs));
   const scope = from > 0 ? "since the last compaction" : "this session";
-  const human = humanMessages(evs, from + 1);
+  // the loop prompt is typed by the nudge and the bot's wakeups, not the operator speaking
+  const forms = loopPromptForms(opts.loopPrompt ?? "");
+  const human = humanMessages(evs, from + 1).filter((h) => !forms.some((f) => h.text.trim().startsWith(f)));
   const calls = toolCalls(evs, opts.calls ?? 12, from + 1);
   const said = assistantStatements(evs, opts.statements ?? 3, from + 1);
   const pm = opts.perMessage ?? 700;
@@ -243,8 +246,8 @@ export async function sessionLogSectionLib(
     // Every H-class message of the window, minus the loop prompt (the nudge and the bot's own
     // wakeups type it; it is not the operator speaking), then newest first, whole, to the budget.
     const all = (await lib.humanMessages(session, { window: "last", budget: 0 })).messages;
-    const loop = (opts.loopPrompt ?? "").trim();
-    const spoken = loop ? all.filter((m) => !String(m.text ?? "").trim().startsWith(loop)) : all;
+    const forms = loopPromptForms(opts.loopPrompt ?? "");
+    const spoken = forms.length ? all.filter((m) => { const t = String(m.text ?? "").trim(); return !forms.some((f) => t.startsWith(f)); }) : all;
     const budget = opts.humanBudget ?? 2400;
     const kept: typeof spoken = [];
     let used = 0;
