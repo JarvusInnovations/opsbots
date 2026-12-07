@@ -128,7 +128,19 @@ else if (mode === "sleep") setTimeout(() => console.log(JSON.stringify({ verdict
 else { console.error("model gateway refused the key"); process.exit(1); }
 `;
 
-function bot(slack: Record<string, unknown> = {}, opts: { fixture?: Record<string, unknown>; audience?: Record<string, string>; escalate?: boolean } = {}) {
+// `slack-axi members <conv>`: [id, the name it lists]; `slack-axi user @handle`: [id, name, display_name].
+const SAM1 = "U0SAM00001";
+const SAM2 = "U0SAM00002";
+const MEMBERS: Record<string, Array<[string, string]>> = {
+  [CHAN]: [[BOT, "examplebot"], [ANN, "Ann"], [SAM1, "sam"], [SAM2, "Sam"], [OPER, "Oper Ator"]],
+};
+const USERS: Record<string, Array<[string, string, string]>> = {
+  "@ann": [[ANN, "Ann Example", "Ann"]],
+  "@oper": [[OPER, "Oper Ator", ""]],
+  "@outsider": [["U0OUTSIDE1", "Out Sider", "outsider"]],
+};
+
+function bot(slack: Record<string, unknown> = {}, opts: { fixture?: Record<string, unknown>; audience?: Record<string, string>; escalate?: boolean; members?: Record<string, Array<[string, string]>>; users?: Record<string, Array<[string, string, string]>> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "opsbot-slack-post-test-"));
   dirs.push(dir);
   const root = join(dir, "bot");
@@ -170,10 +182,17 @@ case "$1 $2" in
   "auth mode") if [ -e "${dir}/human-mode" ]; then printf 'mode:\\n  mode: human\\n'; else printf 'mode:\\n  workspace: Example (${TEAM})\\n  mode: bot\\n'; fi ;;
   "draft send") if [ -e "${dir}/fail-send" ]; then echo 'error: "stand-in failure for send"'; exit 1; fi; printf 'sent: d_1a2b3c4d\\nts: "1794400999.000100"\\n' ;;
   draft*) printf 'draft: d_1a2b3c4d\\nmode: bot\\n' ;;
+  "members "*) f="${dir}/members/$2"; if [ -f "$f" ]; then cat "$f"; else echo 'error: "no canned members"'; exit 1; fi ;;
+  "user "*) f="${dir}/users/$2"; if [ -f "$f" ]; then cat "$f"; else printf 'error: "No user found for %s"\\ncode: USER_NOT_FOUND\\n' "$2"; exit 1; fi ;;
   *) echo "error: no canned output for $*"; exit 1 ;;
 esac
 `);
   chmodSync(join(bin, "slack-axi"), 0o755);
+  // members and user lookups for typed @names, in the TOON slack-axi prints
+  mkdirSync(join(dir, "members"));
+  mkdirSync(join(dir, "users"));
+  for (const [conv, rows] of Object.entries(opts.members ?? MEMBERS)) writeFileSync(join(dir, "members", conv), `${encode({ channel: `#x (${conv})` })}\n${encode({ members: rows.map(([user, name]) => ({ user, name })) })}\n`);
+  for (const [handle, rows] of Object.entries(opts.users ?? USERS)) writeFileSync(join(dir, "users", handle), `${encode({ workspace: `Example (${TEAM})` })}\n${encode({ users: rows.map(([id, name, display_name]) => ({ id, name, display_name, kind: "member" })) })}\n`);
   symlinkSync(NODE, join(bin, "node"));
   const preload = join(dir, "fake-slack.mjs");
   writeFileSync(preload, PRELOAD);
@@ -1005,5 +1024,98 @@ describe("status: watched channels", () => {
   test("a bad list is differs; no watch means no watch rows", () => {
     expect(bot({ watch: [DMANN] }, { audience }).run(["status"]).out).toMatch(/^differs\s+watch\s+not a channel id/m);
     expect(bot({}, { audience }).run(["status"]).out).not.toMatch(/watch/);
+  });
+});
+
+describe("mentions that would notify nobody", () => {
+  const sentDraft = (b: ReturnType<typeof bot>) => b.axi().find((l) => l.startsWith(`draft ${CHAN}`)) ?? "";
+
+  test("a typed @name that is exactly one member is posted as a real mention, and the output says so", () => {
+    const b = bot();
+    const r = b.run(["post", CHAN, "Thanks @ann, that works. Mail a@b.com, `@notme`, @types/node."]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ posted: true, resolved: [`@ann → <@${ANN}>`] });
+    expect(sentDraft(b)).toContain(`Thanks <@${ANN}>, that works. Mail a@b.com, \`@notme\`, @types/node.`);
+    // the hash is of the text as given
+    expect(b.log().pop()!.draft_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("a handle found by slack-axi's own lookup resolves when that user is a member", () => {
+    const b = bot();
+    const r = b.run(["post", CHAN, "**Blocked on @oper for the sign-off**"]);
+    expect(r.code).toBe(0);
+    expect(r.json.resolved).toEqual([`@oper → <@${OPER}>`]);
+    expect(sentDraft(b)).toContain(`**Blocked on <@${OPER}> for the sign-off**`);
+  });
+
+  test("two members by one name, no member, a user who is not a member, a group word: refused with exit 7, nothing sent", () => {
+    const b = bot();
+    for (const [text, why] of [
+      ["Over to @sam", "2 members"],
+      ["Over to @nobody", "no member"],
+      ["Over to @outsider", "no member"],
+    ] as const) {
+      const r = b.run(["post", CHAN, text]);
+      expect(r.code).toBe(7);
+      expect(r.json.posted).toBe(false);
+      expect(r.json.mentions[0]).toMatchObject({ line: 1, problem: "typed name" });
+      expect(r.json.help[0]).toContain(why);
+      expect(r.json.help[0]).toContain("<@U…>");
+    }
+    const g = b.run(["post", CHAN, "@here the build is down"]);
+    expect(g.code).toBe(7);
+    expect(g.json.mentions[0]).toMatchObject({ mention: "@here", problem: "typed group mention" });
+    expect(g.json.help[0]).toContain("<!here>");
+    expect(posted(b)).toHaveLength(0);
+    expect(b.axi().some((l) => l.startsWith("draft"))).toBe(false);
+  });
+
+  test("members that cannot be read refuse a typed name rather than guess", () => {
+    const b = bot({}, { members: {} });
+    const r = b.run(["post", CHAN, "Over to @ann"]);
+    expect(r.code).toBe(7);
+    expect(r.json.help[0]).toContain("could not be read");
+  });
+
+  test("a real mention in a list item is refused before any Slack call, with where to move it", () => {
+    const b = bot();
+    const r = b.run(["post", CHAN, `Need input.\n\n- <@${ANN}>: review the draft\n- <@${OPER}>: sign off`]);
+    expect(r.code).toBe(7);
+    expect(r.json.mentions).toEqual([
+      { line: 3, mention: `<@${ANN}>`, where: "a list item", problem: "placement" },
+      { line: 4, mention: `<@${OPER}>`, where: "a list item", problem: "placement" },
+    ]);
+    expect(r.json.help[0]).toContain("`•` lines");
+    expect(b.axi()).toEqual([]);
+    expect(b.audience()).toEqual([]);
+  });
+
+  test("a typed name resolved inside a list item is still refused, and says what it resolved to", () => {
+    const b = bot();
+    const r = b.run(["post", CHAN, "- @ann: review the draft"]);
+    expect(r.code).toBe(7);
+    expect(r.json.resolved).toEqual([`@ann → <@${ANN}>`]);
+    expect(r.json.mentions[0]).toMatchObject({ mention: `<@${ANN}>`, where: "a list item", problem: "placement" });
+    expect(posted(b)).toHaveLength(0);
+  });
+
+  test("--dry-run reports the same: the refusal, and on success what it resolved", () => {
+    const b = bot();
+    const bad = b.run(["post", CHAN, "--dry-run", `- <@${ANN}> first`]);
+    expect(bad.code).toBe(7);
+    expect(bad.json).toMatchObject({ posted: false, dry_run: true });
+    const ok = b.run(["post", CHAN, "--dry-run", "Thanks @ann"]);
+    expect(ok.code).toBe(0);
+    expect(ok.json).toMatchObject({ dry_run: true, would_post: true, resolved: [`@ann → <@${ANN}>`] });
+    expect(posted(b)).toHaveLength(0);
+  });
+
+  test("a real mention in a paragraph, in bold, or as • lines posts unchanged with no lookup", () => {
+    const b = bot();
+    const text = `Thanks <@${ANN}>.\n\n**Blocked on <@${OPER}>**\n\n• <@${ANN}>: review`;
+    const r = b.run(["post", CHAN, text]);
+    expect(r.code).toBe(0);
+    expect(r.json).not.toHaveProperty("resolved");
+    expect(b.axi().some((l) => l.startsWith("members") || l.startsWith("user"))).toBe(false);
   });
 });

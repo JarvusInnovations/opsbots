@@ -724,20 +724,63 @@ Its first arguments are the reader's `reply` column, whole: `opsbot-slack post <
 
 1. refuses bad usage: no conversation id (`C…`, `D…` or `G…`), a `--reply` that is not a Slack
    `ts`, an empty text;
-2. classifies the destination (below);
-3. runs the loop guard when the thread involves a peer ([Peer bots](#peer-bots));
-4. screens the draft when the settings name a policy for that class (below);
-5. checks the posting identity (below), then that slack-axi is in bot mode, then posts through
+2. checks the draft's mentions ([Mentions](#mentions)): turns a typed `@name` that is exactly
+   one member of the destination into a real mention, and refuses (exit 7) a mention that would
+   notify nobody;
+3. classifies the destination (below);
+4. runs the loop guard when the thread involves a peer ([Peer bots](#peer-bots));
+5. screens the draft when the settings name a policy for that class (below);
+6. checks the posting identity (below), then that slack-axi is in bot mode, then posts through
    `slack-axi draft` and `draft send`;
-6. appends one record to the post log (`posts/slack`), whatever happened at 2 to 5;
-7. prints one JSON object on stdout and exits with its code.
+7. appends one record to the post log (`posts/slack`), whatever happened at 3 to 6;
+8. prints one JSON object on stdout and exits with its code.
 
-`--dry-run` does 1 to 4 and 6, and posts nothing. `opsbot-slack classify <conv>` does step 2
+`--dry-run` does 1 to 5 and 7, and posts nothing. `opsbot-slack classify <conv>` does step 2
 alone and prints `{conv, class, why, cached}`.
 
 The escalation sink still posts to `escalate_dm` through slack-axi itself. It is the kit's own
 path to the operator, it must work while the screen is down, and its destination would be
 `operator-dm`, which is never screened.
+
+### Mentions
+
+A mention that notifies nobody looks, to the bot, as if it did. Two kinds were found in
+production: a list of people with each line starting `- @name: …`, and `**Blocked on @name for
+…**`. Both were typed names. Tested against slack-axi 1.6.0's renderer (`@jarvus/mack` 1.3.2):
+
+- A typed `@name` is plain text in every rendering. Only a token, `<@U…>`, is a mention.
+- A real mention survives in a paragraph, in bold or italics, in a quote, and in `•` lines,
+  all of which render as mrkdwn. It comes out as literal text in a list item (`- `, `* `, `+ `,
+  `1. `, `1) `, including a line that continues one), a heading, a table cell and a link's
+  label. A list inside a quote is dropped whole.
+
+So, before anything else touches Slack:
+
+- **A real mention where the renderer breaks it** refuses the post (exit 7), naming the line,
+  the mention and where it sits, with what to do: move it into a sentence of its own, or
+  write the list as `•` lines. No Slack call is made. The group mentions (`<!here>`,
+  `<!channel>`, `<!everyone>`, `<!subteam^…>`) count the same.
+- **A typed `@name`** is looked up among the destination's members with slack-axi:
+  `slack-axi members <conv>` (the name it lists for each member: the display name when there
+  is one, else the full name) and `slack-axi user @name` (slack-axi's own lookup by handle,
+  display name or full name, which refuses when several users match). It resolves only when
+  exactly one member matches, case-insensitively; the draft then carries `<@U…>` in its place,
+  and the output lists each one as `resolved` (`@name → <@U…>`). With no match, several, a
+  member list that cannot be read or is over 2 000, it refuses (exit 7) and says why: the
+  command never guesses between two people. A typed `@here`, `@channel` or `@everyone` is
+  refused with the token to use. A resolved name is checked again for where it sits, so one
+  inside a list item is still refused.
+- Not a typed name: an email address, a scoped package (`@scope/name`), a URL path, anything
+  in backticks or a code block.
+
+The refusal is `{posted: false, conv, mentions: [{line, mention, where?, problem}], resolved?,
+error, help}`, written to no log (like bad usage). `--dry-run` refuses the same way and, when it
+would post, carries `resolved` too. The hash in the post log is of the text as given.
+
+The renderer is slack-axi's. Its defect (a real mention in a list item, a heading, a table or a
+link's label comes out as plain text; a quoted list is dropped) is reported there; until it is
+fixed, these rules keep a bot's mentions out of those places. The kit's tests check every rule
+against the renderer it ships with, so a fixed renderer shows up as a failing test.
 
 ### Destination classes
 
@@ -867,6 +910,7 @@ text as given. Never the draft, never the passage.
 | 4 | the screen could not be run or answered badly; the operator told once | no |
 | 5 | the token slack-axi would post with is not `bot_user`'s, or `auth.test` failed | no |
 | 6 | the loop guard refused it: too many turns between bots, the hourly cap to peers, or a peer thread that could not be read | no |
+| 7 | a mention would notify nobody: a typed `@name` that is not exactly one member of the destination, a typed group word, or a real mention where the renderer turns it into plain text ([Mentions](#mentions)) | no |
 
 ### Limits
 
