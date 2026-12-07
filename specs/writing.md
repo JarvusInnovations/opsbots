@@ -101,6 +101,9 @@ form that survives a person editing their own message. You never write Slack's o
 - One message, one topic. Reply in the thread you were asked in.
 - Hand-written Slack syntax still passes through unchanged (`<@U…>`, `<!here>`, `<url|label>`,
   `•` lines), so an old habit will not break a message; it is just no longer the style.
+- A mention is `<@U…>`, never a typed `@name`, and it goes in a sentence or a `•` line: in a
+  `- ` list item, a heading, a table or a link's label it shows as plain text and notifies
+  nobody. `opsbot-slack post` refuses both before sending.
 - `slack-axi draft --preview` shows what will render before anything is created; `edit`
   and `delete` act on the bot's own messages through the same draft step.
 
