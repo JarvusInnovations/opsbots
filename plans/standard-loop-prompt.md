@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-07
+pr: 155
 depends: [start-command, loop-modes, sleep-and-wake, sleep-operator-wake, monitor-schedule]
 specs:
   - specs/skills/opsbot-core.md
@@ -41,16 +43,23 @@ sleep timers) runs the same installed core, so they build the same text.
 
 ## Validation
 
-- [ ] Unset `loop.prompt`: the standard prompt, `/loop`-prefixed for `self`, plain for
+- [x] Unset `loop.prompt`: the standard prompt, `/loop`-prefixed for `self`, plain for
       `monitor`; `display_name` and `loop.prompt_suffix` appear as specified; `loop` may be
       omitted.
-- [ ] An explicit prompt wins; the monitor slash rule still refuses; `settings validate` notes a
+- [x] An explicit prompt wins; the monitor slash rule still refuses; `settings validate` notes a
       differing explicit prompt and passes.
-- [ ] `start --dry-run` and the nudge type the built prompt.
-- [ ] The operator's words (sleep's test, the kit's reader, the cold-start pack) exclude the
+- [x] `start --dry-run` and the nudge type the built prompt.
+- [x] The operator's words (sleep's test, the kit's reader, the cold-start pack) exclude the
       built prompt in both forms and keep a real message.
-- [ ] `bun run type-check`, `bun run check` and the affected test files pass.
+- [x] `bun run type-check`, `bun run check` and the affected test files pass.
 
 ## Notes
+
+- The kit's fallback session-log reader did not exclude the loop prompt at all; it now does,
+  in both forms.
+- That reader starts after the first entry of a log with no compaction, so a session's very
+  first message can be missed; noted in the PR, not changed here.
+- 165 tests across ten files pass, and `cli` and `loop-prompt` again after the template change
+  (27).
 
 ## Follow-ups
