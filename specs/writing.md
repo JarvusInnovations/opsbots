@@ -1,13 +1,13 @@
 # Writing
 
 The house style for every bot's messages, on every surface. A bot's persona (`persona.md`
-in its repo, shape in [persona.md](persona.md)) colors this; it never overrides it.
+in its repo) colors this; it never overrides it.
 
 ## Principles
 
-**Inherited:** [Write like a colleague](principles.md#write-like-a-colleague) is the stance;
-this spec is its rules. [A character, lightly worn](principles.md#a-character-lightly-worn)
-says where personality may show inside these rules.
+**Inherited:** the kit's principle "Write like a colleague" is the stance; this section is
+its rules. Its principle "A character, lightly worn" says where personality may show inside
+these rules.
 
 ## Tone
 
@@ -80,9 +80,8 @@ After:
 ## Slack
 
 Write Markdown. `slack-axi` (1.3.0 and later) renders it on send: in bot mode (a bot
-token) to Block Kit through the same renderer Hari's Slack app uses, in human mode (a
-person's token) to mrkdwn text, which is the only form that survives a person editing
-their own message. You never write Slack's own dialect by hand.
+token) to Block Kit, in human mode (a person's token) to mrkdwn text, which is the only
+form that survives a person editing their own message. You never write Slack's own dialect by hand.
 
 - `**bold**` for the one thing the reader must see: the number, the decision, the date.
   Not sentences. A lone `*word*` is *italic* now; do not use it for emphasis.
