@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-07
+pr: 152
 depends: [kit-pack-sections, pack-references]
 specs:
   - specs/writing.md
@@ -37,13 +39,18 @@ Out: what `opsbot-slack post` does with a mention (its own plan, `slack-mentions
 
 ## Validation
 
-- [ ] `10-writing.md` is `specs/writing.md` under its comment header, and neither has a link.
-- [ ] `18-attention.md` is the spec's quoted text under its comment header, rides every pack
+- [x] `10-writing.md` is `specs/writing.md` under its comment header, and neither has a link.
+- [x] `18-attention.md` is the spec's quoted text under its comment header, rides every pack
       (strategist, dispatcher, memory off) after the references section and before the mode
       section.
-- [ ] No pack section has a Markdown link that is not `http(s):` or `mailto:` outside code.
-- [ ] `bun run type-check`, `bun run check`, `tests/record.test.ts` and `tests/coldstart.test.ts` pass.
+- [x] No pack section has a Markdown link that is not `http(s):` or `mailto:` outside code.
+- [x] `bun run type-check`, `bun run check`, `tests/record.test.ts` and `tests/coldstart.test.ts` pass.
 
 ## Notes
+
+- The only other link syntax in the pack is inside code spans, which shows the syntax; the
+  test strips code before looking.
+- The cold-start test's numbering moved: delegation is now kit section 1.6.
+- 41 tests across `record.test.ts` and `coldstart.test.ts` pass.
 
 ## Follow-ups
