@@ -8,6 +8,17 @@ import {
 import { join } from "node:path";
 import { MIN_GITSHEETS, versionAtLeast } from "../../opsbot-core/log.js";
 import { userInfo } from "node:os";
+import { SESSION_OWNED_ENV } from "../session.js";
+
+/** `differs` when the repo settings env block sets a variable the browser session owns: with
+ * auto-connect the tool ignores the profile, and the others split the one browser in two. */
+export function browserEnvRow(repo: Record<string, string> | null, cli: string): Row {
+  const set = repo ? SESSION_OWNED_ENV.filter((k) => k in repo) : [];
+  return set.length
+    ? { piece: "browser env (repo settings)", state: "differs", detail: `sets ${set.join(", ")}`,
+      fix: `remove ${set.join(", ")} from the env block of .claude/settings.json in a PR; ${cli} browser session sets them for its own launch` }
+    : { piece: "browser env (repo settings)", state: "ok", detail: "leaves the browser session's own variables alone", fix: "" };
+}
 
 export interface Row { piece: string; state: "ok" | "missing" | "differs"; detail: string; fix: string }
 
@@ -80,6 +91,7 @@ export function statusRows(h: HostConfig): Row[] {
     add(`env ${k} (repo settings)`, r === v ? true : r === undefined ? false : "differs", r ?? "absent",
       `${cli} browser install --dry-run, then commit the printed env block in a PR`);
   }
+  rows.push(browserEnvRow(repo, cli));
   return rows;
 }
 

@@ -18,6 +18,8 @@ export interface HostConfig {
   resolution: string;
   source: Record<"display" | "vnc_port" | "bridge_port" | "resolution", "opsbot.json" | "derived">;
   root: string | null;
+  /** The `host` block as written, for keys a single command reads and checks itself (`browser`). */
+  raw?: Record<string, unknown>;
 }
 
 export function run(cmd: string, args: string[], input?: string): { code: number; out: string; err: string } {
@@ -73,6 +75,7 @@ export function loadHost(): HostConfig {
     resolution: typeof raw.resolution === "string" ? raw.resolution : "1920x1080x24",
     source: { display: src("display"), vnc_port: src("vnc_port"), bridge_port: src("bridge_port"), resolution: src("resolution") },
     root,
+    raw,
   };
 }
 
