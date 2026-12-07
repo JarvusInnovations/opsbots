@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-host/version.ts"() {
     "use strict";
-    VERSION = true ? "04b9bac" : "dev";
+    VERSION = true ? "4984a2f" : "dev";
   }
 });
 
@@ -861,7 +861,7 @@ async function defaultRunInstall(plan, stdout, context) {
   }
   stdout.write(`running: ${plan.command}
 `);
-  return new Promise((resolve4) => {
+  return new Promise((resolve5) => {
     const [command, ...args] = argv;
     const child = spawn(packageManagerExecutable(command, context.platform), args, {
       stdio: ["ignore", "pipe", "pipe"],
@@ -874,10 +874,10 @@ async function defaultRunInstall(plan, stdout, context) {
       process.stderr.write(chunk);
     });
     child.on("error", (error) => {
-      resolve4({ ok: false, message: error.message });
+      resolve5({ ok: false, message: error.message });
     });
     child.on("close", (code) => {
-      resolve4(code === 0 ? { ok: true } : { ok: false, message: `${plan.command} exited with code ${code}` });
+      resolve5(code === 0 ? { ok: true } : { ok: false, message: `${plan.command} exited with code ${code}` });
     });
   });
 }
@@ -1776,6 +1776,16 @@ var init_reference = __esm({
           { usage: "sessions keep [--dry-run]", summary: "Set cleanupPeriodDays to 36500 in the bot's user-level ~/.claude/settings.json, every other key untouched, so Claude Code stops pruning its session logs after 30 days: they are its full-resolution memory." },
           { usage: "browser install [--dry-run]", summary: "chrome-devtools-axi and chrome-devtools-mcp under the bot's node when missing; the bridge port, MCP path and DISPLAY into environment.d and above .bashrc's interactive guard; prints the .claude/settings.json env block for the operator to commit (never writes it)." }
         ]
+      },
+      {
+        group: "The one browser",
+        commands: [
+          { usage: "browser session status", summary: "Read-only, one row per check with its fix: the profile directory (host.browser.profile_dir) exists, the display answers, the bridge's pid file names a live bridge on bridge_port, its deep health check passes, a Chrome holds exactly --user-data-dir=<profile>, and that Chrome descends from the bridge. Exit 0 usable, 1 not." },
+          { usage: "browser session start [url]", summary: "Nothing when usable. Otherwise stops a stale bridge, clears the profile's lock only when it names this host and no process holds the profile, and opens url (http(s) or about:blank; default host.browser.start_url) in a headed Chrome on the profile and display. Judged by the session's state afterwards, not by the open's exit." },
+          { usage: "browser session stop", summary: "Stops the bridge, then sends SIGTERM to a Chrome on the profile only when it carries both automation flags the bridge sets; never SIGKILL. A Chrome a person opened on the profile is left alone and reported (exit 1)." },
+          { usage: "browser session restart [url]", summary: "Stop, then start." },
+          { usage: "browser session prune [--apply]", summary: "Lists the profile's regenerable caches (a fixed list plus host.browser.prune_extra) and the bytes each holds; --apply removes them, refused while a Chrome holds the profile. Never cookies, logins, local storage, IndexedDB or sessions; never follows a link." }
+        ]
       }
     ];
   }
@@ -1867,7 +1877,8 @@ function loadHost() {
     bridgePort: int("bridge_port", 9300 + o),
     resolution: typeof raw.resolution === "string" ? raw.resolution : "1920x1080x24",
     source: { display: src("display"), vnc_port: src("vnc_port"), bridge_port: src("bridge_port"), resolution: src("resolution") },
-    root
+    root,
+    raw
   };
 }
 function tailnetIp() {
@@ -2184,10 +2195,495 @@ var init_log = __esm({
   }
 });
 
+// src/opsbot-host/session.ts
+import { spawnSync as spawnSync3 } from "node:child_process";
+import { existsSync as existsSync5, lstatSync, readdirSync as readdirSync2, readFileSync as readFileSync3, readlinkSync, realpathSync as realpathSync2, rmSync, statSync } from "node:fs";
+import { connect } from "node:net";
+import { hostname } from "node:os";
+import { basename as basename3, isAbsolute, join as join4, normalize, resolve as resolve4, sep } from "node:path";
+function expandHome(p) {
+  if (p === "~") return home();
+  if (p.startsWith("~/")) return join4(home(), p.slice(2));
+  return p;
+}
+function validUrl(u) {
+  return u === "about:blank" || /^https?:\/\/[^\s'"<>]+$/.test(u);
+}
+function pruneExtraProblem(rel) {
+  if (!rel || isAbsolute(rel)) return "must be a path relative to the profile";
+  const parts = normalize(rel).split(sep).filter((p) => p && p !== ".");
+  if (parts.includes("..") || rel.split("/").includes("..")) return "may not climb out with ..";
+  if (parts.length === 0) return "names the profile itself";
+  if (parts.length === 1 && isProfileSubdir(parts[0])) return "names a whole profile directory";
+  const hit = parts.find((p) => PROTECTED.has(p.toLowerCase()));
+  if (hit) return `passes through ${hit}, which holds a sign-in or site data`;
+  return null;
+}
+function browserConfig(h) {
+  const raw = h.raw?.browser ?? {};
+  const bad = (msg) => new AxiError(`opsbot.json host.browser: ${msg}`, "VALIDATION_ERROR", ["Fix host.browser in opsbot.json (see the skill's settings table)"]);
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw bad("must be an object");
+  const str = (k) => {
+    const v = raw[k];
+    if (v === void 0) return void 0;
+    if (typeof v !== "string" || !v.trim()) throw bad(`${k} must be a non-empty string`);
+    return v;
+  };
+  const profileDir = resolve4(expandHome(str("profile_dir") ?? `~/.config/${h.bot}-chrome`));
+  let cacheDir;
+  const cacheRaw = str("cache_dir");
+  if (cacheRaw) cacheDir = resolve4(expandHome(cacheRaw));
+  else {
+    const config = join4(home(), ".config") + sep;
+    cacheDir = profileDir.startsWith(config) ? join4(home(), ".cache", profileDir.slice(config.length)) : null;
+  }
+  const startUrl = str("start_url") ?? "about:blank";
+  if (!validUrl(startUrl)) throw bad("start_url must be http(s) or about:blank");
+  const extra = raw.prune_extra ?? [];
+  if (!Array.isArray(extra) || extra.some((e) => typeof e !== "string")) throw bad("prune_extra must be a list of paths");
+  for (const e of extra) {
+    const why = pruneExtraProblem(e);
+    if (why) throw bad(`prune_extra ${JSON.stringify(e)} ${why}`);
+  }
+  return { profileDir, cacheDir, startUrl, pruneExtra: extra };
+}
+function requireBotUser(h) {
+  if (!h.root) throw new AxiError("not inside the bot's checkout", "CANNOT_RUN", ["Run it from the bot's repo, as the bot's user"]);
+  const owner = statSync(h.root).uid;
+  const me = uid();
+  if (owner !== me) {
+    throw new AxiError(
+      `refused: browser session runs only as the bot's own user (the owner of ${h.root}, uid ${owner}); this is uid ${me}`,
+      "CANNOT_RUN",
+      [`sudo -u "$(stat -c %U ${h.root})" -i, then cd to the checkout and rerun`]
+    );
+  }
+}
+function scrubbedEnv(env, h, b) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === void 0) continue;
+    if (k.startsWith("CHROME_DEVTOOLS_AXI_") && !KEPT_ENV.includes(k)) continue;
+    out[k] = v;
+  }
+  out.DISPLAY = `:${h.display}`;
+  out.CHROME_DEVTOOLS_AXI_PORT = String(h.bridgePort);
+  out.CHROME_DEVTOOLS_AXI_HEADED = "1";
+  out.CHROME_DEVTOOLS_AXI_USER_DATA_DIR = b.profileDir;
+  return out;
+}
+function procArgs(pid) {
+  try {
+    const raw = readFileSync3(join4(PROC, String(pid), "cmdline"), "utf8");
+    const args = raw.split("\0");
+    if (args.at(-1) === "") args.pop();
+    return args.length ? args : null;
+  } catch {
+    return null;
+  }
+}
+function procStat(pid) {
+  try {
+    const s = readFileSync3(join4(PROC, String(pid), "stat"), "utf8");
+    const rest = s.slice(s.lastIndexOf(")") + 2).split(" ");
+    return { state: rest[0], ppid: Number(rest[1]) };
+  } catch {
+    return null;
+  }
+}
+function alive(pid) {
+  const s = procStat(pid);
+  return s !== null && s.state !== "Z" && s.state !== "X";
+}
+function owned(pid) {
+  try {
+    return statSync(join4(PROC, String(pid))).uid === myUid();
+  } catch {
+    return false;
+  }
+}
+function profileChromePids(profile) {
+  const out = [];
+  let names;
+  try {
+    names = readdirSync2(PROC);
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    if (!/^\d+$/.test(n)) continue;
+    const pid = Number(n);
+    if (!owned(pid) || !alive(pid)) continue;
+    const args = procArgs(pid);
+    if (!args || !CHROME_NAMES.has(basename3(args[0]))) continue;
+    if (args.some((a) => a.startsWith("--type="))) continue;
+    if (args.includes(`--user-data-dir=${profile}`)) out.push(pid);
+  }
+  return out;
+}
+function descends(pid, ancestor) {
+  let p = pid;
+  for (let n = 0; p && p > 1 && n < 64; n++) {
+    if (p === ancestor) return true;
+    p = procStat(p)?.ppid;
+  }
+  return false;
+}
+function bridgeInfo() {
+  let j;
+  try {
+    j = JSON.parse(readFileSync3(bridgePidFile(), "utf8"));
+  } catch {
+    return null;
+  }
+  const pid = Number(j.pid);
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  const isBridge = alive(pid) && owned(pid) && (procArgs(pid) ?? []).some((a) => a.includes("chrome-devtools-axi-bridge"));
+  if (!isBridge) return null;
+  return { pid, port: Number.isInteger(Number(j.port)) ? Number(j.port) : null, alive: true };
+}
+async function health(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/health?deep=1`, { signal: AbortSignal.timeout(1e4) });
+    return r.status;
+  } catch {
+    return null;
+  }
+}
+function displayUp(display) {
+  const path = join4(x11Dir(), `X${display}`);
+  return new Promise((done) => {
+    const s = connect(path);
+    const t = setTimeout(() => {
+      s.destroy();
+      done(false);
+    }, 3e3);
+    s.once("connect", () => {
+      clearTimeout(t);
+      s.destroy();
+      done(true);
+    });
+    s.once("error", () => {
+      clearTimeout(t);
+      done(false);
+    });
+  });
+}
+async function waitGone(pid, ms = 15e3) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (!alive(pid)) return true;
+    await sleep(200);
+  }
+  return !alive(pid);
+}
+function runAxi(h, b, args, timeout) {
+  const r = spawnSync3("chrome-devtools-axi", args, { env: scrubbedEnv(process.env, h, b), encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
+  if (r.error) return { code: 127, out: String(r.error.message) };
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+}
+async function sessionRows(h, b, cli) {
+  const rows = [];
+  const add = (check, state, detail, fix) => rows.push({ check, state, detail, fix: state === "ok" ? "" : fix });
+  const start = `${cli} browser session start`;
+  add(
+    "profile",
+    existsSync5(b.profileDir) ? "ok" : "missing",
+    b.profileDir,
+    `a person creates it once (mkdir -m 700 ${b.profileDir}), then ${start}, then signs the bot in over VNC`
+  );
+  const up = await displayUp(h.display);
+  add("display", up ? "ok" : "missing", `:${h.display}${up ? "" : " is not answering"}`, `systemctl --user start xvfb.service (or ${cli} desktop install)`);
+  const br = bridgeInfo();
+  add(
+    "bridge",
+    !br ? "missing" : br.port === h.bridgePort ? "ok" : "differs",
+    !br ? `no live bridge in ${bridgePidFile()}` : `pid ${br.pid} on port ${br.port ?? "unknown"}${br.port === h.bridgePort ? "" : `, not ${h.bridgePort}`}`,
+    start
+  );
+  const code = br ? await health(h.bridgePort) : null;
+  add(
+    "health",
+    code === 200 ? "ok" : br ? "differs" : "missing",
+    code === 200 ? "deep health 200" : br ? `deep health ${code ?? "no answer"}: the bridge is not attached to a live browser` : "no bridge to ask",
+    `${cli} browser session restart`
+  );
+  const pids = profileChromePids(b.profileDir);
+  add(
+    "chrome",
+    pids.length === 1 ? "ok" : pids.length === 0 ? "missing" : "differs",
+    pids.length ? `pid ${pids.join(", ")} with --user-data-dir=${b.profileDir}` : `no Chrome on ${b.profileDir}`,
+    start
+  );
+  const attached = br ? pids.find((p) => descends(p, br.pid)) ?? null : null;
+  const foreign = pids.filter((p) => !launchedByBridge(p));
+  add(
+    "attached",
+    attached ? "ok" : pids.length ? "differs" : "missing",
+    attached ? `Chrome pid ${attached} descends from bridge pid ${br.pid}` : pids.length ? `Chrome pid ${pids.join(", ")} holds the profile but ${br ? `bridge pid ${br.pid}` : "no bridge"} did not launch it` : "no Chrome to attach to",
+    foreign.length ? `a person closes the Chrome on the profile over VNC (pid ${foreign.join(", ")}), then ${start}` : `${cli} browser session restart`
+  );
+  return { rows, usable: rows.every((r) => r.state === "ok"), bridge: br, chrome: attached };
+}
+async function stopSession(h, b) {
+  const lines = [];
+  let ok = true;
+  const br = bridgeInfo();
+  if (br) {
+    runAxi(h, b, ["stop"], 3e4);
+    if (await waitGone(br.pid)) lines.push(`stopped: bridge pid ${br.pid}`);
+    else return { lines: [...lines, `failed: bridge pid ${br.pid} did not exit after chrome-devtools-axi stop; a person checks it`], ok: false };
+  }
+  for (const p of profileChromePids(b.profileDir)) {
+    if (launchedByBridge(p)) {
+      try {
+        process.kill(p, "SIGTERM");
+      } catch {
+      }
+      if (await waitGone(p)) lines.push(`stopped: Chrome pid ${p} on the profile`);
+      else {
+        lines.push(`failed: Chrome pid ${p} did not exit on SIGTERM; a person checks it over VNC`);
+        ok = false;
+      }
+    } else {
+      lines.push(`left alone: Chrome pid ${p} holds the profile but the bridge did not launch it; a person closes it over VNC`);
+      ok = false;
+    }
+  }
+  if (!lines.length) lines.push("nothing to stop: no bridge and no Chrome on the profile");
+  return { lines, ok };
+}
+function clearStaleLock(profile) {
+  const lock = join4(profile, "SingletonLock");
+  let target;
+  try {
+    if (!lstatSync(lock).isSymbolicLink()) return { line: null, ok: true };
+    target = readlinkSync(lock);
+  } catch {
+    return { line: null, ok: true };
+  }
+  const cut = target.lastIndexOf("-");
+  const host = cut > 0 ? target.slice(0, cut) : target;
+  const pid = cut > 0 ? Number(target.slice(cut + 1)) : NaN;
+  if (host !== hostname()) return { line: `refused: the profile lock names host ${host}, not this one; a person checks it`, ok: false };
+  if (Number.isInteger(pid) && alive(pid) && hasArg(pid, `--user-data-dir=${profile}`)) {
+    return { line: `refused: Chrome pid ${pid} still holds the profile lock`, ok: false };
+  }
+  if (profileChromePids(profile).length) return { line: "refused: a Chrome still holds the profile; lock left in place", ok: false };
+  for (const f of LOCK_FILES) {
+    const p = join4(profile, f);
+    try {
+      if (lstatSync(p).isSymbolicLink()) rmSync(p);
+    } catch {
+    }
+  }
+  return { line: `cleared: stale profile lock (${target}); no process held the profile`, ok: true };
+}
+async function startSession(h, b, url, cli) {
+  const lines = [];
+  const before = await sessionRows(h, b, cli);
+  if (before.usable) return { lines: ["already usable: nothing started (open pages with chrome-devtools-axi newpage <url>)"], ok: true, rows: before.rows };
+  if (!existsSync5(b.profileDir)) {
+    return { lines: [`refused: the profile ${b.profileDir} is missing; a person creates it (mkdir -m 700 ${b.profileDir}) and signs the bot in over VNC after the first start`], ok: false, rows: before.rows };
+  }
+  if (!await displayUp(h.display)) return { lines: [`refused: display :${h.display} is not up; start the desktop (systemctl --user start xvfb.service)`], ok: false, rows: before.rows };
+  const stop = await stopSession(h, b);
+  if (!stop.lines[0]?.startsWith("nothing to stop")) lines.push(...stop.lines);
+  if (!stop.ok) return { lines: [...lines, "not started: the profile is still held"], ok: false, rows: before.rows };
+  const lock = clearStaleLock(b.profileDir);
+  if (lock.line) lines.push(lock.line);
+  if (!lock.ok) return { lines, ok: false, rows: before.rows };
+  const open = runAxi(h, b, ["open", url], 12e4);
+  const openErr = open.code === 0 ? "" : open.out.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 3).join(" ");
+  let after = await sessionRows(h, b, cli);
+  for (let i = 0; i < 15 && !after.usable; i++) {
+    await sleep(1e3);
+    after = await sessionRows(h, b, cli);
+  }
+  if (after.usable) {
+    lines.push(`started: ${url}`);
+    if (openErr) lines.push(`note: the first page did not finish loading in time: ${openErr}`);
+    return { lines, ok: true, rows: after.rows };
+  }
+  lines.push(`failed: ${openErr ? `chrome-devtools-axi open: ${openErr}; ` : ""}${after.rows.filter((r) => r.state !== "ok").map((r) => `${r.check}: ${r.detail}`).join("; ")}`);
+  return { lines, ok: false, rows: after.rows };
+}
+function safeTarget(base, rel) {
+  let baseReal;
+  try {
+    baseReal = realpathSync2(base);
+  } catch {
+    return null;
+  }
+  let cur = base;
+  for (const part of rel.split("/").filter(Boolean)) {
+    cur = join4(cur, part);
+    try {
+      if (lstatSync(cur).isSymbolicLink()) return null;
+    } catch {
+      return null;
+    }
+  }
+  let real;
+  try {
+    real = realpathSync2(cur);
+  } catch {
+    return null;
+  }
+  return real.startsWith(baseReal + sep) ? real : null;
+}
+function bytes(p) {
+  let st;
+  try {
+    st = lstatSync(p);
+  } catch {
+    return 0;
+  }
+  if (!st.isDirectory()) return st.size;
+  let total = 0;
+  try {
+    for (const n of readdirSync2(p)) total += bytes(join4(p, n));
+  } catch {
+  }
+  return total;
+}
+function pruneTargets(b) {
+  const out = [];
+  for (const base of [b.profileDir, ...b.cacheDir && b.cacheDir !== b.profileDir ? [b.cacheDir] : []]) {
+    let names = [];
+    try {
+      names = readdirSync2(base);
+    } catch {
+      continue;
+    }
+    for (const d of names.filter(isProfileSubdir).sort()) for (const c of PROFILE_SUBDIR_CACHES) out.push({ base, rel: `${d}/${c}` });
+  }
+  for (const rel of [...TOP_CACHES, ...b.pruneExtra]) out.push({ base: b.profileDir, rel });
+  return out;
+}
+function human(n) {
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return i === 0 ? `${n}B` : `${v.toFixed(1)}${u[i]}`;
+}
+function profileHeld(profile) {
+  const pids = profileChromePids(profile);
+  if (pids.length) return `Chrome is running on the profile (pid ${pids.join(", ")})`;
+  try {
+    const t = readlinkSync(join4(profile, "SingletonLock"));
+    const cut = t.lastIndexOf("-");
+    const pid = Number(t.slice(cut + 1));
+    if (t.slice(0, cut) === hostname() && Number.isInteger(pid) && alive(pid)) return `pid ${pid} holds the profile lock`;
+  } catch {
+  }
+  return null;
+}
+function prune(b, apply) {
+  const items = [];
+  for (const t of pruneTargets(b)) {
+    const real = safeTarget(t.base, t.rel);
+    if (!real) continue;
+    const n = bytes(real);
+    items.push({ path: join4(t.base, t.rel), real, size: human(n), bytes: n });
+  }
+  if (apply) {
+    for (const it of items) {
+      const base = it.path.startsWith(b.profileDir + sep) ? b.profileDir : b.cacheDir;
+      if (safeTarget(base, it.path.slice(base.length + 1)) === it.real) rmSync(it.real, { recursive: true, force: true });
+    }
+  }
+  return { items: items.map(({ path, size }) => ({ path, size })), total: items.reduce((s, i) => s + i.bytes, 0), removed: apply };
+}
+var SESSION_OWNED_ENV, KEPT_ENV, CHROME_NAMES, AUTOMATION_FLAGS, LOCK_FILES, PROFILE_SUBDIR_CACHES, TOP_CACHES, PROTECTED, isProfileSubdir, PROC, myUid, hasArg, launchedByBridge, bridgePidFile, x11Dir, sleep;
+var init_session = __esm({
+  "src/opsbot-host/session.ts"() {
+    "use strict";
+    init_dist2();
+    init_host();
+    SESSION_OWNED_ENV = [
+      "CHROME_DEVTOOLS_AXI_AUTO_CONNECT",
+      "CHROME_DEVTOOLS_AXI_HEADED",
+      "CHROME_DEVTOOLS_AXI_USER_DATA_DIR",
+      "CHROME_DEVTOOLS_AXI_SESSION"
+    ];
+    KEPT_ENV = ["CHROME_DEVTOOLS_AXI_MCP_PATH", "CHROME_DEVTOOLS_AXI_BRIDGE_TIMEOUT_MS"];
+    CHROME_NAMES = /* @__PURE__ */ new Set(["chrome", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]);
+    AUTOMATION_FLAGS = ["--remote-debugging-pipe", "--enable-automation"];
+    LOCK_FILES = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
+    PROFILE_SUBDIR_CACHES = ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache"];
+    TOP_CACHES = [
+      "GrShaderCache",
+      "ShaderCache",
+      "GraphiteDawnCache",
+      "GPUPersistentCache",
+      "component_crx_cache",
+      "extensions_crx_cache",
+      "optimization_guide_model_store",
+      "BrowserMetrics",
+      "BrowserMetrics-spare.pma",
+      "Crash Reports/attachments",
+      "Crash Reports/completed",
+      "Crash Reports/new",
+      "Crash Reports/pending"
+    ];
+    PROTECTED = /* @__PURE__ */ new Set([
+      "cookies",
+      "cookies-journal",
+      "network",
+      "login data",
+      "login data-journal",
+      "login data for account",
+      "web data",
+      "local storage",
+      "session storage",
+      "indexeddb",
+      "sessions",
+      "current session",
+      "last session",
+      "current tabs",
+      "last tabs",
+      "local state",
+      "preferences",
+      "secure preferences",
+      "service worker",
+      "file system",
+      "storage",
+      "databases",
+      "sync data",
+      "extension state",
+      "extensions",
+      "bookmarks",
+      "history"
+    ]);
+    isProfileSubdir = (name) => name === "Default" || /^Profile \d+$/.test(name) || name === "System Profile" || name === "Guest Profile";
+    PROC = "/proc";
+    myUid = () => typeof process.getuid === "function" ? process.getuid() : -1;
+    hasArg = (pid, want) => (procArgs(pid) ?? []).includes(want);
+    launchedByBridge = (pid) => AUTOMATION_FLAGS.every((f) => hasArg(pid, f));
+    bridgePidFile = () => join4(home(), ".chrome-devtools-axi", "bridge.pid");
+    x11Dir = () => process.env.OPSBOT_HOST_X11_DIR || "/tmp/.X11-unix";
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  }
+});
+
 // src/opsbot-host/commands/status.ts
-import { existsSync as existsSync5, statSync } from "node:fs";
-import { join as join4 } from "node:path";
+import { existsSync as existsSync6, statSync as statSync2 } from "node:fs";
+import { join as join5 } from "node:path";
 import { userInfo as userInfo2 } from "node:os";
+function browserEnvRow(repo, cli) {
+  const set = repo ? SESSION_OWNED_ENV.filter((k) => k in repo) : [];
+  return set.length ? {
+    piece: "browser env (repo settings)",
+    state: "differs",
+    detail: `sets ${set.join(", ")}`,
+    fix: `remove ${set.join(", ")} from the env block of .claude/settings.json in a PR; ${cli} browser session sets them for its own launch`
+  } : { piece: "browser env (repo settings)", state: "ok", detail: "leaves the browser session's own variables alone", fix: "" };
+}
 function statusRows(h) {
   const cli = cliInvocation();
   const rows = [];
@@ -2234,10 +2730,10 @@ function statusRows(h) {
     );
   }
   const pw = vncPasswordFile(h);
-  const pwMode = existsSync5(pw) ? statSync(pw).mode & 511 : null;
+  const pwMode = existsSync6(pw) ? statSync2(pw).mode & 511 : null;
   add(
     "vnc password",
-    pwMode === 384 && existsSync5(vncPasswd()) ? true : pwMode === null ? false : "differs",
+    pwMode === 384 && existsSync6(vncPasswd()) ? true : pwMode === null ? false : "differs",
     pwMode === null ? "none" : `${pw.replace(home(), "~")} mode ${pwMode.toString(8)}`,
     `${cli} desktop install`
   );
@@ -2250,9 +2746,9 @@ function statusRows(h) {
   );
   const env = envValues(h);
   const mcp = env.CHROME_DEVTOOLS_AXI_MCP_PATH;
-  add("browser mcp", !!mcp && existsSync5(mcp), mcp ?? "npm root -g failed", `${cli} browser install`);
+  add("browser mcp", !!mcp && existsSync6(mcp), mcp ?? "npm root -g failed", `${cli} browser install`);
   const envD = envDAll();
-  const bashrc = readText(join4(home(), ".bashrc"));
+  const bashrc = readText(join5(home(), ".bashrc"));
   const repo = repoEnv(h.root);
   for (const [k, v] of Object.entries(env)) {
     const inEnvD = new RegExp(`^${k}=${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m").test(envD);
@@ -2272,6 +2768,7 @@ function statusRows(h) {
       `${cli} browser install --dry-run, then commit the printed env block in a PR`
     );
   }
+  rows.push(browserEnvRow(repo, cli));
   return rows;
 }
 function statusCommand() {
@@ -2294,6 +2791,7 @@ var init_status = __esm({
     init_invocation();
     init_host();
     init_log();
+    init_session();
     TOOLS = ["claude", "herdr", "gh-axi", "gws-axi", "slack-axi", "gitsheets-axi", "agent-recall-axi", "chrome-devtools-axi"];
   }
 });
@@ -2323,7 +2821,7 @@ var init_home = __esm({
 });
 
 // src/opsbot-host/commands/desktop.ts
-import { chmodSync, existsSync as existsSync6, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync as existsSync7, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname as dirname4 } from "node:path";
 function desktopCommand(args) {
@@ -2355,10 +2853,10 @@ function desktopCommand(args) {
   }
   const pwFile = vncPasswordFile(h);
   const commands = [];
-  if (existsSync6(pwFile) && existsSync6(vncPasswd())) kept.push(pwFile);
+  if (existsSync7(pwFile) && existsSync7(vncPasswd())) kept.push(pwFile);
   else if (dry) would[pwFile] = "(a generated 14-character password, mode 0600; ~/.vnc/passwd from it with x11vnc -storepasswd)";
   else {
-    const pw = existsSync6(pwFile) ? (readText(pwFile) ?? "").trim() : randomBytes(12).toString("base64url").slice(0, 14);
+    const pw = existsSync7(pwFile) ? (readText(pwFile) ?? "").trim() : randomBytes(12).toString("base64url").slice(0, 14);
     mkdirSync(dirname4(pwFile), { recursive: true });
     writeFileSync(pwFile, `${pw}
 `, { mode: 384 });
@@ -2389,8 +2887,8 @@ var init_desktop = __esm({
 
 // src/opsbot-host/commands/browser.ts
 import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname5, join as join5 } from "node:path";
-import { existsSync as existsSync7 } from "node:fs";
+import { dirname as dirname5, join as join6 } from "node:path";
+import { existsSync as existsSync8 } from "node:fs";
 function withBashrcBlock(text, block) {
   const body = (text ?? "").split("\n");
   const b = body.indexOf(BASHRC_BEGIN);
@@ -2401,11 +2899,86 @@ function withBashrcBlock(text, block) {
 
 ${rest.join("\n")}`;
 }
+async function sessionCommand(args) {
+  const [sub, ...rest] = args;
+  const cli = cliInvocation();
+  const h = loadHost();
+  const usage = (u) => `browser session ${u}`;
+  const urlArg = (u) => {
+    const { positionals } = parseArgs(rest, { maxPositionals: 1 }, usage(u));
+    return positionals[0];
+  };
+  switch (sub) {
+    case "status": {
+      parseArgs(rest, {}, usage("status"));
+      requireBotUser(h);
+      const b = browserConfig(h);
+      const s = await sessionRows(h, b, cli);
+      setExit(s.usable ? 0 : 1);
+      const bad = s.rows.filter((r) => r.state !== "ok");
+      return {
+        session: s.usable ? `usable: bridge pid ${s.bridge.pid} on port ${h.bridgePort}, Chrome pid ${s.chrome} on display :${h.display}` : `not usable: ${bad.length} of ${s.rows.length} checks fail`,
+        profile: b.profileDir,
+        rows: s.rows.map((r) => ({ check: r.check, state: r.state, detail: r.detail })),
+        ...bad.length ? { fix: [...new Set(bad.map((r) => r.fix))] } : {}
+      };
+    }
+    case "start":
+    case "restart": {
+      const given = urlArg(`${sub} [url]`);
+      requireBotUser(h);
+      const b = browserConfig(h);
+      const url = given ?? b.startUrl;
+      if (!validUrl(url)) throw new AxiError(`refused: ${url} is not http(s) or about:blank`, "VALIDATION_ERROR", [`${cli} browser session ${sub} https://example.org/`]);
+      const lines = [];
+      if (sub === "restart") {
+        const stop = await stopSession(h, b);
+        lines.push(...stop.lines);
+        if (!stop.ok) {
+          setExit(1);
+          return { session: "not restarted: the profile is still held", lines };
+        }
+      }
+      const r = await startSession(h, b, url, cli);
+      lines.push(...r.lines);
+      setExit(r.ok ? 0 : 1);
+      return { session: r.ok ? "usable" : "not usable", lines, rows: r.rows.map((x) => ({ check: x.check, state: x.state, detail: x.detail })) };
+    }
+    case "stop": {
+      parseArgs(rest, {}, usage("stop"));
+      requireBotUser(h);
+      const r = await stopSession(h, browserConfig(h));
+      setExit(r.ok ? 0 : 1);
+      return { session: r.ok ? "stopped" : "something still holds the profile", lines: r.lines };
+    }
+    case "prune": {
+      const { flags } = parseArgs(rest, { bool: ["apply"] }, usage("prune [--apply]"));
+      requireBotUser(h);
+      const b = browserConfig(h);
+      const apply = flags.apply === true;
+      if (!existsSync8(b.profileDir)) throw new AxiError(`refused: the profile ${b.profileDir} is missing`, "CANNOT_RUN", [`${cli} browser session status`]);
+      const held = profileHeld(b.profileDir);
+      if (apply && held) {
+        setExit(1);
+        return { prune: `refused: ${held}; nothing removed`, help: [`${cli} browser session stop`, `then ${cli} browser session prune --apply`] };
+      }
+      const r = prune(b, apply);
+      return {
+        prune: apply ? `removed ${human(r.total)} in ${r.items.length} item(s); Chrome rebuilds them on its next start` : `dry run: ${human(r.total)} in ${r.items.length} item(s) would be removed; nothing changed`,
+        items: r.items,
+        ...apply ? {} : { help: [held ? `${held}: stop it first (${cli} browser session stop), then prune --apply` : `${cli} browser session prune --apply`] }
+      };
+    }
+    default:
+      throw new AxiError(sub ? `unknown browser session subcommand ${sub}` : "browser session needs a subcommand", "VALIDATION_ERROR", [`${cli} ${SESSION_USAGE}`]);
+  }
+}
 function browserCommand(args) {
   const [sub, ...rest] = args;
-  const usage = "browser install [--dry-run]";
+  if (sub === "session") return sessionCommand(rest);
+  const usage = "browser install [--dry-run] | browser session <status|start|stop|restart|prune>";
   if (sub !== "install") throw new AxiError(sub ? `unknown browser subcommand ${sub}` : "browser needs a subcommand", "VALIDATION_ERROR", [usage]);
-  const { flags } = parseArgs(rest, { bool: ["dry-run"] }, usage);
+  const { flags } = parseArgs(rest, { bool: ["dry-run"] }, "browser install [--dry-run]");
   const dry = flags["dry-run"] === true;
   const h = loadHost();
   const changed = [];
@@ -2423,13 +2996,13 @@ function browserCommand(args) {
     }
   } else kept.push(...PACKAGES.map((p) => `npm ${p}`));
   const env = envValues(h);
-  if (!env.CHROME_DEVTOOLS_AXI_MCP_PATH || !dry && !existsSync7(env.CHROME_DEVTOOLS_AXI_MCP_PATH)) {
+  if (!env.CHROME_DEVTOOLS_AXI_MCP_PATH || !dry && !existsSync8(env.CHROME_DEVTOOLS_AXI_MCP_PATH)) {
     if (!dry) throw new AxiError("chrome-devtools-mcp is not where npm root -g says; the bridge needs its path", "CANNOT_RUN", ["npm i -g chrome-devtools-mcp"]);
     env.CHROME_DEVTOOLS_AXI_MCP_PATH ??= mcpPath() ?? "<npm root -g>/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js";
   }
   const writes = [
     [envDFile(), envDText(env)],
-    [join5(home(), ".bashrc"), withBashrcBlock(readText(join5(home(), ".bashrc")), bashrcBlock(env))]
+    [join6(home(), ".bashrc"), withBashrcBlock(readText(join6(home(), ".bashrc")), bashrcBlock(env))]
   ];
   for (const [p, text] of writes) {
     if (readText(p) === text) {
@@ -2454,14 +3027,18 @@ function browserCommand(args) {
     env_block: settingsEnv
   };
 }
-var PACKAGES;
+var PACKAGES, SESSION_USAGE;
 var init_browser = __esm({
   "src/opsbot-host/commands/browser.ts"() {
     "use strict";
     init_dist2();
     init_args();
     init_host();
+    init_args();
+    init_invocation();
+    init_session();
     PACKAGES = ["chrome-devtools-axi", "chrome-devtools-mcp"];
+    SESSION_USAGE = "browser session status | start [url] | stop | restart [url] | prune [--apply]";
   }
 });
 
@@ -2506,23 +3083,23 @@ var init_sessions = __esm({
 });
 
 // src/opsbot-host/commands/bootstrap.ts
-import { spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync8 } from "node:fs";
-import { dirname as dirname7, join as join6 } from "node:path";
+import { spawnSync as spawnSync4 } from "node:child_process";
+import { existsSync as existsSync9 } from "node:fs";
+import { dirname as dirname7, join as join7 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function bootstrapScript() {
   const here = dirname7(fileURLToPath3(import.meta.url));
   const candidates = [
     process.env.OPSBOT_HOST_BOOTSTRAP,
-    join6(here, "bootstrap.sh"),
-    join6(here, "..", "..", "..", "skills", "opsbot-host", "scripts", "bootstrap.sh")
+    join7(here, "bootstrap.sh"),
+    join7(here, "..", "..", "..", "skills", "opsbot-host", "scripts", "bootstrap.sh")
   ].filter((p) => !!p);
-  return candidates.find((p) => existsSync8(p)) ?? null;
+  return candidates.find((p) => existsSync9(p)) ?? null;
 }
 function bootstrapCommand(args) {
   const script = bootstrapScript();
   if (!script) throw new AxiError("bootstrap.sh is not beside this CLI", "CANNOT_RUN", [`Run it from the repo: curl -fsSL ${RAW_URL} | bash`]);
-  const r = spawnSync3("bash", [script, ...args], { stdio: "inherit", timeout: 36e5 });
+  const r = spawnSync4("bash", [script, ...args], { stdio: "inherit", timeout: 36e5 });
   setExit(r.error ? 1 : r.status ?? 1);
   return "";
 }
