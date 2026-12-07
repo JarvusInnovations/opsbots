@@ -1,0 +1,316 @@
+#!/usr/bin/env node
+// monitor.d: a person's activity on the bot's GitHub repos wakes the loop, installed by the
+// opsbot-github skill. `opsbot-core infra install` runs it as a user service. Every poll_seconds
+// (60) it reads four lists per repo in streams.github.repos, each with the ETag of its last answer
+// (If-None-Match), so a list that has not changed answers 304 and costs nothing against the rate
+// limit:
+//   issues/comments   newest first: a comment on an issue, or in a PR's conversation
+//   pulls/comments    newest first: a review comment on a line of a PR's diff
+//   issues/events     newest first: an issue or PR closed, merged or reopened (with who did it)
+//   issues            most recently updated first: an issue or PR opened; a PR whose update time
+//                     moved has its reviews read (pulls/<n>/reviews, one request), since GitHub
+//                     has no repo-wide list of reviews
+// What a PERSON did wakes: not a bot account (type Bot or a [bot] login), not a login in
+// skip_authors, not a login matching ignore_actors, and not a body that starts with one of
+// automated_prefixes (default: the bot's mark, which the bot puts at the start of what it posts).
+// A wake appends one JSON line {at, events: [{key, kind, repo, n, who}]} to the wake file
+// (streams.github.wake_file, default ~/.cache/<bot>/github-wake.jsonl): keys, numbers and logins,
+// never what anyone wrote. That file is in wake.files with the inputs ["20-github"], so the
+// session's own monitor wakes on it and `cycle begin` runs a fast check of 20-github alone; then
+// `$OPSBOT_CORE wake backstop` runs for the newest event's key, detached, one at a time. The keys
+// are 20-github's own, so the backstop stops as soon as the check has seen it.
+// Debounce: at most one line per debounce_seconds (120). The first event wakes at once; what
+// arrives in the rest of the window goes in one more line when the window ends.
+// What was there when it starts wakes nothing: the next full check reads it. A failed poll
+// (network, 5xx, an auth lapse) is logged once until it reads again and the next poll waits
+// twice as long, up to 15 polls; a rate limit waits for its reset (at most an hour), and so does
+// a poll that finds fewer than 250 requests left in the hour, since other tools share the token.
+// It never exits for those. The token comes from GH_TOKEN, else `gh auth token`, is read again
+// after a 401, and is never printed. No model is called anywhere here.
+// GITHUB_API_URL replaces https://api.github.com; OPSBOT_GH_TICK_MS replaces the poll interval
+// and, when set, is passed on to the backstop as its tick, so tests can run it fast.
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8"));
+const gh = (cfg.streams && cfg.streams.github) || {};
+const home = (p) => (typeof p === "string" && p.startsWith("~") ? join(homedir(), p.slice(1)) : p);
+const repos = Array.isArray(gh.repos) ? gh.repos.filter((r) => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r)) : [];
+const lc = (s) => String(s).toLowerCase();
+const skip = new Set((Array.isArray(gh.skip_authors) ? gh.skip_authors : []).filter((s) => typeof s === "string").map((s) => lc(s).replace(/\[bot\]$/, "")));
+const ignore = (Array.isArray(gh.ignore_actors) ? gh.ignore_actors : []).flatMap((re) => { try { return [new RegExp(re)]; } catch { return []; } });
+const prefixes = (Array.isArray(gh.automated_prefixes) ? gh.automated_prefixes : [cfg.mark]).filter((p) => typeof p === "string" && p);
+const wakeFile = home(typeof gh.wake_file === "string" && gh.wake_file ? gh.wake_file : `~/.cache/${cfg.name}/github-wake.jsonl`);
+const api = String(process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+const tick = Number(process.env.OPSBOT_GH_TICK_MS) > 0 ? Number(process.env.OPSBOT_GH_TICK_MS) : (Number(gh.poll_seconds) > 0 ? Number(gh.poll_seconds) : 60) * 1000;
+const debounceMs = (Number(gh.debounce_seconds) >= 0 && gh.debounce_seconds !== undefined && gh.debounce_seconds !== null ? Number(gh.debounce_seconds) : 120) * 1000;
+const backoffMax = 15 * tick;
+const core = process.env.OPSBOT_CORE || join(root, ".agents/skills/opsbot-core/scripts/opsbot-core");
+
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+// ------------------------------------------------------------------ the wake: monitor first, nudge second
+// The routine is the core's (`opsbot-core wake backstop`); this block only runs it. The same block
+// is in the kit's other listeners (opsbot-slack's 10-slack-listener, opsbot-whatsapp's
+// 20-whatsapp-waker); keep them in step.
+
+/** wake_grace_seconds: a whole number 0 or more, else null (the caller uses 20). Pure. */
+export const graceSeconds = (v) => (v === undefined ? 20 : typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+
+/**
+ * One pending wake at a time. `add(key, reason)` after an event is recorded: the first event runs
+ * `<core> wake backstop --key <key> --at <now> --grace <graceS> --reason <reason>` detached, and
+ * events that arrive while it is pending join it. When it ends `woken by monitor` and events joined
+ * it, one more runs for the newest of them: the check that answered may have begun before they
+ * arrived. `tickMs` (tests only) is passed on as OPSBOT_WAKE_TICK_MS.
+ */
+export function makeBackstop({ core, root, graceS, tickMs, log, env = process.env }) {
+  let pending = false;
+  let joined = null;
+  function start(ev) {
+    pending = true;
+    joined = null;
+    const args = ["wake", "backstop", "--key", ev.key, "--at", new Date(ev.at).toISOString(), "--grace", String(graceS), "--reason", ev.reason];
+    const childEnv = { ...env, OPSBOT_ROOT: root, ...(tickMs ? { OPSBOT_WAKE_TICK_MS: String(tickMs) } : {}) };
+    let out = "", err = "", ended = false;
+    const end = (code, why) => {
+      if (ended) return;
+      ended = true;
+      const m = /^backstop: "?(.*?)"?$/m.exec(out);
+      const said = m ? m[1] : "";
+      if (said === "gave up") log("!", "wake gave up for", ev.key);
+      else if (said) log(said);
+      else log("!", "wake backstop:", why || out.trim().split("\n")[0] || `exit ${code}`);
+      pending = false;
+      const next = joined;
+      joined = null;
+      if (next && said === "woken by monitor") start(next);
+    };
+    let child;
+    try {
+      child = spawn(core, args, { cwd: root, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) { end(null, e.code || e.message); return; }
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => {
+      err += d;
+      for (let i = err.indexOf("\n"); i >= 0; i = err.indexOf("\n")) {
+        const l = err.slice(0, i).trim();
+        err = err.slice(i + 1);
+        if (l) log(l);
+      }
+    });
+    child.on("error", (e) => end(null, e.code === "ENOENT" ? `${core} not found` : e.code || e.message));
+    child.on("close", (code) => end(code));
+  }
+  return {
+    add(key, reason) {
+      const ev = { key, reason, at: Date.now() };
+      if (pending) { joined = ev; return; }
+      start(ev);
+    },
+  };
+}
+
+const graceS = graceSeconds(gh.wake_grace_seconds) ?? 20;
+const waker = makeBackstop({ core, root, graceS, tickMs: process.env.OPSBOT_GH_TICK_MS ? tick : 0, log });
+
+// ------------------------------------------------------------------ who counts as a person
+
+/** A person: not a bot, not a skipped or ignored login, not a body the bot marked as its own. Pure. */
+export function byPerson(user, body, { skip, ignore, prefixes }) {
+  if (!user || typeof user.login !== "string") return false;
+  if (user.type === "Bot" || /\[bot\]$/.test(user.login) || skip.has(lc(user.login)) || ignore.some((re) => re.test(user.login))) return false;
+  const b = typeof body === "string" ? body.trimStart() : "";
+  return !prefixes.some((p) => b.startsWith(p));
+}
+const person = (user, body) => byPerson(user, body, { skip, ignore, prefixes });
+const lastPart = (url) => Number(String(url || "").split("/").pop()) || null;
+
+// ------------------------------------------------------------------ reading GitHub
+
+let token = null;
+function readToken() {
+  if (process.env.GH_TOKEN) return process.env.GH_TOKEN;
+  const r = spawnSync("gh", ["auth", "token"], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+  const t = r.status === 0 ? String(r.stdout || "").trim() : "";
+  return t || null;
+}
+
+class Lapse extends Error {
+  constructor(why, { pauseUntil = 0, auth = false } = {}) { super(why); this.pauseUntil = pauseUntil; this.auth = auth; }
+}
+
+/** GET a path with an optional ETag. {status: 304} or {status: 200, etag, body}; throws a Lapse. */
+async function get(path, etag) {
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": `${cfg.name}-github-activity`,
+    Authorization: `Bearer ${token}`,
+  };
+  if (etag) headers["If-None-Match"] = etag;
+  const where = path.split("?")[0];
+  let r;
+  try { r = await fetch(api + path, { headers, signal: AbortSignal.timeout(15000) }); } catch (e) {
+    throw new Lapse(`${e.name === "TimeoutError" ? "timed out" : e.cause?.code || e.name} reading ${where}`);
+  }
+  if (r.status === 304) return { status: 304 };
+  if (r.status === 401) throw new Lapse(`HTTP 401 (the token was refused) reading ${where}`, { auth: true });
+  const remaining = r.headers.get("x-ratelimit-remaining");
+  const reset = Number(r.headers.get("x-ratelimit-reset")) * 1000;
+  const retryAfter = Number(r.headers.get("retry-after")) * 1000;
+  if (r.status === 403 || r.status === 429) {
+    if (retryAfter > 0) throw new Lapse(`rate limited (HTTP ${r.status}, retry after ${retryAfter / 1000} s)`, { pauseUntil: Date.now() + retryAfter });
+    if (remaining === "0") throw new Lapse(`rate limited (HTTP ${r.status}) until ${new Date(reset).toISOString()}`, { pauseUntil: reset || Date.now() + 60000 });
+    throw new Lapse(`HTTP ${r.status} reading ${where}`);
+  }
+  if (!r.ok) throw new Lapse(`HTTP ${r.status} reading ${where}`);
+  let body;
+  try { body = await r.json(); } catch { throw new Lapse(`unreadable JSON from ${where}`); }
+  if (!Array.isArray(body)) throw new Lapse(`no list from ${where}`);
+  // spend no more than the last 5% of the hour: wait for the reset instead
+  if (remaining !== null && Number(remaining) < 250 && reset > Date.now()) {
+    throw new Lapse(`${remaining} requests left this hour; waiting for the reset at ${new Date(reset).toISOString()}`, { pauseUntil: reset });
+  }
+  return { status: 200, etag: r.headers.get("etag"), body };
+}
+
+// ------------------------------------------------------------------ the four lists per repo
+
+const startedAt = new Date().toISOString();
+const feeds = [];
+for (const repo of repos) {
+  const base = `/repos/${repo}`;
+  const s = { repo, maxNumber: null, updated: null, reviews: new Set(), opened: new Set() };
+  feeds.push(
+    { repo, name: "comments", path: `${base}/issues/comments?sort=created&direction=desc&per_page=30`, maxId: null,
+      read: (x) => ({ id: x.id, ev: person(x.user, x.body) && { key: `github:comment:${x.id}`, kind: "comment", n: lastPart(x.issue_url), who: x.user.login } }) },
+    { repo, name: "review comments", path: `${base}/pulls/comments?sort=created&direction=desc&per_page=30`, maxId: null,
+      read: (x) => ({ id: x.id, ev: person(x.user, x.body) && { key: `github:review-comment:${x.id}`, kind: "review-comment", n: lastPart(x.pull_request_url), who: x.user.login } }) },
+    { repo, name: "events", path: `${base}/issues/events?per_page=30`, maxId: null,
+      read: (x) => ({ id: x.id, ev: ["closed", "merged", "reopened"].includes(x.event) && person(x.actor, "") && x.issue
+        && { key: x.issue.updated_at ? `github:${repo}#${x.issue.number}@${x.issue.updated_at}` : `github:event:${x.id}`, kind: x.event, n: x.issue.number, who: x.actor.login } }) },
+    { repo, name: "issues", path: `${base}/issues?state=all&sort=updated&direction=desc&per_page=30`, issues: s },
+  );
+}
+
+/**
+ * What a 200 on one feed brings, pushed onto `out` as it is found (so a review read that fails
+ * part way keeps what came before it): the new events, none on the first read, which only primes.
+ */
+async function take(feed, body, out) {
+  if (!feed.issues) {
+    const rows = body.map(feed.read).filter((x) => Number.isFinite(x.id));
+    const max = rows.reduce((m, x) => Math.max(m, x.id), feed.maxId ?? 0);
+    if (feed.maxId !== null) for (const x of rows) if (x.id > feed.maxId && x.ev) out.push({ ...x.ev, repo: feed.repo });
+    feed.maxId = max;
+    return;
+  }
+  const s = feed.issues;
+  const primed = s.maxNumber !== null;
+  const updated = new Map();
+  for (const x of body) {
+    if (!Number.isInteger(x.number)) continue;
+    updated.set(x.number, x.updated_at);
+    if (!primed) continue;
+    if (x.number > s.maxNumber && !s.opened.has(x.number) && person(x.user, x.body)) {
+      s.opened.add(x.number);
+      out.push({ key: `github:${feed.repo}#${x.number}@${x.updated_at}`, kind: x.pull_request ? "pr-opened" : "issue-opened", repo: feed.repo, n: x.number, who: x.user.login });
+    }
+    const before = s.updated.get(x.number) || startedAt;
+    if (x.pull_request && x.updated_at > before) {
+      const r = await get(`/repos/${feed.repo}/pulls/${x.number}/reviews?per_page=100`);
+      for (const v of r.body) {
+        if (!v || !Number.isFinite(v.id) || s.reviews.has(v.id) || v.state === "PENDING") continue;
+        if (!v.submitted_at || v.submitted_at < startedAt) continue;
+        s.reviews.add(v.id);
+        if (person(v.user, v.body)) out.push({ key: `github:review:${v.id}`, kind: `review ${String(v.state).toLowerCase().replace(/_/g, " ")}`, repo: feed.repo, n: x.number, who: v.user.login });
+      }
+    }
+  }
+  s.maxNumber = Math.max(s.maxNumber ?? 0, ...updated.keys());
+  s.updated = updated;
+}
+
+// ------------------------------------------------------------------ the wake, debounced
+
+let held = [];
+let lastWake = -Infinity;
+let flushTimer = null;
+function flush() {
+  flushTimer = null;
+  if (!held.length) return;
+  const events = held;
+  held = [];
+  lastWake = Date.now();
+  try { appendFileSync(wakeFile, `${JSON.stringify({ at: new Date().toISOString(), events })}\n`); } catch (e) {
+    console.error(`cannot write the wake file ${wakeFile}: ${e.code || e.message}`); process.exit(1);
+  }
+  log(`${events.length} by people woke the loop: ${events.map((e) => `${e.kind} ${e.repo.split("/").pop()}#${e.n} by ${e.who}`).join("; ")}`);
+  // a comment's or review's key is the item 20-github prints; an update key may move on before the check
+  const key = (events.slice().reverse().find((e) => /^github:(comment|review-comment|review):/.test(e.key)) || events[events.length - 1]).key;
+  waker.add(key, "github activity");
+}
+function wake(events) {
+  const seen = new Set(held.map((e) => e.key));
+  for (const e of events) if (!seen.has(e.key)) { held.push(e); seen.add(e.key); }
+  if (!held.length) return;
+  const wait = lastWake + debounceMs - Date.now();
+  if (wait <= 0) flush();
+  else if (!flushTimer) flushTimer = setTimeout(flush, wait);
+}
+
+// ------------------------------------------------------------------ the poll
+
+function main() {
+  if (!repos.length) { console.error("streams.github.repos is not set in opsbot.json: the watcher polls those repos"); process.exit(1); }
+  try {
+    mkdirSync(dirname(wakeFile), { recursive: true, mode: 0o700 });
+    closeSync(openSync(wakeFile, "a", 0o600));
+    chmodSync(wakeFile, 0o600);
+  } catch (e) { console.error(`cannot open the wake file ${wakeFile}: ${e.code || e.message}`); process.exit(1); }
+  log(`waking ${cfg.name} for people on ${repos.join(", ")} every ${tick / 1000} s, at most once per ${debounceMs / 1000} s; wake file ${wakeFile}`);
+  let failing = null;
+  let wait = tick;
+  let primed = false;
+  const poll = async () => {
+    let lapse = null;
+    const found = [];
+    if (!token) token = readToken();
+    if (!token) lapse = new Lapse("no GitHub token (GH_TOKEN unset and `gh auth token` gave none)", { auth: true });
+    for (const feed of lapse ? [] : feeds) {
+      try {
+        const r = await get(feed.path, feed.etag);
+        if (r.status === 200) {
+          await take(feed, r.body, found);
+          feed.etag = r.etag || null; // only after the whole answer was taken, so a failed review read retries
+        }
+      } catch (e) {
+        lapse = e instanceof Lapse ? e : new Lapse(`unexpected ${e.name} on ${feed.repo} ${feed.name}`);
+        break;
+      }
+    }
+    if (found.length) wake(found);
+    if (lapse) {
+      if (lapse.auth) token = null;
+      if (failing !== lapse.message) log("!", "cannot read GitHub:", lapse.message);
+      failing = lapse.message;
+      wait = lapse.pauseUntil > Date.now() ? Math.min(lapse.pauseUntil - Date.now() + 1000, 3600000) : Math.min(wait * 2, backoffMax);
+    } else {
+      if (failing) log("reading GitHub again");
+      failing = null;
+      wait = tick;
+      if (!primed) {
+        primed = true;
+        log("primed: what was there at start wakes nothing; the next full check reads it");
+      }
+    }
+    setTimeout(poll, wait);
+  };
+  poll();
+}
+
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
+main();

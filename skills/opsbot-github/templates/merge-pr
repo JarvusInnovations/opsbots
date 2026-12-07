@@ -1,0 +1,248 @@
+#!/usr/bin/env -S -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 /bin/bash --noprofile --norc
+# bin/merge-pr: merge one of the bot's own pull requests, in a repo in its scope, the right way, or
+# refuse. Installed by the opsbot-github skill (`opsbot-github install merge-pr`).
+#
+#   bin/merge-pr <repo or tag> <number> --reviewed <head sha> [--dry-run]
+#   bin/merge-pr <repo or tag> <number> --record [--dry-run]
+#
+#   --reviewed   the head commit that was reviewed, 40 hex characters. The merge is made only on
+#                that commit: a push after the review cannot be merged.
+#   --record     a record PR, merged without a separate review: every changed file is under the
+#                record paths below, and every change only adds lines. Pinned to the head whose
+#                file list was checked. Refused when no record paths were installed.
+#   --dry-run    prints every check, ok or refused, and merges nothing.
+#
+# What it refuses, each as a line `refused: <reason>` (exit 2): a PR not opened by the bot's own
+# account; one that is closed, a draft, from another repository, or not into the repo's default
+# branch; a release PR (title starting "Release", or head the default branch, main or develop); a
+# head that is not the reviewed commit; a file list it cannot read whole (the paged list must
+# match the PR's changedFiles); any changed file, or any renamed file's old path, under a guarded
+# path; any check failing or pending; no check at all while the head has a workflow that should
+# report one, or a head tree too large to tell; a PR GitHub says cannot merge cleanly, or that
+# has changes requested or a required review missing. Exit 0 merged (or, with --dry-run, would
+# merge) · 1 a tool failed · 2 refused or bad usage.
+#
+# WHY THE SCOPE IS WRITTEN INTO THIS FILE. Which repos, which account, which paths are guarded and
+# which are records are fixed in the block below when the script is installed, and nothing is
+# read at run time from a file the bot can edit. A scope in opsbot.json or any other file in the
+# bot's checkout could be widened by the bot itself, through the same merges this script makes.
+# Here a change to the scope is a change to bin/merge-pr, under bin/, which this script never
+# merges: a person reviews and merges it. The self-check below makes that hold: the script runs
+# only as <main checkout>/bin/merge-pr, committed, and byte-identical to bin/merge-pr on the
+# default branch of the bot's repository at origin. A copy, an uncommitted edit or a local commit
+# not merged there refuses itself.
+#
+# The shebang runs bash through `env -S -i`, so bash starts with an empty environment: no
+# BASH_ENV, SHELLOPTS, PS4 or exported function from the caller runs before line 1. Tools are
+# called by the absolute paths written below at install, so no PATH entry or exported variable
+# (GH_REPO, GH_HOST, GH_TOKEN, GITHUB_TOKEN, GH_CONFIG_DIR, XDG_CONFIG_HOME, GIT_DIR, ...) picks
+# the program it runs, the repo it talks to or the account it uses. HOME is the user's home from
+# the password database. The merge is `PUT repos/<repo>/pulls/<n>/merge` with merge_method=merge
+# and sha=<the checked head>: never squash or rebase, never delete the branch, never auto-merge,
+# never as an administrator.
+#
+# The whole body is one function, called on the file's last line, so bash has read all of it
+# before anything runs: a rewrite of the file during a run changes nothing in that run.
+
+main() {
+set -uo pipefail
+
+# --- scope: written by `opsbot-github install merge-pr`; change it only by installing again, in a
+# --- pull request a person reviews and merges
+GH=/usr/bin/gh
+JQ=/usr/bin/jq
+GIT=/usr/bin/git
+SELF_REPO=example-org/example-bot
+BOT_LOGIN=example-bot-account
+REPOS=(example-org/example-bot)
+TAGS=()
+GUARD=('.github/*' '.claude/settings*' '*/.claude/settings*')
+GUARD_SELF=('bin/*')
+RECORD=()
+# --- end scope
+
+usage() { echo "refused: usage: merge-pr <repo or tag> <number> (--reviewed <head sha> | --record) [--dry-run]" >&2; exit 2; }
+refuse() { echo "refused: $1" >&2; exit 2; }
+fail() { echo "merge-pr: $1" >&2; exit 1; }
+
+# --- arguments ------------------------------------------------------------------------------------
+pos=(); reviewed=; record=0; dry=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --reviewed)
+      [ -z "$reviewed" ] || refuse "--reviewed given twice"
+      [ $# -ge 2 ] || refuse "--reviewed needs the head commit that was reviewed"
+      reviewed=$2; shift 2 ;;
+    --record) [ $record -eq 0 ] || refuse "--record given twice"; record=1; shift ;;
+    --dry-run) dry=1; shift ;;
+    -*) refuse "unknown flag: $(printf '%s' "$1" | head -c 40 | tr -c '[:alnum:]=_-' '?')" ;;
+    *) pos+=("$1"); shift ;;
+  esac
+done
+[ ${#pos[@]} -eq 2 ] || usage
+want=${pos[0]}; num=${pos[1]}
+[[ "$num" =~ ^[1-9][0-9]{0,6}$ ]] || refuse "a PR number is digits only"
+if [ $record -eq 1 ]; then
+  [ -z "$reviewed" ] || refuse "--record and --reviewed: give one"
+  [ ${#RECORD[@]} -gt 0 ] || refuse "--record: no record paths were installed in this script"
+else
+  [ -n "$reviewed" ] || refuse "--reviewed <head sha> is required: the commit that was reviewed"
+  [[ "$reviewed" =~ ^[0-9a-f]{40}$ ]] || refuse "--reviewed is a full commit SHA, 40 hex characters"
+fi
+repo=
+for r in "${REPOS[@]}"; do [ "${r,,}" = "${want,,}" ] && repo=$r; done
+for t in "${TAGS[@]}"; do [ "${t%%=*}" = "$want" ] && repo=${t#*=}; done
+[ -n "$repo" ] || refuse "'$(printf '%s' "$want" | head -c 60 | tr -c '[:alnum:]/._-' '?')' is not in scope: one of ${REPOS[*]}${TAGS[*]:+ (tags: ${TAGS[*]%%=*})}"
+
+for t in "$GH" "$JQ" "$GIT"; do [ -x "$t" ] || fail "missing $t (installed with this path; install again if it moved)"; done
+HOME=$(/usr/bin/getent passwd "$(/usr/bin/id -un)" | /usr/bin/cut -d: -f6)
+export HOME
+[ -d "$HOME" ] || fail "no home directory for $(/usr/bin/id -un)"
+
+# --- self-check: only as the main checkout's bin/merge-pr, identical to origin's default branch -----
+self=$(/usr/bin/readlink -f -- "$0") || refuse "cannot resolve the script's own path"
+root=${self%/bin/merge-pr}
+[ "$root/bin/merge-pr" = "$self" ] || refuse "this script runs only as <checkout>/bin/merge-pr (it is $self)"
+g() { "$GIT" -c core.fsmonitor=false -C "$root" "$@" 2>/dev/null; }
+top=$(g rev-parse --show-toplevel) || refuse "$root is not a git checkout"
+gitdir=$(g rev-parse --path-format=absolute --git-dir) || refuse "$root is not a git checkout"
+common=$(g rev-parse --path-format=absolute --git-common-dir) || refuse "$root is not a git checkout"
+[ "$top" = "$root" ] && [ "$gitdir" = "$root/.git" ] && [ "$common" = "$root/.git" ] \
+  || refuse "this script runs only from the main checkout, not a worktree or a nested copy ($root)"
+local_blob=$(g hash-object --no-filters -- "$self") || refuse "cannot hash $self"
+head_blob=$(g rev-parse --verify -q HEAD:bin/merge-pr) || refuse "bin/merge-pr is not committed"
+[ "$local_blob" = "$head_blob" ] || refuse "bin/merge-pr has uncommitted changes"
+self_default=$("$GH" api "repos/$SELF_REPO" --jq .default_branch 2>/dev/null) || fail "could not read $SELF_REPO on GitHub"
+[[ "$self_default" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "unreadable default branch for $SELF_REPO"
+origin_blob=$("$GH" api "repos/$SELF_REPO/contents/bin/merge-pr?ref=$self_default" --jq .sha 2>/dev/null) || fail "could not read bin/merge-pr on $SELF_REPO's $self_default"
+[[ "$origin_blob" =~ ^[0-9a-f]{40}$ ]] || fail "unreadable answer for bin/merge-pr on $SELF_REPO's $self_default"
+[ "$local_blob" = "$origin_blob" ] || refuse "bin/merge-pr differs from $SELF_REPO's $self_default: pull, or have a person merge the change"
+
+# --- read the PR, its full file list and the repo's default branch; fail closed -----------------
+FIELDS=number,url,state,isDraft,title,author,baseRefName,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,headRepository,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,changedFiles
+tmp=$(/usr/bin/mktemp -d) || fail "no temp dir"; trap '/bin/rm -rf "$tmp"' EXIT
+pr=$("$GH" pr view "$num" --repo "$repo" --json "$FIELDS" 2>"$tmp/err") || fail "could not read $repo PR#$num: $(head -c 200 "$tmp/err")"
+# jqv <filter> <what>: one value; a jq error, a null or no output refuses (each use ends `|| exit 2`)
+jqv() { "$JQ" -er "$1" <<<"$pr" 2>/dev/null || { echo "refused: could not read $2 of $repo PR#$num" >&2; return 2; }; }
+[ "$(jqv '.number | numbers' number)" = "$num" ] || refuse "GitHub answered for another PR than $repo PR#$num"
+state=$(jqv '.state | strings' state) || exit 2
+draft=$(jqv '.isDraft | booleans | tostring' isDraft) || exit 2
+title=$(jqv '.title | strings' title) || exit 2
+author=$(jqv '.author.login | strings' author) || exit 2
+base=$(jqv '.baseRefName | strings' base) || exit 2
+head=$(jqv '.headRefName | strings' head) || exit 2
+sha=$(jqv '.headRefOid | strings' "head SHA") || exit 2
+cross=$(jqv '.isCrossRepository | booleans | tostring' isCrossRepository) || exit 2
+head_repo=$(jqv '"\(.headRepositoryOwner.login | strings)/\(.headRepository.name | strings)"' "head repository") || exit 2
+mergeable=$(jqv '.mergeable | strings' mergeable) || exit 2
+mstate=$(jqv '.mergeStateStatus | strings' mergeStateStatus) || exit 2
+decision=$(jqv '(.reviewDecision // "") | strings' reviewDecision) || exit 2
+url=$(jqv '.url | strings' url) || exit 2
+changed=$(jqv '.changedFiles | numbers' changedFiles) || exit 2
+nchecks=$(jqv '.statusCheckRollup | arrays | length' statusCheckRollup) || exit 2
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || refuse "$repo PR#$num has no readable head SHA"
+default=$("$GH" api "repos/$repo" --jq .default_branch 2>/dev/null) || fail "could not read $repo's default branch"
+[[ "$default" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "unreadable default branch for $repo"
+"$GH" api --paginate "repos/$repo/pulls/$num/files?per_page=100" >"$tmp/files" 2>"$tmp/err" || fail "could not list the changed files of $repo PR#$num: $(head -c 200 "$tmp/err")"
+files=$("$JQ" -sc 'map(arrays) | add // []' "$tmp/files" 2>/dev/null) || refuse "could not read the changed files of $repo PR#$num"
+nfiles=$("$JQ" -er 'length' <<<"$files" 2>/dev/null) || refuse "could not read the changed files of $repo PR#$num"
+
+# --- the checks, each recorded; --dry-run prints them all --------------------------------------------
+fails=()
+check() { # check <ok: true or not> <what passed> <why refused>
+  if [ "$1" = true ]; then [ $dry -eq 1 ] && echo "  ok: $2"; else fails+=("$3"); [ $dry -eq 1 ] && echo "  refused: $3"; fi
+  return 0
+}
+is() { [ "$1" = "$2" ] && echo true; }
+[ $dry -eq 1 ] && echo "$repo PR#$num \"$title\" ($head @ ${sha:0:7}):"
+
+check "$(is "$author" "$BOT_LOGIN")" "opened by $BOT_LOGIN" "$repo PR#$num was opened by $author, not $BOT_LOGIN"
+check "$(is "$state" OPEN)" "open" "$repo PR#$num is ${state,,}, not open"
+check "$(is "$draft" false)" "not a draft" "$repo PR#$num is a draft"
+check "$([ "$cross" = false ] && [ "${head_repo,,}" = "${repo,,}" ] && echo true)" "head in $repo" "$repo PR#$num has its head in another repository ($head_repo)"
+check "$(is "$base" "$default")" "into $default, the default branch" "$repo PR#$num targets $base, not the default branch $default"
+release=
+shopt -s nocasematch
+[[ "$title" =~ ^[^[:alnum:]]*release([^[:alpha:]]|$) ]] && release="its title says Release"
+shopt -u nocasematch
+case "$head" in "$default"|main|develop) release="its head is $head" ;; esac
+check "$([ -z "$release" ] && echo true)" "not a release PR" "$repo PR#$num is a release PR ($release): a person merges it"
+if [ $record -eq 0 ]; then
+  check "$(is "$sha" "$reviewed")" "head is the reviewed commit ${reviewed:0:7}" "$repo PR#$num head is ${sha:0:7}, not the reviewed ${reviewed:0:7}: review the new head"
+fi
+check "$(is "$nfiles" "$changed")" "all $nfiles changed files read" "$repo PR#$num lists $nfiles files but changes $changed; a person merges it"
+
+# every file and every rename's old path, against the guarded paths
+guards=("${GUARD[@]}")
+[ "${repo,,}" = "${SELF_REPO,,}" ] && guards+=("${GUARD_SELF[@]}")
+paths=$("$JQ" -r '.[] | (.filename | strings), (.previous_filename // empty | strings)' <<<"$files" 2>/dev/null) || refuse "could not read the changed files of $repo PR#$num"
+guarded=()
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  for gl in "${guards[@]}"; do
+    # shellcheck disable=SC2053
+    if [[ "${p,,}" == ${gl,,} ]]; then guarded+=("$p"); break; fi
+  done
+done <<<"$paths"
+check "$([ ${#guarded[@]} -eq 0 ] && echo true)" "nothing under ${guards[*]}" "$repo PR#$num changes a guarded path, so a person merges it: ${guarded[*]:0:5}"
+
+if [ $record -eq 1 ]; then
+  outside=()
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    in=0; for gl in "${RECORD[@]}"; do [[ "$p" == $gl ]] && { in=1; break; }; done
+    [ $in -eq 1 ] || outside+=("$p")
+  done <<<"$paths"
+  check "$([ ${#outside[@]} -eq 0 ] && echo true)" "every file under ${RECORD[*]}" "$repo PR#$num changes files outside the record paths: ${outside[*]:0:5}"
+  notadd=$("$JQ" -r '[.[] | select((.status | IN("added", "modified") | not) or (.deletions != 0)) | "\(.filename) (\(.status), \(.deletions) removed)"] | .[0:5] | join(", ")' <<<"$files" 2>/dev/null) \
+    || refuse "could not read the changed files of $repo PR#$num"
+  check "$([ -z "$notadd" ] && echo true)" "only added lines" "$repo PR#$num does more than add lines: $notadd"
+fi
+
+# checks: none failing or pending; none at all passes only while the head has no workflow
+if [ "$nchecks" -gt 0 ]; then
+  bad=$(jqv '[.statusCheckRollup[] | if type != "object" then "a check that is not an object"
+      elif .__typename == "StatusContext" then (if .state == "SUCCESS" then empty else "\(.context // "a status") \(.state // "no state")" end)
+      else (if .status == "COMPLETED" and ((.conclusion | type) == "string") and (.conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) then empty
+            else "\(.name // "a check") \(.status // "no status")/\(.conclusion // "none")" end) end] | .[0:3] | join(", ")' checks) || exit 2
+  check "$([ -z "$bad" ] && echo true)" "$nchecks checks passed" "$repo PR#$num has checks failing or pending: $bad"
+else
+  tree=$("$GH" api "repos/$repo/git/trees/$sha?recursive=1" 2>"$tmp/err") || fail "could not read the head tree of $repo PR#$num: $(head -c 200 "$tmp/err")"
+  trunc=$("$JQ" -r '.truncated' <<<"$tree" 2>/dev/null)
+  wf=$("$JQ" -er '[.tree[] | select(.path | startswith(".github/workflows/"))] | length' <<<"$tree" 2>/dev/null) || refuse "could not read the head tree of $repo PR#$num"
+  if [ "$trunc" != false ]; then check false "" "$repo PR#$num has no check reported and its tree is too large to tell whether CI exists"
+  elif [ "$wf" -gt 0 ]; then check false "" "$repo PR#$num has workflows but no check reported yet"
+  else check true "no checks, and the head has no workflow to report one" ""; fi
+fi
+
+case "$mergeable" in
+  MERGEABLE) check true "mergeable" "" ;;
+  UNKNOWN) check false "" "GitHub has not worked out whether $repo PR#$num can merge (UNKNOWN): try again" ;;
+  *) check false "" "$repo PR#$num is not mergeable ($mergeable)" ;;
+esac
+case "$mstate" in
+  CLEAN|HAS_HOOKS) check true "merge state ${mstate,,}" "" ;;
+  *) check false "" "$repo PR#$num merge state is $mstate, not clean" ;;
+esac
+case "$decision" in
+  ""|APPROVED) check true "no review outstanding" "" ;;
+  CHANGES_REQUESTED) check false "" "$repo PR#$num has changes requested" ;;
+  *) check false "" "$repo PR#$num review decision is $decision" ;;
+esac
+
+if [ ${#fails[@]} -gt 0 ]; then
+  if [ $dry -eq 1 ]; then echo "would refuse: ${#fails[@]} check(s) failed"; else printf 'refused: %s\n' "${fails[@]}" >&2; fi
+  exit 2
+fi
+if [ $dry -eq 1 ]; then echo "would merge: $url into $default (merge commit, head ${sha:0:7})"; exit 0; fi
+
+# --- merge, on the checked head only ---------------------------------------------------------------
+out=$(cd / && "$GH" api -X PUT "repos/$repo/pulls/$num/merge" -f merge_method=merge -f "sha=$sha" 2>&1) \
+  || fail "the merge of $repo PR#$num was not made (GitHub refuses it when the head moved from ${sha:0:7}): $(printf '%s' "$out" | head -c 300)"
+after=$("$GH" pr view "$num" --repo "$repo" --json state,mergeCommit 2>/dev/null) || fail "merged? could not read $repo PR#$num back: check it by hand"
+[ "$("$JQ" -r '.state' <<<"$after" 2>/dev/null)" = MERGED ] || fail "GitHub answered but $repo PR#$num is not merged: $(printf '%s' "$out" | head -c 200)"
+echo "merged $url"
+echo "merge commit $("$JQ" -r '.mergeCommit.oid // "unknown"' <<<"$after" 2>/dev/null)"
+exit 0
+}
+main "$@"; exit

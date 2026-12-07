@@ -39,6 +39,15 @@ Two kinds of skill, installed with the [`skills`](https://skills.sh/) CLI:
   narrow sign-in, health heartbeats, OpenTofu modules for the cloud objects, and an install,
   login, ensure and status command. It only listens.
 
+- **`opsbot-github`**: GitHub as a stream. A check input turns issue and pull request activity
+  into items (comments, inline review comments with path and line, reviews with their verdict,
+  updates, releases), each person's text whole, scoped to repos, a whole org, what the bot's
+  account is involved in, or a watch list the bot keeps. A watcher polls with ETags, so an idle
+  poll costs nothing, and wakes the loop within a minute when a person comments, reviews, opens,
+  closes or merges. Optional inputs read failed Actions runs and one person's notifications; a
+  start-pack section lists the operator's open work. A scoped merge script merges the bot's own
+  pull requests pinned to the reviewed head, or refuses; its scope is fixed inside it at install.
+
 Setting up a fresh machine for agent work, bot or not, is one line with no root:
 
 ```bash
@@ -54,6 +63,7 @@ npx skills add JarvusInnovations/opsbots --skill opsbot-host   # in a bot's repo
 npx skills add JarvusInnovations/opsbots --skill opsbot-slack  # in a bot's repo
 npx skills add JarvusInnovations/opsbots --skill opsbot-whatsapp  # in a bot's repo
 npx skills add JarvusInnovations/opsbots --skill opsbot-google  # in a bot's repo
+npx skills add JarvusInnovations/opsbots --skill opsbot-github  # in a bot's repo
 npx skills add JarvusInnovations/opsbots --skill mothership    # in a mothership
 ```
 
