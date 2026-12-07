@@ -152,6 +152,48 @@ describe("the pack sections", () => {
     }
   });
 
+  test("18-attention.md carries the spec's text verbatim under a one-line comment header", () => {
+    const text = readFileSync(join(PACK, "18-attention.md"), "utf8");
+    const [header, ...rest] = text.split("\n");
+    expect(header).toMatch(/^<!-- .* -->$/);
+    expect(rest.join("\n")).toBe(fromSpec("18-attention.md"));
+  });
+
+  test("the attention section sorts after the references section and before the mode sections, and rides every pack", () => {
+    const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
+    const at = (f: string) => files.indexOf(f);
+    expect(at("18-attention.md")).toBe(at("16-references.md") + 1);
+    for (const mode of files.filter((f) => /-mode-/.test(f))) expect(at(mode)).toBeGreaterThan(at("18-attention.md"));
+    for (const settings of [{ loop: { prompt: "p", mode: "dispatcher" } }, { loop: { prompt: "p", mode: "strategist" } }, { memory: false }]) {
+      bot = makeBot();
+      setSettings(bot, settings);
+      const out = cli(bot, ["cold-start"], { now: T0 }).out;
+      const l = out.indexOf("Every issue and pull request is a link (the kit's");
+      const a = out.indexOf("A mention costs the person something (the kit's");
+      const m = out.indexOf("Your loop mode:");
+      expect(l).toBeGreaterThan(0);
+      expect(a).toBeGreaterThan(l);
+      expect(m).toBeGreaterThan(a);
+      bot.cleanup();
+    }
+  });
+
+  test("10-writing.md carries specs/writing.md verbatim under a one-line comment header", () => {
+    const [header, blank, ...rest] = readFileSync(join(PACK, "10-writing.md"), "utf8").split("\n");
+    expect(header).toMatch(/^<!-- .* -->$/);
+    expect(blank).toBe("");
+    expect(rest.join("\n")).toBe(readFileSync(join(REPO, "specs", "writing.md"), "utf8"));
+  });
+
+  test("no pack section holds a relative Markdown link: neither the kit's paths nor the pack file can resolve one", () => {
+    for (const f of readdirSync(PACK).filter((x) => x.endsWith(".md"))) {
+      // code (fenced blocks and backtick spans) shows link syntax; it is not a link
+      const text = readFileSync(join(PACK, f), "utf8").replace(/^(```|~~~)[\s\S]*?^\1/gm, "").replace(/(`+)[\s\S]*?\1/g, "");
+      const links = [...text.matchAll(/\[[^\]]*\]\(([^)\s]*)[^)]*\)/g)].map((m) => m[1]!);
+      expect({ file: f, relative: links.filter((u) => !/^(https?:|mailto:)/.test(u)) }).toEqual({ file: f, relative: [] });
+    }
+  });
+
   test("references.repos lists the bot's tags under the section, in the order written, only when set", () => {
     bot = makeBot();
     setSettings(bot, { references: { repos: { "//": "the bot's tags", OPS: "example-org/ops", WEB2: "example-org/website" } } });
