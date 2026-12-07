@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-07
+pr: 156
 depends: [opsbot-google-gmail]
 specs:
   - specs/skills/opsbot-google.md
