@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// heartbeat.d: failed GitHub Actions runs as check items, installed by the opsbot-github skill.
+// Reads only, through `gh api`. Repos are streams.github.actions_repos, a list of its own, so
+// watching a repo's runs does not read its issues and PRs.
+//
+// One NDJSON item per run whose latest attempt failed and that was updated since OPSBOT_SINCE:
+//   {key: "github-run:<repo>:<run id>:<attempt>", at, conv: "github:<repo>", kind: "group",
+//    from: <actor>, text, url, repo, run_id, attempt, workflow, event, branch, conclusion,
+//    jobs: [failed job names], priority?: "default-branch"|"deploy-release"}
+// The attempt is in the key: a re-run that fails again is new again; one already reported is not.
+// Failed means completed with conclusion failure, timed_out or startup_failure; cancelled,
+// skipped and action_required are not read.
+//
+// Per repo: its default branch (one call); the newest runs unfiltered, 100 a page, until a page
+// reaches back before the window (5 pages at most), because GitHub's filtered list has been seen
+// to leave out a fresh failed run for a while; then the newest 50 with each failed conclusion, for
+// an older run re-run in the window; then one call per failed run for its failed jobs.
+//
+// Order: runs on the repo's default branch first (text marked DEFAULT BRANCH), then other runs of
+// a workflow whose name says deploy or release (DEPLOY/RELEASE), then the rest; newest first
+// within each. At most streams.github.cap (50) are printed; past that it exits 1 saying how many
+// wait, so the watermark holds and the next check prints them. A read that fails prints what was
+// read and exits 1 with the reason. Keeps no state, so OPSBOT_PEEK=1 changes nothing.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const die = (msg) => { console.error(msg); process.exit(1); };
+let cfg;
+try { cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8")); } catch (e) { die(`cannot read opsbot.json: ${e.code || e.message}`); }
+const st = (cfg.streams && cfg.streams.github) || {};
+const repos = (Array.isArray(st.actions_repos) ? st.actions_repos : []).filter((r) => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r));
+if (!repos.length) die("streams.github.actions_repos is not set in opsbot.json");
+const cap = Number.isInteger(st.cap) && st.cap > 0 ? st.cap : 50;
+const given = Date.parse(process.env.OPSBOT_SINCE || "");
+if (process.env.OPSBOT_SINCE && !Number.isFinite(given)) die(`OPSBOT_SINCE is not a time: ${process.env.OPSBOT_SINCE}`);
+const SINCE = new Date(Number.isFinite(given) ? given : Date.now() - 864e5).toISOString().replace(/\.\d{3}Z$/, "Z");
+const seen = new Set();
+if (process.env.OPSBOT_SEEN && existsSync(process.env.OPSBOT_SEEN)) for (const l of readFileSync(process.env.OPSBOT_SEEN, "utf8").split("\n")) if (l.trim()) seen.add(l.trim());
+
+const GH = process.env.OPSBOT_GH || "gh";
+function api(path) {
+  const r = spawnSync(GH, ["api", path], { encoding: "utf8", maxBuffer: 256 << 20, timeout: 60000 });
+  if (r.error) throw new Error(`gh could not run: ${r.error.code || r.error.message}`);
+  if (r.status !== 0) throw new Error(`gh api ${path.split("?")[0]} failed: ${String(r.stderr || "").trim().split("\n")[0] || `exit ${r.status}`}`);
+  try { return JSON.parse(r.stdout); } catch { throw new Error(`gh api ${path.split("?")[0]}: unreadable JSON`); }
+}
+
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
+const isFailed = (run) => run && run.status === "completed" && FAILED.has(run.conclusion) && (run.updated_at || "") >= SINCE;
+const errors = [];
+const items = [];
+for (const r of repos) {
+  try {
+    const repo = api(`repos/${r}`);
+    const defaultBranch = repo.default_branch || "";
+    const runs = new Map();
+    for (let p = 1; p <= 5; p++) {
+      const page = (api(`repos/${r}/actions/runs?per_page=100&page=${p}`).workflow_runs) || [];
+      for (const run of page) if (isFailed(run)) runs.set(run.id, run);
+      if (page.length < 100 || page.some((x) => (x.created_at || "") < SINCE)) break;
+    }
+    for (const c of FAILED) {
+      for (const run of api(`repos/${r}/actions/runs?status=${c}&per_page=50`).workflow_runs || []) if (isFailed(run)) runs.set(run.id, run);
+    }
+    for (const run of runs.values()) {
+      const key = `github-run:${r}:${run.id}:${run.run_attempt}`;
+      if (seen.has(key)) continue;
+      let jobs = [];
+      try {
+        jobs = (api(`repos/${r}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`).jobs || [])
+          .filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out").map((j) => j.name);
+      } catch (e) { errors.push(e.message); }
+      const branch = run.head_branch || "";
+      const workflow = run.name || "workflow";
+      const priority = branch && branch === defaultBranch ? "default-branch" : /deploy|release/i.test(workflow) ? "deploy-release" : undefined;
+      const verb = { failure: "failed", timed_out: "timed out", startup_failure: "failed to start" }[run.conclusion];
+      const mark = priority === "default-branch" ? "DEFAULT BRANCH " : priority === "deploy-release" ? "DEPLOY/RELEASE " : "";
+      items.push({
+        key, at: run.updated_at, conv: `github:${r}`, kind: "group",
+        from: (run.actor && run.actor.login) || (run.triggering_actor && run.triggering_actor.login) || "github-actions",
+        text: `${mark}${r} ${workflow} ${verb} on ${run.event} to ${branch || "no branch"}${run.run_attempt > 1 ? `, attempt ${run.run_attempt}` : ""}${jobs.length ? `: job${jobs.length > 1 ? "s" : ""} ${jobs.map((j) => `"${j}"`).join(", ")}` : ""}`,
+        url: run.html_url, repo: r, run_id: run.id, attempt: run.run_attempt, workflow, event: run.event, branch, conclusion: run.conclusion, jobs,
+        ...(priority ? { priority } : {}),
+      });
+    }
+  } catch (e) {
+    errors.push(`${r}: ${e.message}`);
+  }
+}
+const rank = (i) => (i.priority === "default-branch" ? 0 : i.priority === "deploy-release" ? 1 : 2);
+items.sort((a, b) => rank(a) - rank(b) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+const out = items.slice(0, cap);
+for (const it of out) console.log(JSON.stringify(it));
+const said = [];
+if (errors.length) said.push(errors.length === 1 ? errors[0] : `${errors[0]} (and ${errors.length - 1} more: ${errors.slice(1).join("; ")})`);
+if (items.length > out.length) said.push(`${items.length - out.length} more failed run${items.length - out.length === 1 ? "" : "s"} past the cap of ${cap}; the watermark holds and the next check prints them`);
+if (said.length) die(said.join("; "));

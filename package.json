@@ -16,6 +16,7 @@
     "@types/node": "26.6.5",
     "axi-sdk-js": "0.1.13",
     "esbuild": "0.28.2",
+    "slack-axi": "1.6.0",
     "typescript": "7.0.2"
   },
   "dependencies": {

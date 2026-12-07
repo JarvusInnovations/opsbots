@@ -1,0 +1,11 @@
+account: bot@example.org
+effective_query: "in:inbox after:1763125200"
+next_page: "08123456789012345678"
+count: 3
+estimated_total: 7
+threads[3]{id,from,subject,last_date,message_count,unread,labels,snippet}:
+  19a0c1d2e3f40001,Pat Doe <pat@example.org>,"Question about the event, \"quoted\"","2026-11-14T09:05:00-05:00",1,✓,"","Hi, could you tell me pat.doe@example.org whether the room, with chairs"
+  19a0c1d2e3f40002,Very Long Organization Name Newsletter …,Weekly digest,"2026-11-14T10:00:00-05:00",3,"","Newsletters,Follow up",This week in news
+  19a0c1d2e3f40003,alerts@service.example.net,"Security alert: new sign-in","2026-11-14T11:30:00-05:00",1,✓,"","We noticed a new sign-in\nfrom a device"
+help[1]:
+  Run `gws-axi gmail read <id>` on any id

@@ -23,6 +23,16 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       { usage: "browser install [--dry-run]", summary: "chrome-devtools-axi and chrome-devtools-mcp under the bot's node when missing; the bridge port, MCP path and DISPLAY into environment.d and above .bashrc's interactive guard; prints the .claude/settings.json env block for the operator to commit (never writes it)." },
     ],
   },
+  {
+    group: "The one browser",
+    commands: [
+      { usage: "browser session status", summary: "Read-only, one row per check with its fix: the profile directory (host.browser.profile_dir) exists, the display answers, the bridge's pid file names a live bridge on bridge_port, its deep health check passes, a Chrome holds exactly --user-data-dir=<profile>, and that Chrome descends from the bridge. Exit 0 usable, 1 not." },
+      { usage: "browser session start [url]", summary: "Nothing when usable. Otherwise stops a stale bridge, clears the profile's lock only when it names this host and no process holds the profile, and opens url (http(s) or about:blank; default host.browser.start_url) in a headed Chrome on the profile and display. Judged by the session's state afterwards, not by the open's exit." },
+      { usage: "browser session stop", summary: "Stops the bridge, then sends SIGTERM to a Chrome on the profile only when it carries both automation flags the bridge sets; never SIGKILL. A Chrome a person opened on the profile is left alone and reported (exit 1)." },
+      { usage: "browser session restart [url]", summary: "Stop, then start." },
+      { usage: "browser session prune [--apply]", summary: "Lists the profile's regenerable caches (a fixed list plus host.browser.prune_extra) and the bytes each holds; --apply removes them, refused while a Chrome holds the profile. Never cookies, logins, local storage, IndexedDB or sessions; never follows a link." },
+    ],
+  },
 ];
 
 export function commandReferenceText(invocation: string): string {

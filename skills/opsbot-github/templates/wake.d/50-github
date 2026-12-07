@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// wake.d: one section of the cold-start pack, installed by the opsbot-github skill: the open pull
+// requests and issues that are the operator's (streams.github.operator is the author, an
+// assignee, or asked to review), and those the bot's own records link to (git grep over
+// streams.github.wake_records, repo paths or pathspecs, for a GitHub URL, owner/repo#123, or a
+// tag from references.repos as TAG#123 or TAG PR#123). Newest activity first, each line: the
+// link text, kind and state, checks, last activity (UTC), why it is listed, title. At most 12
+// lines of 120 characters, then a count of the rest.
+// The operator's searches are limited to streams.github.repos and org when either is set. One
+// `gh api graphql` query, read-only. Always exits 0: when GitHub cannot be read it says so in
+// its place, so a start is never blocked on it.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const say = (s) => { console.log(s); process.exit(0); };
+let cfg;
+try { cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8")); } catch { say("(GitHub: opsbot.json could not be read, so no GitHub work in flight can be listed)"); }
+const st = (cfg.streams && cfg.streams.github) || {};
+const MAX = 12, CUT = 120, PAGE = 50;
+const lc = (s) => String(s).toLowerCase();
+const repos = (Array.isArray(st.repos) ? st.repos : []).filter((r) => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r));
+const org = typeof st.org === "string" && /^[\w.-]+$/.test(st.org) ? st.org : null;
+const operator = typeof st.operator === "string" && /^[\w-]+$/.test(st.operator) ? st.operator : null;
+const records = (Array.isArray(st.wake_records) ? st.wake_records : []).filter((p) => typeof p === "string" && p);
+const tagOf = new Map(); // lc repo -> tag
+const repoOfTag = new Map(); // lc tag -> repo
+const refRepos = cfg.references && cfg.references.repos && typeof cfg.references.repos === "object" ? cfg.references.repos : {};
+for (const [tag, repo] of Object.entries(refRepos)) if (typeof repo === "string") { tagOf.set(lc(repo), tag); repoOfTag.set(lc(tag), repo); }
+if (!operator && !records.length) say("(GitHub: neither streams.github.operator nor wake_records is set, so no GitHub work in flight can be listed)");
+
+// ---- the links in the bot's records: [{repo, n, files}]
+const inScope = (repo) => repos.some((r) => lc(r) === lc(repo)) || tagOf.has(lc(repo)) || (org && lc(repo.split("/")[0]) === lc(org));
+let links = [];
+if (records.length) {
+  const tagAlt = [...repoOfTag.keys()].map((t) => t.replace(/[^a-z0-9]/g, "")).filter(Boolean).join("|");
+  const pattern = `github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+${tagAlt ? `|\\b(${tagAlt})( PR)?#[0-9]+` : ""}`;
+  const r = spawnSync("git", ["grep", "--untracked", "-i", "-o", "-I", "-E", pattern, "--", ...records], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 });
+  const by = new Map();
+  for (const line of String(r.stdout || "").split("\n")) {
+    const m = /^([^:]+):(.*)$/.exec(line);
+    if (!m) continue;
+    const [, file, hit] = m;
+    let repo = null, n = null;
+    let x = /github\.com\/([\w.-]+\/[\w.-]+?)\/(?:pull|issues)\/(\d+)/i.exec(hit) || /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(hit);
+    if (x) { repo = x[1]; n = Number(x[2]); } else if ((x = /^(\w+)(?: PR)?#(\d+)$/i.exec(hit)) && repoOfTag.has(lc(x[1]))) { repo = repoOfTag.get(lc(x[1])); n = Number(x[2]); }
+    if (!repo || !inScope(repo)) continue;
+    const k = `${lc(repo)}#${n}`;
+    if (!by.has(k)) by.set(k, { repo, n, files: new Set() });
+    by.get(k).files.add(file.replace(/^.*\//, "").replace(/\.md$/, ""));
+  }
+  links = [...by.values()].slice(0, 40);
+}
+
+// ---- one query: the operator's three searches and one lookup per link
+const J = JSON.stringify;
+const scope = [...repos.map((r) => `repo:${r}`), ...(org ? [`org:${org}`] : [])].join(" ");
+const W = `... on Issue { __typename number title url state updatedAt repository { nameWithOwner } }
+  ... on PullRequest { __typename number title url state isDraft updatedAt repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
+const parts = [];
+if (operator) for (const [alias, q] of [["author", "author"], ["assignee", "assignee"], ["review", "review-requested"]]) {
+  parts.push(`  ${alias}: search(type: ISSUE, first: ${PAGE}, query: ${J(`is:open ${q}:${operator}${scope ? ` ${scope}` : ""}`)}) { issueCount nodes { ${W} } }`);
+}
+links.forEach((l, i) => { const [o, n] = l.repo.split("/"); parts.push(`  l${i}: repository(owner: ${J(o)}, name: ${J(n)}) { issueOrPullRequest(number: ${l.n}) { ${W} } }`); });
+const r = spawnSync(process.env.OPSBOT_GH || "gh", ["api", "graphql", "-f", `query=query {\n${parts.join("\n")}\n}`], { encoding: "utf8", maxBuffer: 64 << 20, timeout: 60000 });
+let out = null;
+try { out = JSON.parse(r.stdout); } catch { out = null; }
+const said = out && Array.isArray(out.errors) ? [...new Set(out.errors.map((e) => e && e.message).filter(Boolean))].join("; ") : "";
+if (!out || !out.data) say(`(GitHub could not be read: ${said || String(r.stderr || "").trim().split("\n")[0] || r.error?.code || `gh exit ${r.status}`}. Say so to the operator, and look on GitHub before saying what is in flight there.)`);
+
+const d = out.data;
+const rows = new Map();
+const add = (x, why) => {
+  if (!x || x.state !== "OPEN" || !x.url) return;
+  const cur = rows.get(x.url);
+  if (cur) cur.why.add(why); else rows.set(x.url, { x, why: new Set([why]) });
+};
+for (const [alias, why] of [["author", "yours"], ["assignee", "assigned"], ["review", "review asked"]]) for (const x of (d[alias] && d[alias].nodes) || []) add(x, why);
+links.forEach((l, i) => add(d[`l${i}`] && d[`l${i}`].issueOrPullRequest, `linked from ${[...l.files].slice(0, 3).join(", ")}`));
+const list = [...rows.values()].sort((a, b) => (a.x.updatedAt < b.x.updatedAt ? 1 : -1));
+const checks = (x) => { const s = lc((x.commits && x.commits.nodes[0] && x.commits.nodes[0].commit.statusCheckRollup && x.commits.nodes[0].commit.statusCheckRollup.state) || "none"); return s === "failure" || s === "error" ? "failing" : s === "success" ? "passing" : s; };
+const linkText = (x) => { const repo = x.repository.nameWithOwner; const pr = x.__typename === "PullRequest"; return `${tagOf.get(lc(repo)) || repo}${pr ? " PR" : ""}#${x.number}`; };
+console.log(`GitHub: ${list.length} open pull requests and issues that are the operator's or linked from the records (newest activity first)`);
+for (const { x, why } of list.slice(0, MAX)) {
+  const what = x.__typename === "PullRequest" ? `${x.isDraft ? "draft" : "open"} · checks ${checks(x)}` : "issue open";
+  console.log(`${linkText(x)} · ${what} · ${x.updatedAt.slice(0, 16).replace("T", " ")}Z · ${[...why].join(", ")} · ${x.title}`.slice(0, CUT));
+}
+if (list.length > MAX) console.log(`… and ${list.length - MAX} more: search GitHub for the rest`);
+const more = ["author", "assignee", "review"].filter((a) => d[a] && d[a].issueCount > PAGE).map((a) => `${a} ${d[a].issueCount}`);
+if (more.length) console.log(`(more matched than one page of ${PAGE} could list: ${more.join(", ")})`);
+if (said) console.log(`(GitHub said: ${said})`);

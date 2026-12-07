@@ -7,8 +7,10 @@
 //   screen-check                       (for `opsbot-slack status`: one row on stdout)
 //   identity-check                     (for `opsbot-slack status`: the posting identity's row)
 //   peers-check                        (for `opsbot-slack status`: the bot's membership in the peers' channels)
+//   watch-check                        (for `opsbot-slack status`: a row per watched channel the bot is not in)
 //
-// post, in order: refuse bad usage; classify the destination from Slack's own data
+// post, in order: refuse bad usage; refuse a mention that would notify nobody, after turning a
+// typed @name that is exactly one member of the destination into a real mention; classify the destination from Slack's own data
 // (operator-dm, internal, external, unknown); when streams.slack.screen names a policy for that
 // class, hand the draft to the bot's own screen command and post only on {"verdict": "pass"};
 // check that the token slack-axi will post with is bot_user's (auth.test); post through
@@ -18,14 +20,17 @@
 // Exit 0 posted (or would be, with --dry-run) · 1 Slack refused or failed · 2 bad usage or an
 // unusable setting · 3 the screen blocked it · 4 the screen failed; nothing posted, the operator
 // told once per outage through opsbot.d/escalate.d/ · 5 the posting identity is not bot_user ·
-// 6 the loop guard refused it.
+// 6 the loop guard refused it · 7 a mention would notify nobody (a typed @name that is not
+// exactly one member of the destination, or a real mention where the renderer drops it).
 //
 // The loop guard: when streams.slack.peers names other bots and the destination is one of their
 // channels, a reply's thread is read with conversations.replies (who wrote each message, never
 // kept as text). With a peer in it, a run of peer_turns (6) messages from this bot and peers with
 // no person between is refused, and so is a post past peer_posts_per_hour (20) posts to peers in
 // that channel, counted from the decision log. A draft that @mentions an operator gets through
-// once per run, so the bot can ask its operator in the same thread.
+// once per run, so the bot can ask its operator in the same thread. A reply that answers a person
+// (the newest message that is not the bot's own or another app's is a person's) and @mentions no
+// peer is not a post to a peer: the hourly cap neither refuses nor counts it (peer_exempt).
 //
 // The destination class comes from `slack-axi audience <conv>` (slack-axi 1.6.0 or later), which
 // reads conversations.info, conversations.members and users.info with slack-axi's own token. The
@@ -38,8 +43,9 @@ import { createHash } from "node:crypto";
 import { accessSync, appendFileSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { GROUP_WORDS, mentionHelp, mentionProblems } from "./mentions.mjs";
 
-const EXIT = { ok: 0, slack: 1, usage: 2, blocked: 3, screenFailed: 4, identity: 5, peerGuard: 6 };
+const EXIT = { ok: 0, slack: 1, usage: 2, blocked: 3, screenFailed: 4, identity: 5, peerGuard: 6, mentions: 7 };
 const CONV_RE = /^[CDG][A-Z0-9]{2,}$/;
 const TS_RE = /^\d+\.\d+$/;
 const SLACK_TIMEOUT_MS = 15000;
@@ -458,13 +464,38 @@ function peerPostsLastHour(conv) {
   const since = Date.now() - 3600000;
   const lines = branchPostLines(since);
   if (lines === null) return null;
-  return lines.filter((l) => l.conv === conv && l.posted === true && l.peer && Date.parse(l.at) > since).length;
+  // A line with peer_exempt answered a person (see answersPerson); a line from before that field
+  // existed has none and counts as it always did.
+  return lines.filter((l) => l.conv === conv && l.posted === true && l.peer && !l.peer_exempt && Date.parse(l.at) > since).length;
+}
+
+/**
+ * Whether a reply answers a person: reading the thread back from its newest message, skipping
+ * the bot's own messages ("s", "sa") and other apps' ("o", which neither count nor reset in the
+ * turns rule either), the first message found is a person's ("h": no bot_id, or an operator
+ * through an app). A top-level post never answers a person; a thread whose newest such message
+ * is a peer's ("p:<name>") does not.
+ */
+function answersPerson(reply, senders) {
+  if (!reply) return false;
+  for (let i = senders.length - 1; i >= 0; i--) {
+    const k = senders[i];
+    if (k === "s" || k === "sa" || k === "o") continue;
+    return k === "h";
+  }
+  return false;
 }
 
 /**
  * The loop guard. null when the destination is not one of the peers' channels or the thread
- * involves no peer: posted as before. Otherwise {peer, kind} to post with, or {refuse} with
- * {peer_guard, error, next, peer?}.
+ * involves no peer: posted as before. Otherwise {peer, kind, exempt?} to post with, or {refuse}
+ * with {peer_guard, error, next, peer?}.
+ *
+ * The hourly cap is for posts to peers. A reply that answers a person (answersPerson) and whose
+ * draft @mentions no peer is not one, even in a thread a peer spoke in: the cap neither refuses
+ * nor counts it, and it is returned with exempt "answers_person" for the log's peer_exempt. A
+ * draft that @mentions a peer is a post to that peer even when a person spoke last: counted and
+ * refused at the cap. The turns rule applies to every post as before.
  */
 async function peerGuard(conv, reply, text) {
   if (!peers.length || !peers.some((p) => p.channels.includes(conv))) return null;
@@ -474,9 +505,10 @@ async function peerGuard(conv, reply, text) {
       return { refuse: { peer_guard: "unreadable", error: `could not read the thread to count turns between bots: ${e.message}; nothing posted`, next: "try again shortly, or ask the operator" } };
     }
   }
+  const mentioned = peers.filter((p) => p.user && mentions(text, p.user)).map((p) => p.name);
   const involved = [...new Set([
     ...senders.filter((k) => k.startsWith("p:")).map((k) => k.slice(2)),
-    ...peers.filter((p) => p.user && mentions(text, p.user)).map((p) => p.name),
+    ...mentioned,
   ])];
   if (!involved.length) return null;
   const peer = involved.join(",");
@@ -497,6 +529,7 @@ async function peerGuard(conv, reply, text) {
       next: askedInRun ? "you already asked the operator in this thread; wait for a person to answer there" : "post once in this thread with an @mention of an operator, or wait for a person to answer",
     } };
   }
+  if (!mentioned.length && answersPerson(reply, senders)) return { peer, kind: asks ? "sa" : "s", exempt: "answers_person" };
   const n = peerPostsLastHour(conv);
   if (n === null) {
     return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to peers in ${conv} in the last hour cannot be counted; ask the operator`, next: "run opsbot-core log read posts/slack to see why, or ask the operator" } };
@@ -583,6 +616,85 @@ function screenAnswered() {
   if (existsSync(marker)) rmSync(marker, { force: true });
 }
 
+// ------------------------------------------------------------------------------- mentions
+
+/** The rows of one TOON table in slack-axi output (`label[N]{cols}:` or `label[N of M]{cols}:`). */
+function toonTable(out, label) {
+  const lines = String(out).split("\n");
+  const at = lines.findIndex((l) => new RegExp(`^${label}\\[\\d+(?: of \\d+)?\\]\\{[^}]*\\}:\\s*$`).test(l));
+  if (at < 0) return null;
+  const head = lines[at].match(/\[(\d+)(?: of (\d+))?\]\{([^}]*)\}/);
+  const cols = head[3].split(",");
+  const rows = [];
+  for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) {
+    const cells = toonCells(lines[i].trim());
+    const r = {};
+    cols.forEach((c, k) => { r[c] = cells[k] ?? ""; });
+    rows.push(r);
+  }
+  return { rows, shown: Number(head[1]), total: Number(head[2] ?? head[1]) };
+}
+
+const MEMBERS_LIMIT = 2000;
+
+/**
+ * Resolve each typed `@name` to a member of the destination, or say why not. A name resolves
+ * only when exactly one member matches it, case-insensitively: by the name slack-axi lists for
+ * the member (`members`: the display name when the member has one, else the full name), or as
+ * the one user slack-axi's own lookup finds for `@name` (`user`: its handle, display name or full
+ * name, refused there when several match), and that user is a member. Never a guess between two.
+ */
+function resolveTyped(conv, typed) {
+  const out = new Map();
+  const names = [...new Set(typed.filter((p) => !p.group).map((p) => p.name.toLowerCase()))];
+  if (!names.length) return out;
+  const m = axi(["members", conv, "--limit", String(MEMBERS_LIMIT), ...teamArgs]);
+  const table = m.code === 0 && !firstError(m.out) ? toonTable(m.out, "members") : null;
+  if (!table) {
+    const why = `the members of ${conv} could not be read (${firstError(m.out) || (m.error ? m.error.message.split("\n")[0] : `slack-axi members exited ${m.code}`)})`;
+    for (const n of names) out.set(n, { why });
+    return out;
+  }
+  if (table.total > table.shown) {
+    for (const n of names) out.set(n, { why: `${conv} has more than ${MEMBERS_LIMIT} members to check` });
+    return out;
+  }
+  const members = new Set(table.rows.map((r) => String(r.user)));
+  for (const n of names) {
+    const ids = new Set(table.rows.filter((r) => String(r.name).toLowerCase() === n).map((r) => String(r.user)));
+    const u = axi(["user", `@${n}`, ...teamArgs]);
+    const found = u.code === 0 && !firstError(u.out) ? toonTable(u.out, "users") : null;
+    if (found && found.rows.length === 1 && members.has(String(found.rows[0].id))) ids.add(String(found.rows[0].id));
+    if (ids.size === 1) out.set(n, { id: [...ids][0] });
+    else out.set(n, { why: ids.size === 0 ? `no member of ${conv} goes by that name` : `${ids.size} members of ${conv} go by that name (${[...ids].join(", ")})` });
+  }
+  return out;
+}
+
+/**
+ * Check the draft's mentions before anything is sent. Placement problems refuse at once (no
+ * Slack call). Typed names are resolved against the destination's members; the draft comes back
+ * with each resolved one replaced by its real mention and checked again, since a name resolved
+ * inside a list item is still not a mention. Returns {text, resolved} or {refuse}.
+ */
+function checkMentions(conv, text) {
+  const first = mentionProblems(text);
+  const placed = first.filter((p) => p.kind === "placement");
+  if (placed.length) return { refuse: placed };
+  const typed = first.filter((p) => p.kind === "typed");
+  if (!typed.length) return { text, resolved: [] };
+  for (const p of typed) p.group = GROUP_WORDS.has(p.name.toLowerCase());
+  const found = resolveTyped(conv, typed);
+  const bad = typed.filter((p) => p.group || !found.get(p.name.toLowerCase())?.id).map((p) => ({ ...p, why: found.get(p.name.toLowerCase())?.why }));
+  if (bad.length) return { refuse: bad };
+  let out = text;
+  for (const p of [...typed].sort((a, b) => b.start - a.start)) out = `${out.slice(0, p.start)}<@${found.get(p.name.toLowerCase()).id}>${out.slice(p.end)}`;
+  const resolved = [...new Map(typed.map((p) => [p.mention, `${p.mention} → <@${found.get(p.name.toLowerCase()).id}>`])).values()];
+  const after = mentionProblems(out).filter((p) => p.kind === "placement");
+  if (after.length) return { refuse: after, resolved };
+  return { text: out, resolved };
+}
+
 // ------------------------------------------------------------------------------- posting
 
 function axi(args) {
@@ -656,11 +768,19 @@ async function cmdPost(args) {
   if (!conv || !CONV_RE.test(conv)) usage(`not a conversation id: ${conv ?? "(none)"}`);
   if (reply !== undefined && !TS_RE.test(reply)) usage(`not a Slack ts: ${reply}`);
   if (extra !== undefined) usage("one text only; quote it, or pass - and send it on stdin");
-  const text = given === undefined || given === "-" ? readFileSync(0, "utf8") : given;
-  if (!text.trim()) usage("empty text; nothing posted");
+  const draft = given === undefined || given === "-" ? readFileSync(0, "utf8") : given;
+  if (!draft.trim()) usage("empty text; nothing posted");
+
+  // a mention that would notify nobody stops the post before anything else, a dry run too
+  const ment = checkMentions(conv, draft);
+  if (ment.refuse) {
+    emit({ posted: false, conv, ...(dry ? { dry_run: true } : {}), mentions: ment.refuse.map((p) => ({ line: p.line, mention: p.mention, ...(p.where ? { where: p.where } : {}), ...(p.kind === "typed" ? { problem: p.group ? "typed group mention" : "typed name" } : { problem: "placement" }) })), ...(ment.resolved?.length ? { resolved: ment.resolved } : {}), error: "the draft has a mention that would notify nobody; nothing was posted", help: mentionHelp(ment.refuse) }, EXIT.mentions);
+  }
+  const text = ment.text;
+  const resolved = ment.resolved.length ? { resolved: ment.resolved } : {};
 
   const c = await classify(conv);
-  const base = { at: new Date().toISOString(), conv, ...(reply ? { reply_to: reply } : {}), class: c.class, why: c.why, draft_sha256: createHash("sha256").update(text).digest("hex"), ...(dry ? { dry_run: true } : {}) };
+  const base = { at: new Date().toISOString(), conv, ...(reply ? { reply_to: reply } : {}), class: c.class, why: c.why, draft_sha256: createHash("sha256").update(draft).digest("hex"), ...(dry ? { dry_run: true } : {}) };
 
   const guard = await peerGuard(conv, reply, text);
   if (guard && guard.refuse) {
@@ -669,6 +789,7 @@ async function cmdPost(args) {
     emit({ posted: false, conv, class: c.class, why: c.why, screen: "skipped", ...g }, EXIT.peerGuard);
   }
   if (guard) base.peer = guard.peer;
+  if (guard && guard.exempt) base.peer_exempt = guard.exempt;
 
   let screen;
   try { screen = screenFor(c.class); } catch (e) {
@@ -694,7 +815,7 @@ async function cmdPost(args) {
 
   if (dry) {
     logDecision({ ...base, screen: verdict, posted: false });
-    emit({ posted: false, dry_run: true, would_post: true, conv, class: c.class, why: c.why, screen: verdict }, EXIT.ok);
+    emit({ posted: false, dry_run: true, would_post: true, conv, class: c.class, why: c.why, screen: verdict, ...resolved }, EXIT.ok);
   }
   const refusal = await identityRefusal();
   if (refusal) {
@@ -708,7 +829,7 @@ async function cmdPost(args) {
   }
   logDecision({ ...base, screen: verdict, posted: true, ...(sent.ts ? { ts: sent.ts } : {}) });
   if (guard && reply) rememberOwnPost(conv, reply, guard.kind);
-  emit({ posted: true, conv, ...(sent.ts ? { ts: sent.ts } : {}), class: c.class, why: c.why, screen: verdict, ...(guard ? { peer: guard.peer } : {}) }, EXIT.ok);
+  emit({ posted: true, conv, ...(sent.ts ? { ts: sent.ts } : {}), class: c.class, why: c.why, screen: verdict, ...resolved, ...(guard ? { peer: guard.peer } : {}), ...(guard && guard.exempt ? { peer_exempt: guard.exempt } : {}) }, EXIT.ok);
 }
 
 async function cmdClassify(args) {
@@ -760,8 +881,7 @@ async function cmdIdentityCheck() {
  * One status row for the bot's membership in the peers' channels, from `slack-axi audience`'s
  * is_member: `ok`, `differs` (not a member somewhere) or `missing <detail>` (could not tell).
  */
-function cmdPeersCheck() {
-  const chans = [...new Set(peers.flatMap((p) => p.channels).filter((ch) => /^[CG][A-Z0-9]{2,}$/.test(ch)))];
+function membership(chans) {
   const inside = [], outside = [], unknown = [];
   for (const ch of chans) {
     try {
@@ -775,6 +895,12 @@ function cmdPeersCheck() {
       else unknown.push(`${ch} (no is_member)`);
     } catch (e) { unknown.push(`${ch} (${e.message})`); }
   }
+  return { inside, outside, unknown };
+}
+
+function cmdPeersCheck() {
+  const chans = [...new Set(peers.flatMap((p) => p.channels).filter((ch) => /^[CG][A-Z0-9]{2,}$/.test(ch)))];
+  const { inside, outside, unknown } = membership(chans);
   const parts = [];
   if (outside.length) parts.push(`not a member of ${outside.join(", ")}`);
   if (unknown.length) parts.push(`could not tell for ${unknown.join(", ")}`);
@@ -785,10 +911,27 @@ function cmdPeersCheck() {
   process.exit(0);
 }
 
+/**
+ * The rows for the bot's membership in the watched channels, from `slack-axi audience`'s
+ * is_member: one `differs <ch> …` per channel it is not in (Slack delivers nothing from it), one
+ * `missing <ch> …` per channel it could not tell, else one `ok` row.
+ */
+function cmdWatchCheck() {
+  const chans = [...new Set((Array.isArray(slack.watch) ? slack.watch : []).filter((ch) => typeof ch === "string" && /^[CG][A-Z0-9]{2,}$/.test(ch)))];
+  if (!chans.length) { console.log("ok no channel ids to check"); process.exit(0); }
+  const { inside, outside, unknown } = membership(chans);
+  for (const ch of outside) console.log(`differs ${ch} not a member: Slack delivers nothing from it, so nothing there is watched`);
+  for (const u of unknown) console.log(`missing ${u.replace(/ \(/, " could not tell (")}`);
+  if (outside.length || unknown.length) process.exit(1);
+  console.log(`ok a member of all ${inside.length}: ${inside.join(", ")}`);
+  process.exit(0);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "post") await cmdPost(rest);
 else if (cmd === "classify") await cmdClassify(rest);
 else if (cmd === "screen-check") cmdScreenCheck();
 else if (cmd === "identity-check") await cmdIdentityCheck();
 else if (cmd === "peers-check") cmdPeersCheck();
+else if (cmd === "watch-check") cmdWatchCheck();
 else usage(`unknown command: ${cmd ?? "(none)"}`);

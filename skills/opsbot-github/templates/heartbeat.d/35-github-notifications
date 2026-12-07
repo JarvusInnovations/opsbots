@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// heartbeat.d: GitHub notifications as check items, installed by the opsbot-github skill, for a
+// bot that acts for one person and is signed in to gh as that person. GitHub's notifications are
+// the list of what asks for them; this reads it and nothing else.
+//
+// Each check reads GET /notifications (unread, participating or not, updated since OPSBOT_SINCE),
+// keeps the threads whose reason is in streams.github.notification_reasons (default mention,
+// team_mention, review_requested, assign, author), and prints one NDJSON item per thread update:
+//   {key: "github-notification:<thread id>:<updated_at>", at, conv: "github:notifications",
+//    kind: "dm", from: <repo>, text, reason, repo, type, title, url, ref?, state, open, thread,
+//    commenter?}
+// An update to a thread is new again. An "author" thread (activity on the person's own issue or
+// PR) is kept only when its latest comment is by a person: not a bot, not the person.
+// `state` is the subject's own (open, closed, merged), one read per thread.
+//
+// Read only, always: it never marks a notification read or done, and never subscribes or
+// unsubscribes. What the person reads on github.com leaves the unread list; that is theirs.
+// At most streams.github.cap (50) items, oldest first; past that it exits 1 with the count, so the
+// watermark holds and the next check prints the rest. Keeps no state, so OPSBOT_PEEK=1 changes
+// nothing.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const die = (msg) => { console.error(msg); process.exit(1); };
+let cfg;
+try { cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8")); } catch (e) { die(`cannot read opsbot.json: ${e.code || e.message}`); }
+const st = (cfg.streams && cfg.streams.github) || {};
+const reasons = Array.isArray(st.notification_reasons) && st.notification_reasons.length ? st.notification_reasons : ["mention", "team_mention", "review_requested", "assign", "author"];
+const cap = Number.isInteger(st.cap) && st.cap > 0 ? st.cap : 50;
+const given = Date.parse(process.env.OPSBOT_SINCE || "");
+if (process.env.OPSBOT_SINCE && !Number.isFinite(given)) die(`OPSBOT_SINCE is not a time: ${process.env.OPSBOT_SINCE}`);
+const SINCE = new Date(Number.isFinite(given) ? given : Date.now() - 864e5).toISOString().replace(/\.\d{3}Z$/, "Z");
+const seen = new Set();
+if (process.env.OPSBOT_SEEN && existsSync(process.env.OPSBOT_SEEN)) for (const l of readFileSync(process.env.OPSBOT_SEEN, "utf8").split("\n")) if (l.trim()) seen.add(l.trim());
+const tags = new Map();
+const refRepos = cfg.references && cfg.references.repos && typeof cfg.references.repos === "object" ? cfg.references.repos : {};
+for (const [tag, repo] of Object.entries(refRepos)) if (typeof repo === "string") tags.set(repo.toLowerCase(), tag);
+
+const GH = process.env.OPSBOT_GH || "gh";
+function api(path) {
+  const r = spawnSync(GH, ["api", "-X", "GET", path], { encoding: "utf8", maxBuffer: 64 << 20, timeout: 60000 });
+  if (r.error) throw new Error(`gh could not run: ${r.error.code || r.error.message}`);
+  if (r.status !== 0) throw new Error(`gh api ${path.replace(/^https:\/\/api\.github\.com\//, "").split("?")[0]} failed: ${String(r.stderr || "").trim().split("\n")[0] || `exit ${r.status}`}`);
+  try { return JSON.parse(r.stdout); } catch { throw new Error("unreadable JSON"); }
+}
+
+let list = [];
+try {
+  for (let page = 1; page <= 20; page++) {
+    const got = api(`notifications?all=false&participating=false&since=${SINCE}&per_page=50&page=${page}`);
+    if (!Array.isArray(got)) throw new Error("notifications: not a list");
+    list = list.concat(got);
+    if (got.length < 50) break;
+  }
+} catch (e) { die(`GitHub notifications could not be read: ${e.message}`); }
+
+const htmlUrl = (u) => String(u || "").replace("https://api.github.com/repos/", "https://github.com/").replace(/\/pulls\//, "/pull/");
+const want = list.filter((n) => n && reasons.includes(n.reason))
+  .map((n) => ({ n, key: `github-notification:${n.id}:${n.updated_at}` }))
+  .filter((x) => !seen.has(x.key))
+  .sort((a, b) => String(a.n.updated_at).localeCompare(String(b.n.updated_at)));
+let me = null;
+const out = [];
+const errors = [];
+let i = 0;
+for (; i < want.length && out.length < cap; i++) {
+  const { n, key } = want[i];
+  const repo = n.repository && n.repository.full_name;
+  const subj = n.subject || {};
+  const item = { key, at: n.updated_at, conv: "github:notifications", kind: "dm", from: repo, reason: n.reason, repo, type: subj.type, title: subj.title, url: htmlUrl(subj.url), thread: n.id };
+  const num = /\/(?:issues|pulls)\/(\d+)$/.exec(String(subj.url || ""));
+  if (num && repo) { const tag = tags.get(repo.toLowerCase()); const pr = subj.type === "PullRequest"; item.ref = `${tag || repo}${pr ? " PR" : ""}#${num[1]}`; }
+  try {
+    if (n.reason === "author") {
+      if (!subj.latest_comment_url || subj.latest_comment_url === subj.url) continue;
+      if (!me) me = api("user").login;
+      const c = api(subj.latest_comment_url);
+      const who = (c.user && c.user.login) || "";
+      if (!c.user || c.user.type !== "User" || who === me || /\[bot\]$/.test(who)) continue;
+      item.commenter = who;
+    }
+    if (subj.url) {
+      const s = api(subj.url);
+      item.state = s.merged || s.merged_at ? "merged" : s.state || "unknown";
+    }
+  } catch (e) { errors.push(`${n.id}: ${e.message}`); item.state = "unknown"; }
+  item.open = item.state === "open";
+  item.text = `${n.reason}${item.commenter ? ` by ${item.commenter}` : ""}: ${item.ref || repo} ${item.title} (${item.state || "?"})`;
+  out.push(item);
+}
+for (const it of out) console.log(JSON.stringify(it));
+const rest = want.length - i;
+const said = [];
+if (errors.length) said.push(`could not read ${errors.length} subject${errors.length === 1 ? "" : "s"}: ${errors[0]}`);
+if (rest > 0) said.push(`${rest} more GitHub notification${rest === 1 ? "" : "s"} past the cap of ${cap}; the watermark holds and the next check prints them`);
+if (said.length) die(said.join("; "));

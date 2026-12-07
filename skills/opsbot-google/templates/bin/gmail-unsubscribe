@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// gmail-unsubscribe: unsubscribe one of the bot's mailboxes from senders, by RFC 8058 one-click
+// only. A mailbox-admin script of the opsbot-google skill (installed with `opsbot-google install
+// --admin`). It changes what the mailbox receives, so it is never run by a heartbeat, and the bot
+// runs it with --apply only on its operator's word, naming the senders, each time.
+//
+//   bin/gmail-unsubscribe --account A --sender ADDR [--sender ADDR ...]   dry run (the default):
+//                                    per sender, what its latest message offers and what would happen
+//   bin/gmail-unsubscribe ... --senders-file FILE                         one address per line (# comments)
+//   bin/gmail-unsubscribe ... --apply                                      make the one-click requests
+//
+// The address comes only from the List-Unsubscribe header of the sender's latest message in the
+// mailbox, never from an argument, and only an https address with List-Unsubscribe-Post
+// "List-Unsubscribe=One-Click" is used: one POST of that body, no redirect followed. A sender with
+// only a link, only a mailto, or no header gets no request; it is listed as needing a filter.
+// Nothing is sent, labelled, archived or trashed, and no link is opened. Reads go through the
+// skill's gmail-read.mjs, which allows gws-axi reads only. With streams.gmail.admin.log set, one
+// JSON line per request is appended there.
+// Test-only environment: OPSBOT_GMAIL_UNSUB_ALLOW_HTTP=1 also takes http://127.0.0.1 addresses.
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const lib = process.env.OPSBOT_GMAIL_READ || join(root, ".agents/skills/opsbot-google/scripts/gmail-read.mjs");
+const L = await import(pathToFileURL(lib).href);
+const die = (msg, code = 2) => { console.error(`error: ${msg}`); process.exit(code); };
+
+const args = process.argv.slice(2);
+let account = "", apply = false, file = "";
+const senders = [];
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  const val = () => { if (i + 1 >= args.length) die(`${a} needs a value`); return args[++i]; };
+  if (a === "--apply") apply = true;
+  else if (a === "--account") account = val();
+  else if (a === "--sender") senders.push(val().toLowerCase());
+  else if (a === "--senders-file") file = val();
+  else if (a === "-h" || a === "--help") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 22).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(0); }
+  else die(`unknown argument ${a} (try --help)`);
+}
+if (file) for (const l of readFileSync(resolve(root, file), "utf8").split("\n")) { const s = l.trim(); if (s && !s.startsWith("#")) senders.push(s.split(/\s+/)[0].toLowerCase()); }
+if (!account) die("--account is required");
+if (!senders.length) die("name at least one --sender or a --senders-file");
+for (const s of senders) if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)) die(`not an address: ${s}`);
+
+const allowHttp = process.env.OPSBOT_GMAIL_UNSUB_ALLOW_HTTP === "1";
+function offer(sender) {
+  const r = L.searchTable(L.gws(["gmail", "search", "--account", account, "--query", `from:${sender}`, "--limit", "1"]));
+  if (!r.rows.length) return { sender, kind: "no-mail" };
+  const id = r.rows[0].id;
+  const h = L.headerRows(L.gws(["gmail", "read", id, "--headers", "--account", account]));
+  const lu = L.header(h, "list-unsubscribe"), post = L.header(h, "list-unsubscribe-post");
+  const urls = [...lu.matchAll(/<([^>]+)>/g)].map((m) => m[1].trim());
+  const url = urls.find((u) => /^https:\/\//i.test(u) || (allowHttp && /^http:\/\/127\.0\.0\.1[:/]/.test(u))) || "";
+  if (url && /^\s*List-Unsubscribe=One-Click\s*$/i.test(post)) return { sender, kind: "one-click", id, url };
+  if (url) return { sender, kind: "link-only", id };
+  if (urls.some((u) => /^mailto:/i.test(u))) return { sender, kind: "mailto-only", id };
+  return { sender, kind: "none", id };
+}
+
+const rows = [];
+for (const s of senders) {
+  try { rows.push(offer(s)); } catch (e) { rows.push({ sender: s, kind: "error", why: e.message }); }
+}
+const by = (k) => rows.filter((r) => r.kind === k);
+console.log(`${rows.length} sender(s): ${by("one-click").length} one-click, ${by("link-only").length} link only, ${by("mailto-only").length} mailto only, ${by("none").length} no header, ${by("no-mail").length} no mail found, ${by("error").length} unreadable`);
+for (const r of rows) console.log(`${r.kind.padEnd(12)} ${r.sender}${r.why ? `  (${r.why})` : ""}`);
+const needFilter = rows.filter((r) => ["link-only", "mailto-only", "none"].includes(r.kind));
+if (needFilter.length) console.log(`needs a filter instead (no one-click): ${needFilter.map((r) => r.sender).join(", ")}`);
+if (!apply) { console.log("dry run: nothing was requested. --apply makes the one-click requests, on the operator's word."); process.exit(by("error").length ? 1 : 0); }
+
+let logPath = "";
+try { const cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8")); const l = cfg.streams?.gmail?.admin?.log; if (l) logPath = resolve(root, String(l)); } catch { /* no log */ }
+let failed = 0;
+for (const r of by("one-click")) {
+  let status = "error";
+  try {
+    const res = await fetch(r.url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click", redirect: "manual", signal: AbortSignal.timeout(20000) });
+    status = String(res.status);
+  } catch (e) { status = `error ${e.name}`; }
+  const ok = /^2\d\d$/.test(status);
+  if (!ok) failed++;
+  console.log(`${ok ? "unsubscribed" : "not confirmed"}: ${r.sender} (HTTP ${status})`);
+  if (logPath) {
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(logPath, JSON.stringify({ at: new Date().toISOString(), kind: "unsubscribe", by: "gmail-unsubscribe", account, sender: r.sender, thread: r.id, status }) + "\n");
+  }
+}
+process.exit(failed || by("error").length ? 1 : 0);

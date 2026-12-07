@@ -1,0 +1,356 @@
+#!/usr/bin/env bash
+# opsbot-github: install the GitHub pieces into an ops bot's repo, check them, and keep the watch list.
+#
+#   opsbot-github install [--with actions,notifications] [--dry-run] [--force]
+#                          copy the inputs, the watcher and the wake section into opsbot.d/; print
+#                          the opsbot.json blocks to merge (never writes opsbot.json)
+#   opsbot-github install merge-pr --bot-login <login> [--repo owner/repo]... [--guard <glob>]...
+#                          [--guard-self <glob>]... [--record <glob>]... [--self-repo owner/repo]
+#                          [--dry-run] [--force]
+#                          write bin/merge-pr with its scope fixed inside it
+#   opsbot-github status   one row per piece: ok, missing or differs, with the fix
+#   opsbot-github watch list | add [--no-check] <ref> [note…] | remove <ref>
+#                          the watch list on the log branch (streams.github.watch_state)
+#
+# Run from the bot's repo checkout, as the bot's user. Exit 0 all ok, 1 something to fix or a failed
+# call, 2 bad usage or not in a bot's repo. Reads GitHub only through `gh`, signed in as the bot's
+# account; never prints a token.
+set -uo pipefail
+
+SKILL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+TEMPLATES="$SKILL/templates"
+LIB="$SKILL/scripts/github-lib.mjs"
+BASE=(heartbeat.d/20-github monitor.d/30-github-activity wake.d/50-github)
+OPTIONAL=(heartbeat.d/22-github-actions heartbeat.d/35-github-notifications)
+
+usage() {
+  cat <<'EOF'
+usage: opsbot-github <command> [flags]
+commands:
+  install [--with actions,notifications] [--dry-run] [--force]
+                                 copy into opsbot.d/: heartbeat.d/20-github (the input),
+                                 monitor.d/30-github-activity (the watcher), wake.d/50-github (the
+                                 start pack's section), and with --with, heartbeat.d/22-github-actions
+                                 and heartbeat.d/35-github-notifications. A file that differs is left
+                                 unless --force. Then print the streams.github block and the
+                                 wake.files entry to merge; never writes opsbot.json
+  install merge-pr --bot-login <login> [--repo owner/repo]... [--guard <glob>]...
+                   [--guard-self <glob>]... [--record <glob>]... [--self-repo owner/repo]
+                   [--dry-run] [--force]
+                                 write bin/merge-pr, the scoped merge script, with its scope fixed
+                                 inside it: the bot's repository (origin, or --self-repo) and the
+                                 --repo ones, the account whose PRs it merges, the guarded paths
+                                 (always .github/ and .claude/settings*; bin/ in the bot's own repo;
+                                 --guard adds for every repo, --guard-self for the bot's repo), the
+                                 record paths for --record PRs, and the absolute paths of gh, jq and
+                                 git. A person reviews and merges it like any change to bin/
+  status                         check gh's sign-in and rate limit, the settings, each script
+                                 against its template, the watcher's unit, wake.files and the
+                                 watch list; exit 0 all ok, 1 something to fix
+  watch list                     the watch list (streams.github.watch_state on the log branch)
+  watch add [--no-check] <url|owner/repo#n|owner/repo> [note…]
+                                 watch a repo, or one issue or PR, beyond the settings' scope
+                                 (read once first, unless --no-check)
+  watch remove <ref>             stop watching it
+EOF
+}
+
+die_usage() { echo "error: $1" >&2; usage >&2; exit 2; }
+
+ROOT="${OPSBOT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+CONFIG="$ROOT/opsbot.json"
+GH="${OPSBOT_GH:-gh}"
+
+need_bot_repo() {
+  [ -f "$CONFIG" ] || { echo "error: no opsbot.json at $ROOT; run this from the bot's repo checkout" >&2; exit 2; }
+  command -v node >/dev/null || { echo "error: node is not on PATH (the GitHub scripts need Node 22)" >&2; exit 2; }
+}
+
+# A value from opsbot.json by dotted path; empty when absent. Arrays print one entry per line.
+cfg() {
+  node -e '
+    let v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    for (const k of process.argv[2].split(".")) v = v == null ? undefined : v[k];
+    if (Array.isArray(v)) process.stdout.write(v.join("\n"));
+    else if (v && typeof v === "object") process.stdout.write(JSON.stringify(v));
+    else if (v !== undefined && v !== null) process.stdout.write(String(v));
+  ' "$CONFIG" "$1" 2>/dev/null
+}
+
+# wake.files, one entry per line as <file><TAB><inputs, comma-separated>
+wake_entries() {
+  node -e '
+    const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const fs = c && c.wake && Array.isArray(c.wake.files) ? c.wake.files : [];
+    const out = [];
+    for (const e of fs) {
+      if (typeof e === "string") out.push(e + "\t");
+      else if (e && typeof e === "object" && typeof e.file === "string") out.push(e.file + "\t" + (Array.isArray(e.inputs) ? e.inputs.join(",") : ""));
+    }
+    process.stdout.write(out.join("\n"));
+  ' "$CONFIG" 2>/dev/null
+}
+
+expand() { case "$1" in "~"*) printf '%s' "$HOME${1#\~}" ;; *) printf '%s' "$1" ;; esac; }
+
+copy_piece() { # copy_piece <piece> <dry> <force>
+  local p=$1 dry=$2 force=$3 src dst
+  src="$TEMPLATES/$p"; dst="$ROOT/opsbot.d/$p"
+  if [ ! -e "$dst" ]; then
+    if [ "$dry" = 1 ]; then echo "would write  opsbot.d/$p"
+    else mkdir -p "$(dirname "$dst")" && cp "$src" "$dst" && chmod 755 "$dst" && echo "wrote        opsbot.d/$p"; fi
+  elif cmp -s "$src" "$dst"; then
+    if [ ! -x "$dst" ]; then
+      if [ "$dry" = 1 ]; then echo "would chmod  opsbot.d/$p (not executable)"; else chmod 755 "$dst" && echo "made executable opsbot.d/$p"; fi
+    else echo "left         opsbot.d/$p (already current)"; fi
+  elif [ "$force" = 1 ]; then
+    if [ "$dry" = 1 ]; then echo "would replace opsbot.d/$p (differs from the template)"
+    else cp "$src" "$dst" && chmod 755 "$dst" && echo "replaced     opsbot.d/$p (it differed from the template)"; fi
+  else
+    echo "left         opsbot.d/$p (differs from the template; --force replaces it)"
+  fi
+}
+
+# ------------------------------------------------------------------------------------ install
+
+cmd_install() {
+  if [ "${1:-}" = merge-pr ]; then shift; cmd_install_merge "$@"; return; fi
+  local dry=0 force=0 with="" w
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1 ;;
+      --force) force=1 ;;
+      --with) [ $# -ge 2 ] || die_usage "--with needs actions, notifications or both"; with="$with,$2"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die_usage "unknown flag for install: $1" ;;
+    esac
+    shift
+  done
+  need_bot_repo
+  local name; name=$(cfg name)
+  [ -n "$name" ] || { echo "error: opsbot.json has no name" >&2; exit 2; }
+  local pieces=("${BASE[@]}") actions=0 notes=0
+  for w in ${with//,/ }; do
+    case "$w" in
+      actions) actions=1; pieces+=(heartbeat.d/22-github-actions) ;;
+      notifications) notes=1; pieces+=(heartbeat.d/35-github-notifications) ;;
+      *) die_usage "--with takes actions and notifications, not $w" ;;
+    esac
+  done
+  local p; for p in "${pieces[@]}"; do copy_piece "$p" "$dry" "$force"; done
+  local wake; wake=$(cfg streams.github.wake_file); wake=${wake:-"~/.cache/$name/github-wake.jsonl"}
+  local extra=""
+  [ $actions = 1 ] && extra+=$',\n      "actions_repos": ["<owner/repo whose failed runs to read>"]'
+  [ $notes = 1 ] && extra+=$',\n      "notification_reasons": ["mention", "team_mention", "review_requested", "assign", "author"]'
+  cat <<EOF
+
+Merge into opsbot.json yourself (this command never writes it), then commit:
+
+  "streams": {
+    "github": {
+      "repos": ["<owner/repo>", "..."],
+      "operator": "<the operator's GitHub login>",
+      "skip_authors": [],
+      "wake_file": "$wake"$extra
+    }
+  },
+  "wake": { "files": [{ "file": "$wake", "inputs": ["20-github"] }] }
+
+(Keep any wake.files entries already there. The object form names the input that reads the file,
+so a wake from the watcher checks only 20-github: a fast cycle.)
+
+Scope keys under streams.github, at least one: repos (each read directly, and the watcher polls
+them), org (every repo of an owner, read through search), involves (true: anything the signed-in
+account is involved in), watch_state (a log-branch baseline name holding a watch list; then
+opsbot-github watch add|remove|list). Optional: ignore_actors, automated_prefixes (default the
+bot's mark), cap (50), poll_seconds (60), debounce_seconds (120), wake_grace_seconds (20),
+wake_records (repo paths the start pack's section greps for links). See the skill's SKILL.md.
+Issue and PR link tags are references.repos, the core's setting; this skill reads them there.
+
+gh must be signed in as the bot's own GitHub account (gh auth login). Then:
+  opsbot-core infra install     (the watcher's unit)
+  opsbot-github status
+EOF
+  return 0
+}
+
+cmd_install_merge() {
+  local dry=0 force=0 login="" self="" repos=() guard=() guard_self=() record=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1 ;;
+      --force) force=1 ;;
+      --bot-login|--repo|--guard|--guard-self|--record|--self-repo)
+        [ $# -ge 2 ] || die_usage "$1 needs a value"
+        case "$1" in
+          --bot-login) login=$2 ;; --self-repo) self=$2 ;; --repo) repos+=("$2") ;;
+          --guard) guard+=("$2") ;; --guard-self) guard_self+=("$2") ;; --record) record+=("$2") ;;
+        esac
+        shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die_usage "unknown flag for install merge-pr: $1" ;;
+    esac
+    shift
+  done
+  need_bot_repo
+  [ -n "$login" ] || die_usage "--bot-login <the bot's own GitHub account> is required: it merges only that account's PRs"
+  if [ -z "$self" ]; then
+    local url; url=$(git -C "$ROOT" remote get-url origin 2>/dev/null)
+    self=$(printf '%s' "$url" | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?$#\2#p')
+    self=${self%.git}
+    [ -n "$self" ] || { echo "error: cannot tell the bot's repository from origin ($url); pass --self-repo owner/repo" >&2; exit 2; }
+  fi
+  local gh jq git t
+  for t in gh jq git; do
+    local p; p=$(command -v "$t") || { echo "error: $t is not on PATH; install it first" >&2; exit 2; }
+    p=$(readlink -f "$p")
+    case "$p" in */shims/*) echo "error: $t resolves to a shim ($p); the script needs the real binary's path" >&2; exit 2 ;; esac
+    printf -v "$t" '%s' "$p"
+  done
+  # the scope: the bot's repository first, then the others; tags from references.repos
+  local all=("$self") r x
+  for r in "${repos[@]}"; do
+    local dup=0; for x in "${all[@]}"; do [ "${x,,}" = "${r,,}" ] && dup=1; done
+    [ $dup = 1 ] || all+=("$r")
+  done
+  local tags=()
+  while IFS=$'\t' read -r t r; do
+    [ -n "$t" ] || continue
+    for x in "${all[@]}"; do [ "${x,,}" = "${r,,}" ] && tags+=("$t=$x"); done
+  done < <(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const r=(c.references&&c.references.repos)||{};for(const [t,v] of Object.entries(r)) if(typeof v==="string") console.log(t+"\t"+v)' "$CONFIG" 2>/dev/null)
+  local json
+  json=$(node -e '
+    const [gh, jq, git, self, login, ...rest] = process.argv.slice(1);
+    const take = (k) => { const i = rest.indexOf(k), j = rest.indexOf("--", i + 1); return rest.slice(i + 1, j); };
+    console.log(JSON.stringify({ gh, jq, git, self_repo: self, bot_login: login,
+      repos: take("REPOS"), tags: take("TAGS"),
+      guard: [".github/*", ".claude/settings*", "*/.claude/settings*", ...take("GUARD")],
+      guard_self: ["bin/*", ...take("GSELF")], record: take("RECORD") }));
+  ' "$gh" "$jq" "$git" "$self" "$login" REPOS "${all[@]}" -- TAGS "${tags[@]}" -- GUARD "${guard[@]}" -- GSELF "${guard_self[@]}" -- RECORD "${record[@]}" --)
+  local out; out=$(mktemp) || exit 1
+  node "$LIB" render-merge "$json" > "$out" || { rm -f "$out"; exit 2; }
+  local dst="$ROOT/bin/merge-pr"
+  if [ -e "$dst" ] && cmp -s "$out" "$dst"; then echo "left         bin/merge-pr (already this scope)"
+  elif [ -e "$dst" ] && [ $force = 0 ]; then echo "left         bin/merge-pr (it differs; --force replaces it)"; rm -f "$out"; return 1
+  elif [ $dry = 1 ]; then echo "would write  bin/merge-pr"
+  else mkdir -p "$ROOT/bin" && cp "$out" "$dst" && chmod 755 "$dst" && echo "wrote        bin/merge-pr"; fi
+  echo
+  echo "Its scope, fixed inside it:"
+  node "$LIB" scope-of "$out" | sed 's/^/  /'
+  rm -f "$out"
+  cat <<EOF
+
+Commit it on a branch and open a pull request for a person to review and merge: it is under bin/,
+which the script never merges, and it runs only once it is identical to bin/merge-pr on $self's
+default branch. To let the bot run it without a prompt, a person adds Bash(bin/merge-pr:*) to the
+allow rules in .claude/settings.json.
+EOF
+}
+
+# ------------------------------------------------------------------------------------ status
+
+ROWS=0; BAD=0
+row() { # state piece detail [fix]
+  ROWS=$((ROWS + 1))
+  printf '%-8s %-34s %s\n' "$1" "$2" "$3"
+  if [ "$1" != ok ]; then BAD=$((BAD + 1)); [ -n "${4:-}" ] && printf '%-8s %-34s fix: %s\n' "" "" "$4"; fi
+}
+
+cmd_status() {
+  for a in "$@"; do case "$a" in -h|--help) usage; exit 0 ;; *) die_usage "unknown flag for status: $a" ;; esac; done
+  need_bot_repo
+  local name; name=$(cfg name)
+  [ -n "$name" ] || { echo "error: opsbot.json has no name" >&2; exit 2; }
+
+  # gh: signed in, as whom, and the rate limit left
+  if ! command -v "$GH" >/dev/null; then row missing gh "not on PATH" "install the GitHub CLI, then gh auth login as the bot's account"
+  else
+    local who; who=$("$GH" api user --jq .login 2>/dev/null)
+    if [ -n "$who" ]; then row ok gh "signed in as $who"
+    else row missing gh "not signed in, or the token was refused" "gh auth login   (as the bot's own GitHub account)"; fi
+    local rate core gql
+    rate=$("$GH" api rate_limit --jq '"\(.resources.core.remaining) \(.resources.core.limit) \(.resources.graphql.remaining) \(.resources.graphql.limit)"' 2>/dev/null)
+    if [ -z "$rate" ]; then row missing rate-limit "could not be read" "gh auth status"
+    else
+      read -r core corelim gql gqllim <<<"$rate"
+      if [ "${core:-0}" -ge 500 ] 2>/dev/null && [ "${gql:-0}" -ge 500 ] 2>/dev/null; then row ok rate-limit "core $core/$corelim, graphql $gql/$gqllim left this hour"
+      else row differs rate-limit "core $core/$corelim, graphql $gql/$gqllim left this hour" "wait for the hourly reset; find what else spends this token"; fi
+    fi
+  fi
+
+  # settings
+  local problems; problems=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" settings-check 2>&1)
+  if [ -z "$problems" ]; then row ok settings "streams.github is sane"
+  else while IFS= read -r p; do row differs settings "$p" "edit streams.github in opsbot.json (opsbot-github install prints a block)"; done <<<"$problems"; fi
+
+  # scripts
+  local p dst
+  for p in "${BASE[@]}" "${OPTIONAL[@]}"; do
+    dst="$ROOT/opsbot.d/$p"
+    if [ ! -e "$dst" ]; then
+      case "$p" in
+        heartbeat.d/22-github-actions) [ -n "$(cfg streams.github.actions_repos)" ] && row missing "$p" "actions_repos is set but the input is not installed" "opsbot-github install --with actions" ;;
+        heartbeat.d/35-github-notifications) [ -n "$(cfg streams.github.notification_reasons)" ] && row missing "$p" "notification_reasons is set but the input is not installed" "opsbot-github install --with notifications" ;;
+        *) row missing "$p" "not installed" "opsbot-github install" ;;
+      esac
+    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "opsbot-github install --force   (after keeping any change you meant)"
+    elif [ ! -x "$dst" ]; then row differs "$p" "not executable" "chmod 755 opsbot.d/$p"
+    else row ok "$p" "matches the template"; fi
+  done
+  dst="$ROOT/bin/merge-pr"
+  if [ -e "$dst" ]; then
+    if ! node "$LIB" same-merge "$dst" 2>/dev/null; then row differs bin/merge-pr "differs from the template outside its scope" "opsbot-github install merge-pr … --force, in a PR a person merges"
+    elif [ ! -x "$dst" ]; then row differs bin/merge-pr "not executable" "chmod 755 bin/merge-pr, in a PR a person merges"
+    else row ok bin/merge-pr "matches the template; scope: $(node "$LIB" scope-of "$dst" | sed -n 's/^REPOS=//p')"; fi
+  fi
+
+  # the watcher's unit
+  local unit="opsbot-$name-monitor-30-github-activity.service"
+  if [ -e "$ROOT/opsbot.d/monitor.d/30-github-activity" ]; then
+    if ! command -v systemctl >/dev/null; then row missing watcher "$unit: no systemctl on this host" "opsbot-core infra install (on a systemd host)"
+    else
+      local stt; stt=$(systemctl --user is-active "$unit" 2>/dev/null | head -1); stt=${stt:-unknown}
+      if [ "$stt" = active ]; then row ok watcher "$unit active"
+      else row missing watcher "$unit $stt" "opsbot-core infra install; journalctl --user -u $unit"; fi
+    fi
+  fi
+
+  # wake.files
+  local wake want; wake=$(cfg streams.github.wake_file); wake=${wake:-"~/.cache/$name/github-wake.jsonl"}; want=$(expand "$wake")
+  local found="" f inputs
+  while IFS=$'\t' read -r f inputs || [ -n "$f" ]; do
+    [ -n "$f" ] || continue
+    [ "$(expand "$f")" = "$want" ] && found="${inputs:-none}"
+  done < <(wake_entries)
+  if [ -z "$found" ]; then row missing wake.files "$wake is not in wake.files" "add { \"file\": \"$wake\", \"inputs\": [\"20-github\"] } to wake.files"
+  elif [ "$found" = none ]; then row differs wake.files "$wake is listed without inputs: every wake runs a full check" "write it as { \"file\": \"$wake\", \"inputs\": [\"20-github\"] }"
+  elif [[ ",$found," != *",20-github,"* ]]; then row differs wake.files "$wake names inputs $found, not 20-github" "add \"20-github\" to its inputs"
+  else row ok wake.files "$wake → $found"; fi
+
+  # the watch list
+  if [ -n "$(cfg streams.github.watch_state)" ]; then
+    local wl
+    wl=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" watch list 2>&1)
+    local rc=$? n=0
+    case "$wl" in "(nothing"*) n=0 ;; *) n=$(printf '%s\n' "$wl" | grep -c .) ;; esac
+    if [ $rc = 0 ]; then row ok watch-list "$n entries"
+    else row missing watch-list "$(printf '%s' "$wl" | head -1)" "opsbot-core log state get $(cfg streams.github.watch_state)"; fi
+  fi
+
+  echo
+  if [ $BAD = 0 ]; then echo "status: all $ROWS ok"; return 0; fi
+  echo "status: $BAD of $ROWS to fix"
+  return 1
+}
+
+# ------------------------------------------------------------------------------------ dispatch
+
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+cmd="$1"; shift
+case "$cmd" in
+  install) cmd_install "$@" ;;
+  status) cmd_status "$@" ;;
+  watch) need_bot_repo; OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" exec node "$LIB" watch "$@" ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) die_usage "unknown command: $cmd" ;;
+esac

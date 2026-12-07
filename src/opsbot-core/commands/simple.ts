@@ -14,7 +14,7 @@ import { autoMemoryDirectoryProblem } from "../memory.js";
 import { DEFAULT_LOG_BRANCH, MIN_GITSHEETS, gitsheetsVersion, versionAtLeast } from "../log.js";
 import { logAppend, logRead, logSeen, logState, logUsageHelp } from "./logbranch.js";
 import { logMigrate } from "./migrate.js";
-import { SETTINGS_FILE, loadSettings, parseSettingsText, withDefaults } from "../settings.js";
+import { SETTINGS_FILE, buildLoopPrompt, loadSettings, parseSettingsText, withDefaults } from "../settings.js";
 import { routineProblems } from "./routines.js";
 import { queryRecall, recallSheetProblems } from "../record.js";
 import { judgeLock, pidAlive, readCycleLog, readLock, releaseLock, type LogLine } from "../state.js";
@@ -196,7 +196,7 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
       if (cs && cs.autoMemoryDirectory !== undefined) {
         let memory: { dir: string } | null | undefined;
         try {
-          memory = withDefaults(raw).memory;
+          memory = withDefaults(raw, root).memory;
         } catch {
           memory = undefined; // opsbot.json's own problems are already listed
         }
@@ -204,6 +204,11 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
           const p = autoMemoryDirectoryProblem(root, cs.autoMemoryDirectory, memory);
           if (p) problems.push(p);
         }
+      }
+      // idle compaction is always off for a bot: start passes idleCompaction false; a repo file
+      // that turns it on says the opposite of what runs
+      if (cs && cs.idleCompaction !== undefined && cs.idleCompaction !== false) {
+        problems.push(`.claude/settings.json sets idleCompaction ${JSON.stringify(cs.idleCompaction)}; a bot is never compacted for being idle (start passes idleCompaction false), so remove it or set it to false`);
       }
       if (cs && cs.autoCompactWindow !== undefined && String(cs.autoCompactWindow) !== String(loop.autocompact ?? "")) {
         problems.push(
@@ -215,10 +220,10 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     }
   }
   // the routine definitions are the bot's program: validated with its settings
-  if (raw && problems.length === 0) problems.push(...routineProblems(root, withDefaults(raw), flags.head === true));
+  if (raw && problems.length === 0) problems.push(...routineProblems(root, withDefaults(raw, root), flags.head === true));
   // every recall names a sheet that exists, and its query runs (read only: nothing is written)
   if (raw && problems.length === 0) {
-    const s = withDefaults(raw);
+    const s = withDefaults(raw, root);
     const missing = recallSheetProblems(root, s.record.recall, flags.head === true);
     problems.push(...missing);
     if (missing.length === 0) {
@@ -242,7 +247,16 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     setExit(1);
     return { settings: `invalid · ${where} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems };
   }
-  return { settings: `valid · ${where}` };
+  // an explicit loop.prompt wins; say so when it is not what the kit would build (a note only)
+  const notes: string[] = [];
+  if (raw) {
+    const st = withDefaults(raw, root);
+    if (!st.loop.prompt_built) {
+      const built = buildLoopPrompt({ name: st.name, display_name: st.display_name, suffix: st.loop.prompt_suffix, schedule: st.loop.schedule }, root);
+      if (st.loop.prompt.trim() !== built) notes.push(`loop.prompt differs from the standard prompt the kit would build: ${JSON.stringify(built)}. Remove loop.prompt to use it (set display_name or loop.prompt_suffix for the parts that vary), or keep yours`);
+    }
+  }
+  return { settings: `valid · ${where}`, ...(notes.length ? { notes } : {}) };
 }
 
 function isLogObj(v: unknown): v is { branch?: unknown } {

@@ -44,11 +44,13 @@ The bot's own files the skill reads and writes:
 | `timezone` | IANA zone for the cadence hours and every human-facing time; default `UTC` |
 | `rule_card` | repo path of the rule card the cold-start pack opens with, read at `HEAD`; optional |
 | `gate_word` | optional; capital letters only; the check flags its presence as a whole word, never judges it; on an item whose adapter says its author cannot give it (`gate_word_void`), the flag says it does not count |
-| `loop.prompt` | the exact loop prompt, including any cold-cache suffix the operator uses; with `loop.schedule: "monitor"` it must not start with a slash command (`settings validate` refuses one), since every wake would re-read that command's body |
+| `display_name` | optional; how the bot names itself in the standard loop prompt; default `name` |
+| `loop.prompt` | optional. Unset (the standard), the kit builds it: `<display_name> cycle[ (<loop.prompt_suffix>)]. Follow the opsbot-core skill: start with \`<core> cycle begin\`.`, where `<core>` is the installed core's path from the repo root (the running shim's when it is inside the repo, else `.agents/skills/opsbot-core/scripts/opsbot-core`, where `npx skills` installs it). With `loop.schedule: "self"` it is prefixed `/loop `; with `"monitor"` it is not. `start`, the nudge and the sleep timer type this prompt, and everything that tells the loop prompt from the operator's words matches it with and without its `/loop `. Set, it is the exact prompt and wins; `settings validate` then adds a note (never a refusal) when it differs from the standard one. With `loop.schedule: "monitor"` an explicit prompt must not start with a slash command (`settings validate` refuses one), since every wake would re-read that command's body |
+| `loop.prompt_suffix` | optional, one line: a keyword or note the standard prompt carries in parentheses after `cycle`, for an operator whose hooks look for a marker in every automated prompt (such as a cold-cache resume keyword) |
 | `loop.schedule` | `self` (default) or `monitor`: how the session schedules its next cycle. `self` is the self-paced call with the loop prompt. `monitor` is one bounded `Monitor` the session arms at the end of every cycle, which exits on a new line in any wake file or when the next cycle is due; see *The schedule monitor* below |
 | `loop.autocompact` | the window (`750k`, `600000`); unset, it follows `loop.mode`: `750k` for a strategist, `300k` for a dispatcher (every call reads the whole window from cache, so a loop that mostly watches pays for a context it does not use); `start` sets it as `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session's environment and its `--settings` `env`, the one control Claude Code honors (the `--autocompact` flag and `autoCompactWindow` were ignored on two bots; the env var works on a third) |
 | `loop.mode` | `strategist` (default) or `dispatcher` ([principles](../principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher)): picks the model `start` passes when `loop.model` is unset (`fable` or `opus`), the window when `loop.autocompact` is unset (`750k` or `300k`), a dispatcher's quiet cadence when it has `wake.files` (below), and which `references/pack/NN-mode-<mode>.md` section rides the pack |
-| `loop.session_name` | the main session's name, the bot's `name` by default: `start` sets it with `--name`, so the session is recognizable in the picker and the terminal title, and resumes by it when no session id has been recorded yet. One word. A name that matches no session, or several, opens Claude Code's picker in front of the operator instead of resuming the wrong one |
+| `loop.session_name` | the main session's name, `bot:<name>` by default (`bot:` and the bot's `name`), so a bot's session stands out among a person's own sessions in the picker, the terminal title and peer lists: `start` sets it with `--name`, and resumes by it when no session id has been recorded yet. One word of letters, digits, dots, colons, dashes or underscores; an explicit value wins over the default. A name that matches no session, or several, opens Claude Code's picker in front of the operator instead of resuming the wrong one. A bot whose session still has its old name (the bot's bare `name`) resumes by its recorded session id, as every bot does after its first cycle |
 | `loop.model`, `loop.permission_mode` | what `start` passes as `--model` and `--permission-mode` (default `auto`); the only place the launch flags are set |
 | `cadence` | `{hot, warm, quiet_working, quiet, night, cap}` in seconds, plus `working_hours` (`days` as ISO weekday numbers 1–7, `start`, `end` as `HH:MM`) and `night_hours` (`start`, `end`, a span that may cross midnight) in the bot's timezone; every key optional, defaulting to the architecture's table (working hours Monday–Friday 09:00–17:00, night 22:00–07:00); for a dispatcher with `wake.files`, unset `quiet_working` and `quiet` default to `cap`, because its streams wake it and the timer only keeps the cache warm |
 | `lock_max_minutes` | after which a lock is abandoned |
@@ -61,6 +63,7 @@ The bot's own files the skill reads and writes:
 | `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports); `settings validate` accepts it as an object and does not look inside |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
+| `references` | optional; `{repos}`: `repos` is an object of tag to repository (`"OPS": "example-org/ops"`), the short tags the bot writes issue and pull request references with; listed in the cold-start pack under the references section when set; see *Issue and pull request references* below |
 | `wake.files` | optional; the files a `monitor.d/` listener appends one line per event to. The core prints, in the cold-start pack and at every `cycle begin` and `cycle end`, the state of each (armed until when, or not armed) and the exact bounded `Monitor` call that arms it; see *The live wake* below. With `loop.schedule: "monitor"` all of them share the one schedule monitor |
 | `log.branch` | optional; default `opsbot/log`: the branch the loop's own log (cycles, seen keys, outages, routine runs, post logs, ledgers, baselines) is written to through `gitsheets-axi`, never the working tree ([the log branch](../behaviors/log-branch.md)). `settings validate` refuses a setup without `gitsheets-axi` 2.15.0 or later, and a branch that is the one checked out. A checkout still set up for the old log files (the old file list in `opsbot.json`, or one of the kit's `logs/` files tracked) is written nowhere until `log migrate`'s commit is merged into it; see *Moving a bot to the log branch* |
 | `log.ledgers` | optional; `{<name>: [<field>, …]}`: the bot's action ledgers on the log branch, each with the fields a record must carry (`ledger` and `hash` are the log's own and cannot be declared). `log append <name>` refuses an undeclared name and a record missing a declared field, naming it |
@@ -68,11 +71,13 @@ The bot's own files the skill reads and writes:
 
 `settings validate` refuses a file with an unknown key, a missing required key, or a
 cadence value over the cap, or a `loop.prompt` that starts with `/` when `loop.schedule` is
-`monitor`, or a `sleep` without `loop.schedule: "monitor"`. Required: `name`, `mark`, `loop.prompt`, `runtime.agent`. A
+`monitor`, or a `sleep` without `loop.schedule: "monitor"`. Required: `name`, `mark`, `runtime.agent`. A
 key named `//` is a comment and is allowed at any level, since JSON has no comments.
 `streams.<name>` objects are the heartbeat scripts' own and are not checked inside.
 When `.claude/settings.json` sets `autoCompactWindow`, `settings validate` refuses it
-unless it equals `loop.autocompact` (one value, one place). It also refuses
+unless it equals `loop.autocompact` (one value, one place). It refuses
+`.claude/settings.json` setting `idleCompaction` to anything but `false`: a bot is never
+compacted for being idle (see `start`). It also refuses
 `.claude/settings.json` setting `autoMemoryEnabled`: `memory` is where that is set. It
 accepts `autoMemoryDirectory` there only when it is the same directory as `memory.dir`, so
 that a person's interactive session in the bot's checkout, which `start` does not launch,
@@ -83,19 +88,24 @@ both paths named (the value as written and as resolved, and `memory.dir` resolve
 `memory` must be `false` or an object; `memory.dir` must be a non-empty
 repo-relative path with no `..` segment, not absolute, not the repo itself, and not under
 `.git/`, `.claude/` or `.scratch/`; `memory.review_days` a positive whole number.
-`routines.dir` follows the same rule as `memory.dir`. `settings
+`routines.dir` follows the same rule as `memory.dir`. `references` must be an object with only `repos`; `repos` an object
+whose keys are capital letters and digits starting with a letter and whose values are `owner/repo`,
+no repository named twice. `settings
 validate` also validates every routine definition in `routines.dir` (in the working tree, or at
 `HEAD` with `--head`) and names each problem, as `routines validate` does.
 
 ## Session drift
 
 `start` sets the model and the compaction window when it launches the session, from
-`loop.mode` (or `loop.model` and `loop.autocompact`). A session started any other way has
-neither. `cycle begin` runs inside the session, so it checks both: the window in its own
-environment (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) and the model on the last reply in the session
-log. When either differs it prints a `session` field naming the difference and the line that
+`loop.mode` (or `loop.model` and `loop.autocompact`), and turns idle compaction off. A session
+started any other way has none of these. `cycle begin` runs inside the session, so it checks
+all three: the window in its own environment (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), idle
+compaction by the mark `start` leaves in the environment (`OPSBOT_IDLE_COMPACTION=off`; Claude
+Code has no environment variable for idle compaction alone, and the session cannot read the
+`--settings` it was given), and the model on the last reply in the session log. When any
+differs it prints a `session` field naming the difference and the line that
 fixes it at the next restart (`start --continue`), once per session and difference; later
-cycles print nothing, so a quiet cycle stays small. The bot cannot change either from inside:
+cycles print nothing, so a quiet cycle stays small. The bot cannot change any of them from inside:
 it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is checked.
 
 ## Commands
@@ -111,8 +121,8 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `wake backstop --key <key> --at <ISO time> [--grace <seconds>] --reason <text>` | the listeners' one wake routine, so no listener carries its own: waits `grace` (default 20) for a check begun after the event or the key seen on the log branch; waits out a cycle that was already running and looks again; skips the wait when the bot is asleep; then runs `nudge --now`, again every 10 seconds, until the outcome is `woke` or `cooldown`, a newer check begins, the key is seen, or 30 minutes pass. Prints one line (`woken by monitor`, `nudged after <n>s`, `nudged after cycle`, `already woken`, `asleep: nudged`, `gave up`) and exits 0. Several running at once share one nudge through the nudge's own claim | 0 · 2 |
 | `wake wait --until <epoch seconds>` | the schedule monitor's poller, run by the session's one `Monitor` call and by nothing else: polls every 2 seconds from the line counts the last check recorded; prints the new lines of any wake file, each prefixed with the file's basename and cut to 300 characters, at most 20, and exits 0; or prints `cycle due` and exits 0 when the time passes. Without a recorded count for a file it starts at that file's end. A time more than 1 800 seconds ahead is refused | 0 · 2 |
 | `next-delay` | reads the log and the cadence table; prints `<seconds> <reason>`. With `loop.schedule: "monitor"` no delay passes 1 740 seconds (29 minutes: the delay plus the monitor's one-minute margin stays inside the harness's 30-minute limit), and a capped reason says so: `night (capped at 29 min: a monitor's limit)` | 0 |
-| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true` and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>`; the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
-| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, delegation rubric); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, and a few lines naming the other due routines) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
+| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
+| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, delegation rubric); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, and a few lines naming the other due routines) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status|release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
 | `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · session-ended · stopped`; times default to now; end closes the open one | 0 |
@@ -306,6 +316,84 @@ holds two starting points a bot may copy, `work` (what it is in the middle of: `
 `status`, `next`, `waiting_on`, `updated`) and `promises` (`to`, `what`, `due`, `status`,
 `settled_by`), each with its recall entry in a comment.
 
+## Issue and pull request references
+
+A third kit section rides every cold-start pack, after the record section and ahead of the mode
+section. A person reading about an issue or a pull request must be one click from it, and must be
+able to tell which repository it is in without asking.
+
+**`references/pack/16-references.md`**, verbatim:
+
+> # Every issue and pull request is a link
+>
+> Never mention an issue or a pull request to a person without linking it: in a chat post,
+> a page, an email, or a record a person reads.
+>
+> - **One format.** A short tag for the repository, then the number: `TAG#123` for an
+>   issue, `TAG PR#123` for a pull request. That text is the link text, and the link goes to
+>   the issue or pull request itself (in Slack `<url|TAG#123>`, in Markdown
+>   `[TAG#123](url)`).
+> - **Never a bare number, and never a bare URL** in place of the tag form. `#123` or a
+>   pasted URL leaves the reader to work out what it is and where it lives.
+> - **Your tags** are set in `opsbot.json` (`references.repos`) and listed below when there
+>   are any. A repository with no tag is written `owner/repo#123` or `owner/repo PR#123`,
+>   still linked.
+> - **Where a link cannot be made**, as in a commit subject or this terminal, the same text
+>   without the link is enough.
+
+**The tags.** `opsbot.json` may carry `references.repos`, an object of tag to repository:
+
+```json
+"references": { "repos": { "OPS": "example-org/ops", "SITE": "example-org/website" } }
+```
+
+A tag is capital letters and digits, starting with a letter; a repository is `owner/repo`; one
+repository has one tag, so the bot never has two ways to write the same link. When the object has
+a tag, `cold-start` prints, right after the section's text and inside the same section, a line
+`Your tags:` and a table `| Tag | Repository |`, one row per tag in the order written. When
+`references` is unset or `repos` is empty, nothing is added. The file in `references/pack/` stays
+the spec's text; the table is the bot's.
+
+## Mentions and attention
+
+A fourth kit section rides every cold-start pack, after the references section and ahead of the
+mode section. A bot that mentions people casually, or in threads they never followed, spends
+their attention for them. A typed `@name` notifies nobody, and to the bot it looks as if it did.
+
+**`references/pack/18-attention.md`**, verbatim:
+
+> # A mention costs the person something
+>
+> Everyone on a busy team has more threads than attention. A mention pulls a person out of
+> what they were doing, and where it lands decides what it costs them. This holds in every
+> team channel: Slack, Discord, a WhatsApp group, a comment on an issue.
+>
+> - **Do not pull someone new into a deep thread.** A mention in a long thread a person has
+>   not been following hands them the whole thread to read. Done casually, and in many
+>   threads, it floods them. Before you mention anyone in a thread, check whether they have
+>   already been part of it.
+> - **When a thread is blocked on one person and the question has to be asked there,** write
+>   the message so it stands alone: what you need from them, the facts they need to answer,
+>   and by when. Say plainly that they only need to read and answer this one message, not
+>   catch up on the thread.
+> - **Otherwise start fresh.** A new thread in the right channel, with the people you need
+>   named at the top and a self-contained statement of the task or the question: what it is,
+>   why now, what you need from each of them, links to the records. Link the old thread for
+>   anyone who wants the history; never make reading it the price of answering.
+> - **Mention a person only when you need something from them, or they asked to be told.**
+>   Not for an FYI, not to credit them, not because they were discussed: write the name
+>   without the mention.
+> - **One message, one clear ask per person.** Gather what you need from someone into one
+>   message. Do not mention them again for the same thing until they answer or it is due.
+> - **A group mention** (everyone in a channel, everyone online, a whole team) is for
+>   something that affects all of them now, like an outage. Otherwise never.
+> - **A mention is the platform's real mention, made from the person's id in your record**
+>   (in Slack, `<@U…>`). An `@name` you typed is plain text that notifies nobody and looks
+>   like it did.
+>
+> The test: a person who arrives at your mention knowing nothing can act on it within a
+> minute or two of reading.
+
 ## Rules the commands enforce
 
 - The watermark moves only forward, only from the clock, only to a time at or before
@@ -320,7 +408,7 @@ holds two starting points a bot may copy, `work` (what it is in the middle of: `
 - An item with `report: false` has its keys recorded as seen and is never shown or counted as new; a check whose only items are `report: false` is nothing new. The log counts them per input as `quiet`, only when there are any. Any other `report` value is ignored.
 - `cycle end` refuses a future time, a backwards move, or no check since the lock.
 - The cold-start pack's `wake.d/` sections share a budget of their own (6 000 bytes) and are truncated with "… N more lines". The rule card, the kit's sections and the session-log section are whole and outside it: a long rule card never takes room from what the bot owes. Keeping the rule card short is the bot's job; the kit does not cut it.
-- House rules that must be in front of every session (how to write, when to delegate, how to read the digest, where scratch files go, what memory is for) ship inside the skill as `references/pack/*.md` and ride the pack, so they are updated by `npx skills update` and never copied into a bot's CLAUDE.md. `OPSBOT_PACK_DIR` overrides the directory. A section named `NN-memory.md` rides only while auto memory is on.
+- House rules that must be in front of every session (how to write, how to cite an issue or a pull request, when to delegate, how to read the digest, where scratch files go, what memory is for) ship inside the skill as `references/pack/*.md` and ride the pack, so they are updated by `npx skills update` and never copied into a bot's CLAUDE.md. `OPSBOT_PACK_DIR` overrides the directory. A section named `NN-memory.md` rides only while auto memory is on.
 - The digest is read whole, never filtered, and a stream item's `reply` field (the channel skill computes it: the thread when the message is threaded, else the message itself) is where the answer goes. Why: a bot that trimmed its digest to the text answered two questions in a third thread; the columns are the addresses.
 - The gate denies every tool while the pending flag is set and the pack has not been
   read whole; a read with an offset or limit does not clear it.

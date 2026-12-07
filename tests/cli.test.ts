@@ -130,6 +130,22 @@ describe("settings validate", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("autoCompactWindow");
   });
+
+  test("refuses .claude/settings.json turning idle compaction on; false or unset is accepted", () => {
+    bot = makeBot();
+    const dir = join(bot.root, ".claude");
+    spawnSync("mkdir", ["-p", dir]);
+    for (const on of [true, "true", 1]) {
+      writeFileSync(join(dir, "settings.json"), JSON.stringify({ idleCompaction: on }));
+      const r = cli(bot, ["settings", "validate"]);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("idleCompaction");
+    }
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ idleCompaction: false }));
+    expect(cli(bot, ["settings", "validate"]).code).toBe(0);
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ permissions: {} }));
+    expect(cli(bot, ["settings", "validate"]).code).toBe(0);
+  });
 });
 
 describe("hooks list", () => {

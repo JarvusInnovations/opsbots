@@ -10,10 +10,11 @@
  * reviewed) and fills defaults.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { OLD_TOP_KEYS, oldSettingProblems } from "./legacy.js";
 import { DEFAULT_LOG_BRANCH } from "./log.js";
+import { shimPath } from "./invocation.js";
 import { isValidTimeZone, showHead } from "./repo.js";
 import { recallEntries, recordProblems, type Recall } from "./record.js";
 
@@ -127,11 +128,15 @@ export const DEFAULT_SLEEP: Sleep = { after_minutes: 60, probe_minutes: 10, max_
 
 export interface Settings {
   name: string;
+  /** How the bot is named in its own loop prompt; `name` when unset. */
+  display_name: string;
   mark: string;
   timezone: string;
   rule_card: string | null;
   gate_word: string | null;
-  loop: { prompt: string; autocompact: string | null; model: string | null; permission_mode: string; mode: LoopMode; session_name: string; schedule: LoopSchedule };
+  /** `prompt` is what is typed: `loop.prompt` when set, else the kit's standard prompt
+   * (`prompt_built` true), `/loop `-prefixed with `schedule: "self"`. */
+  loop: { prompt: string; prompt_built: boolean; prompt_suffix: string | null; autocompact: string | null; model: string | null; permission_mode: string; mode: LoopMode; session_name: string; schedule: LoopSchedule };
   cadence: Cadence;
   lock_max_minutes: number;
   liveness: Liveness;
@@ -157,6 +162,9 @@ export interface Settings {
   record: { recall: Recall[] };
   /** The branch the loop's own log is written to (specs/behaviors/log-branch.md). */
   log: LogSettings;
+  /** The short tags the bot writes issue and pull request references with, tag to
+   * `owner/repo`, in the order written; empty when unset. */
+  references: { repos: Record<string, string> };
 }
 
 /** `log` in opsbot.json. `ledgers` and `state` map each name a bot declares to the fields a
@@ -263,6 +271,7 @@ export function validateSettings(raw: unknown): string[] {
     "timezone",
     "rule_card",
     "gate_word",
+    "display_name",
     "loop",
     "cadence",
     "lock_max_minutes",
@@ -279,9 +288,11 @@ export function validateSettings(raw: unknown): string[] {
     "check",
     "record",
     "log",
+    "references",
   ]);
   str(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
   str(raw, "mark", "", true);
+  str(raw, "display_name", "", false, /^[^\n]+$/, "must be one line");
   str(raw, "timezone", "", false);
   if (typeof raw.timezone === "string" && raw.timezone && !isValidTimeZone(raw.timezone)) {
     problems.push(`timezone ${JSON.stringify(raw.timezone)} is not an IANA time zone`);
@@ -295,13 +306,15 @@ export function validateSettings(raw: unknown): string[] {
     problems.push(`repo_sync must be pull or never (got ${JSON.stringify(raw.repo_sync)})`);
   }
 
-  const loop = obj(raw, "loop", "", true);
+  const loop = obj(raw, "loop", "", false);
   if (loop) {
-    allow(loop, "loop.", ["prompt", "autocompact", "model", "permission_mode", "mode", "session_name", "schedule"]);
+    allow(loop, "loop.", ["prompt", "prompt_suffix", "autocompact", "model", "permission_mode", "mode", "session_name", "schedule"]);
     if (loop.mode !== undefined && !LOOP_MODES.includes(loop.mode as LoopMode)) problems.push(`loop.mode must be one of ${LOOP_MODES.join(", ")}`);
     if (loop.schedule !== undefined && !LOOP_SCHEDULES.includes(loop.schedule as LoopSchedule)) problems.push(`loop.schedule must be one of ${LOOP_SCHEDULES.join(", ")}`);
-    str(loop, "prompt", "loop.", true);
-    str(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "must be one word of letters, digits, dots, dashes or underscores");
+    // unset, the kit builds the standard prompt (buildLoopPrompt)
+    str(loop, "prompt", "loop.", false);
+    str(loop, "prompt_suffix", "loop.", false, /^[^\n]+$/, "must be one line");
+    str(loop, "session_name", "loop.", false, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, "must be one word of letters, digits, dots, colons, dashes or underscores");
     if (loop.schedule === "monitor" && typeof loop.prompt === "string" && loop.prompt.trimStart().startsWith("/")) {
       problems.push("loop.prompt must not start with a slash command when loop.schedule is monitor: every wake would re-read the command's body");
     }
@@ -429,6 +442,7 @@ export function validateSettings(raw: unknown): string[] {
       }
     }
   }
+  if (raw.references !== undefined) problems.push(...referenceProblems(raw.references));
   const sleep = obj(raw, "sleep", "", false);
   if (sleep) {
     allow(sleep, "sleep.", ["after_minutes", "probe_minutes", "max_minutes", "compact"]);
@@ -442,6 +456,49 @@ export function validateSettings(raw: unknown): string[] {
     }
   }
   return problems;
+}
+
+/** A repository tag: capital letters and digits, starting with a letter (`OPS`, `WEB2`). */
+export const REFERENCE_TAG = /^[A-Z][A-Z0-9]*$/;
+/** A repository: `owner/repo`. */
+export const REFERENCE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * `references`: an object with only `repos`, an object of tag to `owner/repo`. A tag is capital
+ * letters and digits starting with a letter; one repository has one tag
+ * (specs/skills/opsbot-core.md, Issue and pull request references).
+ */
+export function referenceProblems(v: unknown): string[] {
+  if (!isObj(v)) return ["references must be an object ({repos})"];
+  const problems: string[] = [];
+  for (const k of keysOf(v)) if (k !== "repos") problems.push(`unknown key references.${k}`);
+  const repos = v.repos;
+  if (repos === undefined) return problems;
+  if (!isObj(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
+  const byRepo = new Map<string, string>();
+  for (const tag of keysOf(repos)) {
+    const repo = repos[tag];
+    if (!REFERENCE_TAG.test(tag)) problems.push(`references.repos tag ${JSON.stringify(tag)} must be capital letters and digits, starting with a letter`);
+    if (typeof repo !== "string" || !REFERENCE_REPO.test(repo)) {
+      problems.push(`references.repos.${tag} must be a repository as owner/repo (got ${JSON.stringify(repo)})`);
+      continue;
+    }
+    const other = byRepo.get(repo.toLowerCase());
+    if (other !== undefined) problems.push(`references.repos names ${repo} twice (${other} and ${tag}): one repository has one tag`);
+    else byRepo.set(repo.toLowerCase(), tag);
+  }
+  return problems;
+}
+
+/** The valid tags of `references.repos`, in the order written; invalid ones are dropped. */
+export function referenceRepos(v: unknown): Record<string, string> {
+  if (!isObj(v) || !isObj(v.repos)) return {};
+  const out: Record<string, string> = {};
+  for (const tag of keysOf(v.repos)) {
+    const repo = v.repos[tag];
+    if (REFERENCE_TAG.test(tag) && typeof repo === "string" && REFERENCE_REPO.test(repo)) out[tag] = repo;
+  }
+  return out;
 }
 
 /**
@@ -470,8 +527,11 @@ function cleanDir(v: unknown, d: string): string {
 }
 
 /** Fill defaults into a settings object that validated. */
-export function withDefaults(raw: Json): Settings {
+export function withDefaults(raw: Json, root?: string): Settings {
   const loop = (raw.loop ?? {}) as Json;
+  const displayName = typeof raw.display_name === "string" && raw.display_name.trim() ? raw.display_name.trim() : (raw.name as string);
+  const promptSuffix = typeof loop.prompt_suffix === "string" && loop.prompt_suffix.trim() ? loop.prompt_suffix.trim() : null;
+  const explicitPrompt = typeof loop.prompt === "string" && loop.prompt.trim() ? loop.prompt : null;
   const cad = (raw.cadence ?? {}) as Json;
   const wh = (cad.working_hours ?? {}) as Json;
   const nh = (cad.night_hours ?? {}) as Json;
@@ -518,18 +578,21 @@ export function withDefaults(raw: Json): Settings {
   ) as Record<string, Record<string, unknown>>;
   return {
     name: raw.name as string,
+    display_name: displayName,
     mark: raw.mark as string,
     timezone: pick(raw.timezone, "UTC"),
     rule_card: pick(raw.rule_card, null),
     gate_word: pick(raw.gate_word, null),
     loop: {
-      prompt: loop.prompt as string,
+      prompt: explicitPrompt ?? buildLoopPrompt({ name: raw.name as string, display_name: displayName, suffix: promptSuffix, schedule }, root),
+      prompt_built: explicitPrompt === null,
+      prompt_suffix: promptSuffix,
       autocompact: loop.autocompact === undefined ? MODE_AUTOCOMPACT[mode] : String(loop.autocompact),
       model: loop.model === undefined ? null : String(loop.model),
       permission_mode: loop.permission_mode === undefined ? "auto" : String(loop.permission_mode),
       mode,
       // the main session's name: set when it is created, and how it is found again
-      session_name: typeof loop.session_name === "string" && loop.session_name ? loop.session_name : (raw.name as string),
+      session_name: typeof loop.session_name === "string" && loop.session_name ? loop.session_name : defaultSessionName(raw.name as string),
       schedule,
     },
     cadence,
@@ -564,6 +627,7 @@ export function withDefaults(raw: Json): Settings {
       ledgers: logNames(isObj(raw.log) ? raw.log.ledgers : undefined),
       state: logNames(isObj(raw.log) ? raw.log.state : undefined),
     },
+    references: { repos: referenceRepos(raw.references) },
   };
 }
 
@@ -575,6 +639,49 @@ function logNames(v: unknown): Record<string, string[]> {
     out[name] = fields.filter((f): f is string => typeof f === "string" && f !== "");
   }
   return out;
+}
+
+/** The main session's name when `loop.session_name` is unset: `bot:<name>`, so a bot's session
+ * stands out among a person's own sessions in the picker and in peer lists. */
+export function defaultSessionName(name: string): string {
+  return `bot:${name}`;
+}
+
+/** Where `npx skills` installs the core in a bot's repo; the standard prompt names it. */
+export const INSTALLED_CORE = ".agents/skills/opsbot-core/scripts/opsbot-core";
+
+/** The core as the standard prompt names it: the running shim relative to the bot's repo when
+ * it is inside it, else the path `npx skills` installs it at. Never absolute: the session's
+ * working directory is the repo. */
+export function promptCorePath(root?: string): string {
+  if (root) {
+    const shim = shimPath();
+    const rel = relative(root, shim);
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel) && !/\.(ts|mjs)$/.test(rel)) return rel;
+  }
+  return INSTALLED_CORE;
+}
+
+/**
+ * The kit's standard loop prompt, for a bot that sets no `loop.prompt`:
+ * `<display name> cycle[ (<suffix>)]. Follow the opsbot-core skill: start with \`<core> cycle begin\`.`
+ * With `schedule: "self"` it is `/loop `-prefixed (the self-paced loop); with `"monitor"` it is a
+ * plain message (a monitor-scheduled prompt never starts with a slash command).
+ */
+export function buildLoopPrompt(o: { name: string; display_name?: string | null; suffix?: string | null; schedule: LoopSchedule }, root?: string): string {
+  const who = o.display_name && o.display_name.trim() ? o.display_name.trim() : o.name;
+  const body = `${who} cycle${o.suffix ? ` (${o.suffix})` : ""}. Follow the opsbot-core skill: start with \`${promptCorePath(root)} cycle begin\`.`;
+  return o.schedule === "self" ? `/loop ${body}` : body;
+}
+
+/** The forms the loop prompt shows up in a session log: as typed, and without a leading `/loop `
+ * (the self-paced loop's later turns carry the body). What compares or excludes the loop prompt
+ * matches any of them. */
+export function loopPromptForms(prompt: string): string[] {
+  const p = prompt.trim();
+  if (!p) return [];
+  const body = p.replace(/^\/loop\s+/, "").trim();
+  return body && body !== p ? [p, body] : [p];
 }
 
 export interface LoadedSettings {
@@ -613,7 +720,7 @@ export function loadSettings(root: string): LoadedSettings {
       "Fix it, commit it, and run `settings validate`",
     ]);
   }
-  return { settings: withDefaults(raw), text };
+  return { settings: withDefaults(raw, root), text };
 }
 
 /** Settings at HEAD, else the working tree, else null. Never throws (home, gate). */
@@ -621,7 +728,7 @@ export function trySettings(root: string): Settings | null {
   const tryText = (text: string | null) => {
     if (text === null) return null;
     const { raw, problems } = parseSettingsText(text, SETTINGS_FILE);
-    return raw && problems.length === 0 ? withDefaults(raw) : null;
+    return raw && problems.length === 0 ? withDefaults(raw, root) : null;
   };
   const head = tryText(showHead(root, SETTINGS_FILE));
   if (head) return head;

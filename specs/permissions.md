@@ -51,7 +51,8 @@ may not weigh.
   validation; a `--check` or `--dry-run`; a refusal list in its header comment.
 - `.claude/settings.json`: `permissions.allow` naming each script and the bot's own AXI
   tools whose scope is already the bot's identity (its Slack token, its mailbox, its
-  record); `autoCompactEnabled: true`, so no host default can turn compaction off; the
+  record); `autoCompactEnabled: true`, so no host default can turn compaction off; never
+  `idleCompaction: true` (`start` turns idle compaction off, and `settings validate` refuses it); the
   kit's hooks.
 - `CLAUDE.md`, a "Routine operations" section stating what is inside the boundary, for the
   classifier as much as for the bot.

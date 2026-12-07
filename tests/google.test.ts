@@ -635,7 +635,7 @@ describe("scripts/opsbot-google install and status", () => {
     }
     expect(r.out).toContain('"gmail_push": {');
     expect(r.out).toContain('"account": "<the bot\'s Google account');
-    expect(r.out).toContain(`"wake": { "files": [{ "file": "~/.cache/examplebot/gmail-push.jsonl", "inputs": ["15-gmail-push", "<the bot's own inbox reader`);
+    expect(r.out).toContain(`"wake": { "files": [{ "file": "~/.cache/examplebot/gmail-push.jsonl", "inputs": ["15-gmail-push", "10-gmail-inbox"] }`);
     expect(r.out).toContain("opsbot-google login --source gmail --client");
     expect(readFileSync(join(b.root, "opsbot.json"), "utf8")).toBe(before);
     expect(g.requests).toEqual([]);
@@ -652,6 +652,8 @@ describe("scripts/opsbot-google install and status", () => {
     const g = google();
     const b = bot(g);
     await b.run("bash", [CLI, "install"]);
+    // a push-only bot with its own inbox reader: without the kit's readers or streams.gmail, status checks the push alone
+    for (const r of ["heartbeat.d/10-gmail-inbox", "heartbeat.d/11-gmail-sent"]) rmSync(join(b.root, "opsbot.d", r));
     mkdirSync(join(b.dir, ".cache/examplebot"), { recursive: true, mode: 0o700 });
     const now = Date.now();
     writeFileSync(b.state, JSON.stringify({ cursor: "1", watch: { expiration: new Date(now + 86400000).toISOString(), renewed_at: new Date(now).toISOString() }, last_pull: new Date(now).toISOString(), problems: {} }), { mode: 0o600 });

@@ -124,6 +124,13 @@ in the bot's checkout and sets a pending flag; until the pack has been **read wh
 
 Read the whole pack, then start a cycle.
 
+The only compaction a bot has is its own window (`loop.autocompact`) and, when set, its sleep.
+`start` turns Claude Code's idle compaction off (`idleCompaction: false`): a bot idles between
+cycles by design. `settings validate` refuses a `.claude/settings.json` that turns it on, and
+`cycle begin` says once (a `session` line) when the running session was launched some other way
+and may still compact while idle. `start` names the session `bot:<name>` unless
+`loop.session_name` says otherwise, so it stands out in the picker and in peer lists.
+
 ## The lifecycle directories (`opsbot.d/`)
 
 The core keeps no list of what contributes to each point. Like `/etc/*.d`, it runs every
@@ -153,8 +160,11 @@ heartbeat that keeps state of its own (a baseline it updates) must leave it alon
 One committed file holds every loop value; nothing is set twice. Copy
 `templates/opsbot.json` to the repo root, fill it in, commit it, and run
 `scripts/opsbot-core settings validate`. It refuses an unknown key, a missing required key
-(`name`, `mark`, `loop.prompt`, `runtime.agent`), and a cadence value over the cap; a `//`
-key is a comment. The check and every lifecycle script read the file as committed at
+(`name`, `mark`, `runtime.agent`), and a cadence value over the cap; a `//`
+key is a comment. Leave `loop.prompt` unset: the kit builds the standard prompt from the
+bot's `display_name` (default `name`) and `loop.prompt_suffix` (a keyword an operator's hooks
+need in every automated prompt), `/loop `-prefixed with the self-paced schedule. An explicit
+`loop.prompt` wins, and `settings validate` notes when it differs from the standard one. The check and every lifecycle script read the file as committed at
 `HEAD`, so what runs is what was reviewed.
 
 `sleep` (optional) is `{after_minutes, probe_minutes, max_minutes, compact}`, defaults 60,
@@ -199,6 +209,12 @@ their decision log to `posts/<channel>`.
 
 `record` (optional) is `{recall: [...]}`: the recalls that put a record sheet's rows back in
 front of the session. See *The console, and the record* below.
+
+`references` (optional) is `{repos: {"TAG": "owner/repo", ...}}`: the short tags the bot writes
+issue and pull request references with (`OPS#123`, `OPS PR#45`). A tag is capital letters and
+digits starting with a letter, a repository is `owner/repo`, and one repository has one tag;
+`settings validate` refuses anything else. When it is set, the cold-start pack lists the tags
+under `16-references.md`.
 
 ## State it keeps
 
@@ -257,8 +273,10 @@ nudge to reach it.
 after the rule card, whole, at every start, resume, clear and compaction: the house
 writing style (`10-writing.md`: tone, shape, Slack mrkdwn, email, records, logs), that the
 terminal is a log and not a channel (`12-console.md`), that what must outlive a compaction
-goes in a sheet with a recall (`14-record.md`), the
-delegation rubric (`20-delegation.md`: which model class earns which work, and what the
+goes in a sheet with a recall (`14-record.md`), that every issue and pull request a person reads
+about is a link in the form `TAG#123` or `TAG PR#123` (`16-references.md`, followed by the bot's
+tags from `references.repos` when it has any), when a mention is worth a person's attention and
+how to make one that notifies (`18-attention.md`), the delegation rubric (`20-delegation.md`: which model class earns which work, and what the
 loop keeps for itself), how to read the digest (`30-digest.md`), where scratch files go
 (`40-scratch.md`), how routines work (`45-routines.md`, only when the bot has a routine
 definition) and what memory files are for (`50-memory.md`, only while auto memory is on). They update with `npx skills update`, so no bot copies them into
@@ -402,8 +420,8 @@ record.** They live apart.
 
 ### Cold start
 
-- `scripts/opsbot-core start [--continue] [--dry-run] [-- <extra claude args>]` — Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), and `loop.prompt` as the first message. `--continue` resumes the last session in this checkout. A bot's `bin/start` shim calls this.
-- `scripts/opsbot-core cold-start [--write]` — Print the reground pack: the rule card, the kit's sections (house style, the console and the record, delegation, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`.
+- `scripts/opsbot-core start [--continue] [--dry-run] [-- <extra claude args>]` — Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this.
+- `scripts/opsbot-core cold-start [--write]` — Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, delegation, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`.
 - `scripts/opsbot-core gate check` — PreToolUse body: exit 0 when nothing is pending or this call reads the pack whole; otherwise deny (exit 2).
 
 ### State
@@ -446,6 +464,6 @@ record.** They live apart.
 
 - `scripts/opsbot-core hook install|uninstall|status [--scope project|global] [--dir PATH]` — Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default.
 - `scripts/opsbot-core hooks list [--point P]` — Every script that will run at each lifecycle point, in order, with its source.
-- `scripts/opsbot-core settings validate [--head]` — Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`).
+- `scripts/opsbot-core settings validate [--head]` — Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal).
 
 <!-- END GENERATED: command-reference -->
