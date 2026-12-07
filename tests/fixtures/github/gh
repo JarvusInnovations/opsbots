@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+// A stand-in `gh` for the opsbot-github tests. No network: it answers from the JSON world file
+// named by STUB_GH_WORLD and appends each call's arguments, as one JSON line, to STUB_GH_LOG.
+// It understands the GraphQL the skill's scripts send (aliases of repository(...), search(...) and
+// node(id: ...)), the REST paths they read, `pr view`, `auth token` and the merge PUT. `--jq` runs
+// the real jq. world.fail: [{match: <regex on the joined arguments>, stderr, status, times?}].
+import { spawnSync } from "node:child_process";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+
+const worldPath = process.env.STUB_GH_WORLD;
+const W = JSON.parse(readFileSync(worldPath, "utf8"));
+const argv = process.argv.slice(2);
+if (process.env.STUB_GH_LOG) appendFileSync(process.env.STUB_GH_LOG, `${JSON.stringify(argv)}\n`);
+const save = () => writeFileSync(worldPath, JSON.stringify(W));
+const out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
+const die = (msg, status = 1) => { process.stderr.write(`${msg}\n`); process.exit(status); };
+
+for (const f of W.fail || []) {
+  if (new RegExp(f.match).test(argv.join(" ")) && (f.times === undefined || f.times > 0)) {
+    if (f.times !== undefined) { f.times--; save(); }
+    if (f.stdout) process.stdout.write(f.stdout);
+    die(f.stderr || "HTTP 502: Bad Gateway", f.status ?? 1);
+  }
+}
+
+const jqIdx = argv.indexOf("--jq");
+const jqFilter = jqIdx >= 0 ? argv[jqIdx + 1] : null;
+const emit = (v) => {
+  if (!jqFilter) out(v);
+  const r = spawnSync("jq", ["-r", jqFilter], { input: JSON.stringify(v), encoding: "utf8" });
+  if (r.status !== 0) die(r.stderr);
+  out(r.stdout);
+};
+const repoOf = (r) => (W.repos || {})[r] || (W.repos || {})[Object.keys(W.repos || {}).find((k) => k.toLowerCase() === String(r).toLowerCase())];
+
+// ------------------------------------------------------------------ GraphQL
+
+function graphql() {
+  const field = (k) => { const a = argv.find((x) => x.startsWith(`${k}=`)); return a ? a.slice(k.length + 1) : undefined; };
+  const q = field("query");
+  const since = field("since") || "";
+  const after = field("after");
+  const data = {};
+  const errors = [];
+  const marks = [...q.matchAll(/^\s*(\w+): (repository|search|node)\(/gm)];
+  const firstOf = (seg, word) => { const m = new RegExp(`${word}\\(first: (\\d+)`).exec(seg); return m ? Number(m[1]) : 100; };
+  const page = (nodes, n, usesAfter) => {
+    const start = usesAfter && after ? Number(after.split(":")[1]) : 0;
+    const slice = nodes.slice(start, start + n);
+    return { nodes: slice, pageInfo: { hasNextPage: start + n < nodes.length, endCursor: `c:${start + n}` } };
+  };
+  const at = (t) => t.createdAt || t.submittedAt || "";
+  const stamp = (repo, it) => ({ __typename: it.type === "pr" ? "PullRequest" : "Issue", number: it.number, updatedAt: it.updatedAt, repository: { nameWithOwner: repo } });
+  const reviewComments = (rv, seg, usesAfter) => page(rv.comments || [], firstOf(seg, "comments"), usesAfter);
+  const fullItem = (repo, it, seg) => {
+    const tl = (it.timeline || []).filter((t) => at(t) >= since).map((t) => (t.__typename === "PullRequestReview" ? { ...t, comments: reviewComments(t, seg, false) } : t));
+    return {
+      __typename: it.type === "pr" ? "PullRequest" : "Issue", id: `I:${repo}#${it.number}`, number: it.number, title: it.title, url: it.url || `https://github.com/${repo}/${it.type === "pr" ? "pull" : "issues"}/${it.number}`,
+      state: it.state || "OPEN", isDraft: !!it.isDraft, createdAt: it.createdAt, updatedAt: it.updatedAt, body: it.body || "", author: it.author || { __typename: "User", login: "someone" },
+      timelineItems: page(tl, firstOf(seg, "timelineItems"), false),
+      commits: { nodes: [{ commit: { statusCheckRollup: it.checks ? { state: it.checks } : null } }] },
+      repository: { nameWithOwner: repo },
+    };
+  };
+  marks.forEach((m, i) => {
+    const alias = m[1];
+    const seg = q.slice(m.index, i + 1 < marks.length ? marks[i + 1].index : q.length);
+    const usesAfter = /\$after/.test(seg);
+    if (m[2] === "repository") {
+      const rm = /repository\(owner: "([^"]+)", name: "([^"]+)"\)/.exec(seg);
+      const repo = `${rm[1]}/${rm[2]}`;
+      const R = repoOf(repo);
+      if (!R) { data[alias] = null; errors.push({ message: `Could not resolve to a Repository with the name '${repo}'.` }); return; }
+      const items = R.items || [];
+      const num = /issueOrPullRequest\(number: (\d+)\)/.exec(seg);
+      if (num) {
+        const it = items.find((x) => x.number === Number(num[1]));
+        if (!it) { data[alias] = { issueOrPullRequest: null }; errors.push({ message: `Could not resolve to an issue or pull request with the number of ${num[1]}.` }); return; }
+        data[alias] = { issueOrPullRequest: /timelineItems|title/.test(seg) ? fullItem(repo, it, seg) : stamp(repo, it) };
+        return;
+      }
+      const v = {};
+      const desc = (xs) => [...xs].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      if (/\bissues\(/.test(seg)) v.issues = page(desc(items.filter((x) => x.type !== "pr" && x.updatedAt >= since)).map((x) => ({ number: x.number, updatedAt: x.updatedAt })), firstOf(seg, "issues"), usesAfter);
+      if (/\bpullRequests\(/.test(seg)) v.pullRequests = page(desc(items.filter((x) => x.type === "pr")).map((x) => ({ number: x.number, updatedAt: x.updatedAt })), firstOf(seg, "pullRequests"), usesAfter);
+      if (/\breleases\(/.test(seg)) v.releases = { nodes: R.releases || [] };
+      data[alias] = v;
+    } else if (m[2] === "search") {
+      const qs = JSON.parse(/query: ("(?:[^"\\]|\\.)*")/.exec(seg)[1]);
+      const key = qs.replace(/ updated:>=\S+$/, "");
+      if (/^is:open /.test(qs)) {
+        const refs = (W.search || {})[qs] || [];
+        const nodes = refs.map((ref) => { const [r, n] = ref.split("#"); return fullItem(r, repoOf(r).items.find((x) => x.number === Number(n)), ""); });
+        data[alias] = { issueCount: nodes.length, nodes };
+        return;
+      }
+      const refs = (W.search || {})[key] || [];
+      const nodes = refs.map((ref) => { const [r, n] = ref.split("#"); const it = repoOf(r).items.find((x) => x.number === Number(n)); return { it, r }; })
+        .filter((x) => x.it.updatedAt >= since).map((x) => stamp(x.r, x.it));
+      data[alias] = { issueCount: nodes.length, ...page(nodes, firstOf(seg, "search"), usesAfter) };
+    } else {
+      const id = JSON.parse(/node\(id: ("[^"]+")\)/.exec(seg)[1]);
+      if (id.startsWith("I:")) {
+        const [r, n] = id.slice(2).split("#");
+        const it = repoOf(r).items.find((x) => x.number === Number(n));
+        const tl = (it.timeline || []).filter((t) => at(t) >= since).map((t) => (t.__typename === "PullRequestReview" ? { ...t, comments: reviewComments(t, seg, false) } : t));
+        data[alias] = { timelineItems: page(tl, firstOf(seg, "timelineItems"), true) };
+      } else {
+        let rv = null;
+        for (const R of Object.values(W.repos || {})) for (const it of R.items || []) for (const t of it.timeline || []) if (t.id === id) rv = t;
+        data[alias] = rv ? { comments: reviewComments(rv, seg, true) } : null;
+      }
+    }
+  });
+  const res = { data, ...(errors.length ? { errors } : {}) };
+  process.stdout.write(JSON.stringify(res));
+  process.exit(errors.length ? 1 : 0);
+}
+
+// ------------------------------------------------------------------ REST
+
+function rest() {
+  const rest = argv.slice(1).filter((a, i, all) => !["-X", "--jq", "-f", "-F"].includes(all[i - 1]) && !a.startsWith("-"));
+  const method = argv.includes("-X") ? argv[argv.indexOf("-X") + 1] : "GET";
+  const path = String(rest[0] || "").replace(/^https:\/\/api\.github\.com\//, "").replace(/^\//, "");
+  const [p, qs] = path.split("?");
+  const params = new URLSearchParams(qs || "");
+  let m;
+  if (p === "user") return W.viewer ? emit({ login: W.viewer }) : die("gh: Bad credentials (HTTP 401)");
+  if (p === "rate_limit") return emit(W.rate || { resources: { core: { remaining: 4999, limit: 5000 }, graphql: { remaining: 4999, limit: 5000 } } });
+  if (p === "notifications") {
+    const all = (W.notifications || []).filter((n) => n.updated_at >= (params.get("since") || ""));
+    const per = Number(params.get("per_page") || 50), pg = Number(params.get("page") || 1);
+    return emit(all.slice((pg - 1) * per, pg * per));
+  }
+  if (W.subjects && W.subjects[path]) return emit(W.subjects[path]);
+  if ((m = /^repos\/([^/]+\/[^/]+)$/.exec(p))) { const R = repoOf(m[1]); return R ? emit({ full_name: m[1], default_branch: R.default_branch || "main" }) : die("gh: Not Found (HTTP 404)"); }
+  if ((m = /^repos\/([^/]+\/[^/]+)\/actions\/runs$/.exec(p))) {
+    let runs = [...(repoOf(m[1]).runs || [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    if (params.get("status")) runs = runs.filter((r) => r.conclusion === params.get("status") || r.status === params.get("status"));
+    const per = Number(params.get("per_page") || 30), pg = Number(params.get("page") || 1);
+    return emit({ total_count: runs.length, workflow_runs: runs.slice((pg - 1) * per, pg * per) });
+  }
+  if ((m = /^repos\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(p))) return emit({ jobs: (repoOf(m[1]).jobs || {})[`${m[2]}:${m[3]}`] || [] });
+  if ((m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(p))) {
+    const it = ((repoOf(m[1]) || {}).items || []).find((x) => x.number === Number(m[2]));
+    return it ? emit({ number: it.number, title: it.title }) : die("gh: Not Found (HTTP 404)");
+  }
+  if ((m = /^repos\/([^/]+\/[^/]+)\/contents\/bin\/merge-pr$/.exec(p))) return emit({ sha: W.self_blob });
+  if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/files$/.exec(p))) {
+    const files = (W.files || {})[`${m[1]}#${m[2]}`] || [];
+    const pages = [];
+    for (let i = 0; i < files.length; i += 100) pages.push(files.slice(i, i + 100));
+    process.stdout.write((pages.length ? pages : [[]]).map((x) => JSON.stringify(x)).join(""));
+    process.exit(0);
+  }
+  if ((m = /^repos\/([^/]+\/[^/]+)\/git\/trees\/([0-9a-f]+)$/.exec(p))) return emit(W.tree || { truncated: false, tree: [] });
+  if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/merge$/.exec(p)) && method === "PUT") {
+    const key = `${m[1]}#${m[2]}`;
+    const sha = (argv.find((a) => a.startsWith("sha=")) || "").slice(4);
+    W.merges = [...(W.merges || []), { pr: key, args: argv }];
+    const pr = W.prs[key];
+    if (sha !== pr.headRefOid) { save(); die("gh: Head branch was modified. Review and try the merge again. (HTTP 409)"); }
+    pr.state = "MERGED"; pr.mergeCommit = { oid: "9".repeat(40) };
+    save();
+    return emit({ merged: true });
+  }
+  die(`stub gh: unexpected api ${method} ${path}`);
+}
+
+if (argv[0] === "api" && argv[1] === "graphql") graphql();
+else if (argv[0] === "api") rest();
+else if (argv[0] === "auth" && argv[1] === "token") out(`${W.token || "ghs_stub"}\n`);
+else if (argv[0] === "pr" && argv[1] === "view") {
+  const n = argv[2], repo = argv[argv.indexOf("--repo") + 1];
+  const pr = (W.prs || {})[`${repo}#${n}`];
+  if (!pr) die(`GraphQL: Could not resolve to a PullRequest with the number of ${n}.`);
+  const fields = argv[argv.indexOf("--json") + 1].split(",");
+  out(Object.fromEntries(fields.map((f) => [f, pr[f] === undefined ? null : pr[f]])));
+} else die(`stub gh: unexpected ${argv.join(" ")}`);
