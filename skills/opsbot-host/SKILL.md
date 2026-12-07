@@ -5,13 +5,14 @@ description: >-
   (lingering, node, Claude Code, herdr, the AXI tools), the virtual desktop with VNC bound to
   the tailnet, and the headless browser bridge with its port, MCP path and DISPLAY in every
   place they must be (repo settings, environment.d, .bashrc). Use when standing up a new bot's
-  host user, moving a bot to another machine, when a bot's browser or desktop will not start,
+  host user, moving a bot to another machine, when a bot's browser or desktop will not start, to check, start, stop or prune the bot's one
+  signed-in browser (`browser session`),
   when `chrome-devtools-axi` reaches the wrong browser, or when asked what a bot's host is
   missing. Also use to bring up any fresh Linux user or VM for agent work (asdf, node, the
   GitHub CLI, the AXI tools, Claude Code, herdr) with one script and no root. Triggers: "set up
   the bot's user", "bootstrap the host", "set up a fresh VM", "new dev box", "install the
   tools on this machine", "VNC for the bot", "headed browser for the bot", "host status",
-  "opsbot-host".
+  "browser session", "start the browser", "the one browser", "opsbot-host".
 ---
 
 # opsbot-host
@@ -117,17 +118,70 @@ browser is doing when a page misbehaves.
 To connect from a Mac on the tailnet: Finder, Go, Connect to Server, `vnc://<host>:<vnc_port>`,
 then the password. Any VNC client works the same way.
 
-To put the browser on that screen, run the browser tool headed: set
-`CHROME_DEVTOOLS_AXI_HEADED=1`, for one call or in the `env` block for a bot that should
-always run headed. The setting is read when the tool starts its browser, so stop a headless
-one first (`chrome-devtools-axi stop`). `DISPLAY` already points at the bot's screen, so the
-window opens there and the person on VNC can type into it.
+The browser a person signs in over VNC is the bot's one browser, run by
+`browser session` (below). Do not set the browser tool's headed or user-data-dir variables in
+the `env` block for it: `browser session start` sets them for its own launch, on its own
+profile, and `status` says `differs` when the env block sets them.
 
-The usual sign-in goes: the operator connects over VNC, the bot or the operator opens the
-site headed, the operator signs in by hand, and the bot carries on in that browser. By
-default the tool's browser keeps nothing on disk, so a sign-in lasts only while that browser
-runs. For sign-ins that must survive a restart, set `CHROME_DEVTOOLS_AXI_USER_DATA_DIR` to a
-directory under the bot's home, in the same three places as the other browser settings.
+## The one browser
+
+A bot that works on signed-in sites gets exactly one browser: a headed Chrome on its own
+profile (`~/.config/<bot>-chrome` unless `host.browser.profile_dir` says otherwise), on its own
+display, driven by the browser bridge on `bridge_port`. A person signs it in over VNC once,
+and the sign-in lasts across restarts because it lives in the profile.
+
+```sh
+scripts/opsbot-host browser session status    # exit 0 when usable; else one row per failing check, with its fix
+scripts/opsbot-host browser session start     # launches it if it is not usable; does nothing if it is
+chrome-devtools-axi newpage <url>
+```
+
+The rules, for the bot:
+
+- **Check before you open.** Run `browser session status` before opening anything. When it
+  is not usable, run `browser session start`. A plain `chrome-devtools-axi` call then reaches
+  that Chrome.
+- **On an attach error, restart once.** If the bridge says the attached target has gone away,
+  or any other attach error, run `browser session restart` and retry once.
+- **Never launch a Chrome any other way.** Never set the browser tool's variables
+  (`CHROME_DEVTOOLS_AXI_AUTO_CONNECT`, `_SESSION`, `_HEADED`, `_USER_DATA_DIR`) and never run
+  `chrome-devtools-axi start` or `stop` directly. With auto-connect set, the tool ignores the
+  profile and attaches to whatever Chrome it finds.
+- **If the sign-in is gone, or start still fails, say so and wait.** Tell the operator in the
+  bot's usual channel. A person signs back in over VNC. The bot never types a person's
+  credentials.
+- **Work in your own tab and close it.** Open it with `newpage <url>`, close it with
+  `closepage <id>` when done. Leave other tabs alone.
+- **Read first, name every button, and submit nothing without the owner's word.** Everything
+  the browser opens acts as the account it is signed in to. Find out what an unlabeled button
+  does before clicking it. Reading is routine; anything that submits, registers, pays,
+  uploads or changes an account waits for the owner's word naming that step.
+
+What the session command guarantees:
+
+- It runs only as the bot's own user, the owner of the bot's checkout.
+- It runs the browser tool with every `CHROME_DEVTOOLS_AXI_*` variable removed except the MCP
+  path and the bridge timeout, then sets the port, headed mode and the profile, and `DISPLAY`
+  from the settings whatever the shell had.
+- `start` clears Chrome's profile lock only when the lock names this host and nothing holds
+  the profile. `stop` sends SIGTERM only to a Chrome carrying the flags the bridge launches
+  with; a Chrome a person opened on the profile is left alone and reported. Nothing is ever
+  SIGKILLed.
+- `prune` frees disk from a fixed list of caches Chrome rebuilds, dry run by default, and
+  refuses `--apply` while Chrome runs. It never touches cookies, logins, local storage,
+  IndexedDB or sessions, and never follows a link.
+
+Settings, under `host` in `opsbot.json`:
+
+```json
+"host": { "browser": { "profile_dir": "~/.config/<bot>-chrome", "start_url": "about:blank", "prune_extra": [] } }
+```
+
+`cache_dir` is derived (`~/.cache/` plus the profile's path under `~/.config`) and may be set.
+`prune_extra` adds cache paths relative to the profile; one that names site data is refused.
+
+A new bot: the operator creates the profile once (`mkdir -m 700 ~/.config/<bot>-chrome`),
+runs `browser session start`, connects over VNC and signs the bot in by hand.
 
 ## How to use it
 
@@ -142,6 +196,8 @@ directory under the bot's home, in the same three places as the other browser se
    a browser call from the bot reaches the default bridge, which on a shared host is someone
    else's browser.
 4. `status` again until it says all ok.
+5. For a bot that needs a signed-in browser: create the profile, `browser session start`,
+   and sign it in over VNC ([the one browser](#the-one-browser)).
 
 Everything is idempotent. A password that exists is never regenerated (it lives in
 `~/.config/<bot>/vnc-password`, mode 0600); a file that already matches is left alone.
@@ -160,5 +216,13 @@ Everything is idempotent. A password that exists is never regenerated (it lives 
 - `scripts/opsbot-host desktop install [--dry-run]` — Xvfb, Openbox and x11vnc as user units on the bot's display, VNC bound to the tailnet address only, a VNC password generated once into ~/.config/<bot>/vnc-password. Idempotent; --dry-run prints every file whole and every command.
 - `scripts/opsbot-host sessions keep [--dry-run]` — Set cleanupPeriodDays to 36500 in the bot's user-level ~/.claude/settings.json, every other key untouched, so Claude Code stops pruning its session logs after 30 days: they are its full-resolution memory.
 - `scripts/opsbot-host browser install [--dry-run]` — chrome-devtools-axi and chrome-devtools-mcp under the bot's node when missing; the bridge port, MCP path and DISPLAY into environment.d and above .bashrc's interactive guard; prints the .claude/settings.json env block for the operator to commit (never writes it).
+
+### The one browser
+
+- `scripts/opsbot-host browser session status` — Read-only, one row per check with its fix: the profile directory (host.browser.profile_dir) exists, the display answers, the bridge's pid file names a live bridge on bridge_port, its deep health check passes, a Chrome holds exactly --user-data-dir=<profile>, and that Chrome descends from the bridge. Exit 0 usable, 1 not.
+- `scripts/opsbot-host browser session start [url]` — Nothing when usable. Otherwise stops a stale bridge, clears the profile's lock only when it names this host and no process holds the profile, and opens url (http(s) or about:blank; default host.browser.start_url) in a headed Chrome on the profile and display. Judged by the session's state afterwards, not by the open's exit.
+- `scripts/opsbot-host browser session stop` — Stops the bridge, then sends SIGTERM to a Chrome on the profile only when it carries both automation flags the bridge sets; never SIGKILL. A Chrome a person opened on the profile is left alone and reported (exit 1).
+- `scripts/opsbot-host browser session restart [url]` — Stop, then start.
+- `scripts/opsbot-host browser session prune [--apply]` — Lists the profile's regenerable caches (a fixed list plus host.browser.prune_extra) and the bytes each holds; --apply removes them, refused while a Chrome holds the profile. Never cookies, logins, local storage, IndexedDB or sessions; never follows a link.
 
 <!-- END GENERATED: command-reference -->
