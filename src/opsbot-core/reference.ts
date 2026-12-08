@@ -155,6 +155,11 @@ export const COMMAND_GROUPS: CommandGroup[] = [
           "The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached.",
       },
       {
+        usage: "worktrees [--prune] [--json-out <path>]",
+        summary:
+          "Fetch origin (with prune), then list every worktree of the checkout: branch, whether it is merged into the default branch or gone from origin, uncommitted files, commits on no remote branch, lock (and whether the pid that locked it still runs), age; and every process of this user running from a worktree, from `.scratch/`, or from a folder of the checkout that is gone, with pid, parent, age and command. `--prune` removes only worktrees that are merged or gone, clean, with nothing unpushed and not locked by a running process (unlocking a lock whose holder has ended), and deletes their merged local branches; it never stops a process. `--json-out` writes the full lists to a file.",
+      },
+      {
         usage: "infra install|uninstall|status [--dry-run]",
         summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state.",
       },
