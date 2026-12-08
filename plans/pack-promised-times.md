@@ -1,7 +1,7 @@
 ---
 status: done
 done: 2026-12-08
-pr: TBD
+pr: 162
 depends: [pack-attention]
 specs:
   - specs/skills/opsbot-core.md
