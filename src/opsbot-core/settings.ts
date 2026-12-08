@@ -142,9 +142,13 @@ export interface Settings {
   liveness: Liveness;
   runtime: { adapter: "herdr"; agent: string };
   streams: Record<string, Record<string, unknown>>;
-  /** `pull` (default): `cycle begin` fast-forwards a clean checkout that is behind; `never`: it
-   * leaves the checkout alone. */
-  repo_sync: "pull" | "never";
+  /** `pull` (default): `cycle begin` fast-forwards a clean checkout that is behind; `sync`: that,
+   * and the checkout's own commits pushed (rebased first when origin moved too, only when every
+   * one stays under `repo_sync_paths`); `never`: it leaves the checkout alone. */
+  repo_sync: "pull" | "sync" | "never";
+  /** `repo_sync_paths` as written, cleaned; null when unset (the default is derived where it is
+   * used, `syncPaths` in sync.ts, since it reads the sheet configs at HEAD). */
+  repo_sync_paths: string[] | null;
   /** Files a stream's monitor appends one line per event to; the session arms a bounded
    * Monitor on each between cycles (the live wake), and the listener's nudge is the backstop.
    * `files` are the paths as written; `entries` pair each with the heartbeat.d inputs that read
@@ -279,6 +283,7 @@ export function validateSettings(raw: unknown): string[] {
     "runtime",
     "streams",
     "repo_sync",
+    "repo_sync_paths",
     "wake",
     "host",
     ...OLD_TOP_KEYS,
@@ -302,8 +307,12 @@ export function validateSettings(raw: unknown): string[] {
   posInt(raw, "lock_max_minutes", "");
   // what only the log files needed is named with the command that removes it
   problems.push(...oldSettingProblems(raw));
-  if (raw.repo_sync !== undefined && raw.repo_sync !== "pull" && raw.repo_sync !== "never" && raw.repo_sync !== "pull-on-clean" && raw.repo_sync !== "never-pull") {
-    problems.push(`repo_sync must be pull or never (got ${JSON.stringify(raw.repo_sync)})`);
+  if (raw.repo_sync !== undefined && raw.repo_sync !== "pull" && raw.repo_sync !== "sync" && raw.repo_sync !== "never" && raw.repo_sync !== "pull-on-clean" && raw.repo_sync !== "never-pull") {
+    problems.push(`repo_sync must be pull, sync or never (got ${JSON.stringify(raw.repo_sync)})`);
+  }
+  if (raw.repo_sync_paths !== undefined) {
+    if (!Array.isArray(raw.repo_sync_paths)) problems.push("repo_sync_paths must be a list of repo-relative path prefixes");
+    else raw.repo_sync_paths.forEach((p, i) => problems.push(...repoDirProblems(p, `repo_sync_paths[${i}]`)));
   }
 
   const loop = obj(raw, "loop", "", false);
@@ -600,7 +609,8 @@ export function withDefaults(raw: Json, root?: string): Settings {
     liveness,
     runtime: { adapter: "herdr", agent: rt.agent as string },
     streams,
-    repo_sync: raw.repo_sync === "never" ? "never" : "pull",
+    repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : "pull",
+    repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
     check: { full_minutes: isObj(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
     sleep: isObj(raw.sleep)
