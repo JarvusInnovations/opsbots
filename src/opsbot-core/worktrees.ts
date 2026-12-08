@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { git, gitPath, run } from "./repo.js";
+import { staleSheetPaths } from "./sync.js";
 
 export interface Worktree {
   /** Absolute path. */
@@ -101,7 +102,13 @@ export function listWorktrees(root: string, now: number): Worktree[] {
     if (branch && def && !main) merged = git(root, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, def]).code === 0;
     const gone = branch ? (track.get(branch) ?? "").includes("gone") : false;
     let dirty: number | null = null;
-    if (!missing) {
+    if (!missing && main) {
+      // the checkout's records gitsheets wrote leave the index behind HEAD; that is not a person's
+      // edit (sync.ts, gitsheets' stale index), so it is not counted
+      const s = git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"]);
+      const stale = new Set(s.code === 0 ? staleSheetPaths(path) : []);
+      dirty = s.code === 0 ? s.stdout.split("\0").filter((l) => l.length > 3 && !stale.has(l.slice(3))).length : null;
+    } else if (!missing) {
       const s = git(path, ["status", "--porcelain", "--untracked-files=normal"]);
       dirty = s.code === 0 ? count(s.stdout) : null;
     }

@@ -13,7 +13,8 @@
  * `repo_sync_paths`; anything else leaves the checkout as it was and is one item, said once per
  * remote head.
  */
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { git, gitPath, nowIso, pushCommits, run } from "./repo.js";
 import { sheetConfig } from "./record.js";
 import type { Settings } from "./settings.js";
@@ -47,6 +48,7 @@ export function repoSync(root: string): SyncResult {
     if (/couldn't find remote ref/i.test(f.stderr)) return none;
     return { ...none, why: `fetch failed: ${err.slice(0, 120)}` };
   }
+  resetStaleSheetPaths(root);
   const head = git(root, ["rev-parse", "HEAD"]).stdout.trim();
   const theirs = git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim();
   if (!head || !theirs || head === theirs) return none;
@@ -74,6 +76,137 @@ export function repoSync(root: string): SyncResult {
     item: { key: `repo-sync:${theirs}`, at: nowIso(), conv: "repo", kind: "repo-sync", from: "opsbot-core", text },
     why: null,
   };
+}
+
+// ------------------------------------------------------------------ gitsheets' stale index
+
+/**
+ * gitsheets-axi writes a record as a commit through git plumbing and leaves the checkout's index
+ * and working tree as they were. `git status` then shows each record it wrote as a staged change
+ * that would undo it: the old content, the file it removed, or no file where it added one. `pull`
+ * and `sync` would read that as a person's uncommitted work and never move again.
+ *
+ * The safe rule. A path is stale, and is put back to HEAD, only when all of these hold:
+ *   - it is under the `root` of a sheet configured at HEAD (`.gitsheets/*.toml`; a sheet with no
+ *     root, or the repo itself, adds nothing);
+ *   - it has no conflict entry in the index;
+ *   - the index and the working tree hold the same thing: the same blob, or neither has the file
+ *     (an index entry with a different file, a missing file or an untracked one is a person's);
+ *   - that thing differs from HEAD, and equals what the path held at some commit in HEAD's
+ *     first-parent history (within its last STALE_HISTORY changes), "absent" counting as a state.
+ * Anything else under a sheet root is left alone and stays dirty. What is put back is a state git
+ * already has in a commit, so nothing that exists only in the working tree is ever discarded.
+ */
+const STALE_HISTORY = 200;
+const ABSENT = "absent";
+
+const lit = (p: string) => `:(literal)${p}`;
+
+/** The `root` of every sheet configured at HEAD (`.gitsheets/*.toml`), as clean prefixes. */
+export function sheetRoots(root: string): string[] {
+  const ls = git(root, ["ls-tree", "-z", "--name-only", "HEAD", "--", ".gitsheets/"]);
+  if (ls.code !== 0) return [];
+  const out: string[] = [];
+  for (const f of ls.stdout.split("\0").filter((x) => x.endsWith(".toml"))) {
+    const cfg = git(root, ["show", `HEAD:${f}`]);
+    const r = cfg.code === 0 ? sheetRoot(cfg.stdout) : null;
+    const c = r === null ? "" : cleanPrefix(r);
+    if (c && !c.split("/").includes("..")) out.push(c);
+  }
+  return [...new Set(out)];
+}
+
+/** The blob at HEAD, or ABSENT. */
+function headBlob(root: string, path: string): string {
+  const r = git(root, ["ls-tree", "-z", "HEAD", "--", lit(path)]);
+  const entry = r.stdout.split("\0").find((l) => l.endsWith(`\t${path}`));
+  const m = entry?.match(/^\d+ blob ([0-9a-f]+)\t/);
+  return m ? m[1]! : ABSENT;
+}
+
+/** The index's blob, ABSENT, or null when it holds a conflict or something not a plain blob. */
+function indexBlob(root: string, path: string): string | null {
+  const entries = git(root, ["ls-files", "-s", "-z", "--", lit(path)]).stdout.split("\0").filter((l) => l.endsWith(`\t${path}`));
+  if (entries.length === 0) return ABSENT;
+  if (entries.length > 1) return null;
+  const m = entries[0]!.match(/^(100644|100755) ([0-9a-f]+) 0\t/);
+  return m ? m[2]! : null;
+}
+
+/** The working tree file's blob (git's filters applied), ABSENT, or null when not a plain file. */
+function treeBlob(root: string, path: string): string | null {
+  let st;
+  try {
+    st = lstatSync(join(root, path));
+  } catch {
+    return ABSENT;
+  }
+  if (!st.isFile()) return null;
+  const h = git(root, ["hash-object", `--path=${path}`, "--", path]);
+  return h.code === 0 ? h.stdout.trim() : null;
+}
+
+/** Every state the path held in HEAD's first-parent history, within its last STALE_HISTORY changes. */
+function pastStates(root: string, path: string): Set<string> {
+  const r = git(root, ["log", "--first-parent", "--no-renames", "--raw", "--no-abbrev", "--format=", "-n", String(STALE_HISTORY), "HEAD", "--", lit(path)]);
+  const out = new Set<string>();
+  for (const line of r.stdout.split("\n")) {
+    const m = line.match(/^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) /);
+    if (!m) continue;
+    for (const b of [m[1]!, m[2]!]) out.add(/^0+$/.test(b) ? ABSENT : b);
+  }
+  return out;
+}
+
+/**
+ * The paths under a sheet root whose index and working tree hold an earlier committed state of
+ * that path that HEAD has moved past (the rule above). Reads only.
+ */
+export function staleSheetPaths(root: string, roots: string[] = sheetRoots(root)): string[] {
+  if (roots.length === 0) return [];
+  const st = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames", "--", ...roots.map(lit)]);
+  if (st.code !== 0) return [];
+  const paths = [...new Set(st.stdout.split("\0").filter((l) => l.length > 3).map((l) => l.slice(3)))];
+  const out: string[] = [];
+  for (const p of paths) {
+    if (!under(p, roots)) continue;
+    const idx = indexBlob(root, p);
+    if (idx === null || treeBlob(root, p) !== idx) continue;
+    if (idx === headBlob(root, p)) continue;
+    if (pastStates(root, p).has(idx)) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Put every stale path (staleSheetPaths) back to HEAD in the index and the working tree: a file
+ * HEAD has is written from HEAD, one it lacks is removed (and directories it leaves empty, below
+ * the sheet root). Returns the paths put back.
+ */
+export function resetStaleSheetPaths(root: string): string[] {
+  const roots = sheetRoots(root);
+  const stale = staleSheetPaths(root, roots);
+  if (stale.length === 0) return [];
+  if (git(root, ["reset", "-q", "HEAD", "--", ...stale.map(lit)]).code !== 0) return [];
+  const present = stale.filter((p) => headBlob(root, p) !== ABSENT);
+  if (present.length && git(root, ["checkout-index", "-f", "-q", "--", ...present]).code !== 0) return [];
+  for (const p of stale.filter((x) => !present.includes(x))) {
+    try {
+      unlinkSync(join(root, p));
+    } catch {
+      // already gone
+    }
+    const top = roots.find((r) => under(p, [r]))!;
+    for (let d = dirname(p); d !== top && d !== "." && d.startsWith(`${top}/`); d = dirname(d)) {
+      try {
+        if (readdirSync(join(root, d)).length) break;
+        rmdirSync(join(root, d));
+      } catch {
+        break;
+      }
+    }
+  }
+  return stale;
 }
 
 // ------------------------------------------------------------------ repo_sync: sync
@@ -204,6 +337,7 @@ export function repoSyncPush(root: string, prefixes: string[]): SyncResult {
     const ahead = unpushedCount(root);
     return { ...none, why: f.why, push: ahead ? { ok: false, why: f.why } : null };
   }
+  resetStaleSheetPaths(root);
   const head = git(root, ["rev-parse", "HEAD"]).stdout.trim();
   const theirs = git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim();
   if (!head || !theirs || head === theirs) return none;

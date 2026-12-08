@@ -472,7 +472,8 @@ deleted there reads as gone; a failed fetch is a note, and the last fetch is use
 - every worktree of the checkout, the checkout itself first: its path, its branch, its state
   (`checkout`, `missing` when the directory is gone, `merged` when the branch is an ancestor of
   the default branch, `gone` when its upstream was deleted from origin, else `open`), the files
-  with uncommitted changes (untracked ones included), the commits on its branch that no remote
+  with uncommitted changes (untracked ones included; for the checkout itself, not the paths
+  gitsheets left behind `HEAD`, as *The checkout and its remote* defines them), the commits on its branch that no remote
   branch and the default branch have, its lock (the reason, and when the reason names a pid,
   whether that process is still running), its age (since it was added), and whether `--prune`
   would remove it or why not. The default branch is `origin/HEAD`, else `origin/main`,
@@ -755,6 +756,29 @@ them. Each bot moving to the log branch had to write the same hook to push them.
     allowlist. A rebase that stops on a conflict is aborted at once.
   A detached checkout, no `origin`, or a branch origin does not have is left alone, as with
   `pull`.
+- **What gitsheets leaves in the index.** `gitsheets-axi` commits a record through git plumbing
+  and leaves the checkout's index and working tree as they were, so `git status` shows each
+  record it wrote as a staged change that would undo it: the old content, the file it removed,
+  or no file where it added one. Unhandled, a bot that writes records and then meets a moved
+  origin is refused as dirty at every cycle. So `pull` and `sync`, once the fetch has
+  succeeded and before they judge the tree, put such paths back to `HEAD` in the index and the
+  working tree. A path is put back only when all of these hold:
+  - it is under the `root` of a sheet configured at `HEAD` (every `.gitsheets/*.toml`, not
+    only the recalled ones; a sheet with no root, or the repo itself as root, adds nothing);
+  - the index has no conflict entry for it, and the index and the working tree hold the same
+    thing: the same content, or neither has the file;
+  - that differs from `HEAD`, and is what the path held at a commit in `HEAD`'s first-parent
+    history, within the path's last 200 changes, where "no file" counts as a state.
+
+  A file `HEAD` has is written from `HEAD`; one it lacks is removed, with any directory that
+  leaves empty below the sheet root. Anything else under a sheet root (a file edited and not
+  staged, content no commit has, an untracked file where the index has none) is a person's
+  and still counts as dirty, reported as before. What is put back is always a state a commit
+  holds, so nothing that exists only in the working tree is lost. One case cannot be told
+  apart from what gitsheets leaves: a record a recent commit created, removed by hand with
+  `git rm` and not committed, comes back; the removal is made again through gitsheets or
+  committed. The memory commit names its files (`git commit --only`), so the stale entries
+  never reach it.
 - **A refusal changes nothing.** A commit outside the allowlist, a dirty tree, a merge commit,
   or a rebase that could not apply leaves the branch, the index and the working tree as they
   were, and is one heartbeat item for a person naming both commits and why, keyed
@@ -773,7 +797,8 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   push.
 - **What a bridge hook did.** A bot that wrote its own `cycle.d/` hook to push its program
   branch deletes it and sets `"repo_sync": "sync"` (and `repo_sync_paths` when its records live
-  outside the recalled sheets' roots).
+  outside the recalled sheets' roots). A bot that wrote its own hook to reset the index after
+  gitsheets' writes deletes that too.
 
 `pull` and `never` are unchanged.
 
