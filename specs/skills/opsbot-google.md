@@ -143,7 +143,8 @@ output that cannot be parsed, fails the input with gws-axi's own error line; it 
 | `cap` | items one check prints, per reader | `50` |
 | `max_lookups` | header reads per check to recover a sender gws-axi cut at 40 characters | `15` |
 | `max_threads` | threads one search may page through before the window is narrowed | `1000` |
-| `own_send_log` | a JSONL file (repo path, absolute, or `~/`) whose lines' `sent_id` are the bot's own sends | unset |
+| `own_send_log` | the bot's own sends: a JSONL file (repo path, absolute, or `~/`), or `"ledger:<name>"`, a ledger on the log branch read with `opsbot-core log read ledgers/<name>` from a day before the window (`OPSBOT_CORE` names the core). A ledger that cannot be read is a warning on stderr, and every message is then confirmed with Gmail | unset |
+| `own_send_field` | the field of each line or record that holds the message id | `sent_id` |
 
 No default names an address. A setting that is wrong fails both inputs with the reason.
 

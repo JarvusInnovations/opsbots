@@ -556,7 +556,7 @@ export function logMigrate(args: string[]): Record<string, unknown> {
   const cli = cliInvocation();
   const why = oldSetup(root);
   if (!why) {
-    return { migrate: "nothing to migrate · this checkout has none of the old log files' settings; the log is written to its branch" };
+    return { migrate: "nothing to migrate · this checkout has none of the old log files or their settings; the log is written to its branch" };
   }
   const headText = showHead(root, "opsbot.json");
   if (headText === null) throw new AxiError("opsbot.json is not committed in this checkout", "CANNOT_RUN");

@@ -12,8 +12,8 @@
 //    cc?, subject, thread, message, messages, attachments, sent: true, own, text, gate_word_void}
 //
 // Confirmed sent: a thread read shows live and trashed drafts too, from the account like a send.
-// A message counts only when its id is in the bot's own send log (own_send_log, JSONL with
-// sent_id; own: true), or its Message-ID header finds it under `in:sent rfc822msgid:<id>` in the
+// A message counts only when its id is in the bot's own send log (own_send_log: a JSONL file or
+// ledger:<name> on the log branch, the id in own_send_field, default sent_id; own: true), or its Message-ID header finds it under `in:sent rfc822msgid:<id>` in the
 // same thread. A message not confirmed is skipped and counted on stderr; a failed confirming call
 // fails the input. privacy "domain": to and cc as domains, no body; "full": the addresses and the
 // first 200 characters of what was written, quoted history cut.

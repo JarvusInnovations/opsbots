@@ -63,6 +63,30 @@ describe("infra", () => {
     expect(readdirSync(unitDir(bot))).toHaveLength(0);
   });
 
+  test("a drop-in directory and other files beside the units are never swept, removed or listed", () => {
+    bot = makeBot({ points: ["heartbeat.d"] });
+    fakeSystemctl(bot);
+    const dir = unitDir(bot);
+    const dropIn = join(dir, "opsbot-testbot-.service.d");
+    mkdirSync(dropIn, { recursive: true });
+    writeFileSync(join(dropIn, "override.conf"), "[Service]\nEnvironment=EXAMPLE=1\n");
+    writeFileSync(join(dir, "opsbot-testbot-notes.txt"), "a person's note\n");
+    // a unit the kit rendered once and no longer wants is still swept
+    writeFileSync(join(dir, "opsbot-testbot-monitor-old.service"), "[Service]\n");
+    const r = cli(bot, ["infra", "install"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("removed 1 no longer wanted");
+    expect(existsSync(join(dir, "opsbot-testbot-monitor-old.service"))).toBe(false);
+    expect(readFileSync(join(dropIn, "override.conf"), "utf8")).toContain("EXAMPLE=1");
+    expect(existsSync(join(dir, "opsbot-testbot-notes.txt"))).toBe(true);
+    const st = cli(bot, ["infra", "status"]);
+    expect(st.out).not.toContain(".service.d");
+    expect(st.out).not.toContain("notes.txt");
+    const un = cli(bot, ["infra", "uninstall"]);
+    expect(un.code).toBe(0);
+    expect(readdirSync(dir).sort()).toEqual(["opsbot-testbot-.service.d", "opsbot-testbot-notes.txt"]);
+  });
+
   test("a monitor whose interval cannot be read is refused by name", () => {
     bot = makeBot({ points: ["heartbeat.d"] });
     mkdirSync(join(bot.root, "opsbot.d", "monitor.d"), { recursive: true });

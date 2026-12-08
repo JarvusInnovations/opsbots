@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "1b83438" : "dev";
+    VERSION = true ? "eafb060" : "dev";
   }
 });
 
@@ -2271,11 +2271,10 @@ function oldSetup(root, settingsAtHead) {
     try {
       const v = JSON.parse(text);
       if (v && typeof v === "object" && v[OLD_PATHS_KEY] !== void 0) return `opsbot.json sets ${OLD_PATHS_KEY}`;
-      if (v && typeof v === "object" && v.log && typeof v.log === "object" && typeof v.log.branch === "string" && v.log.branch) return null;
     } catch {
     }
   }
-  const r = git(root, ["ls-tree", "--name-only", "HEAD", "--", ...OLD_KIT_FILES]);
+  const r = git(root, ["ls-tree", "--name-only", "HEAD", "--", ...OLD_TRACKED]);
   const tracked = r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter(Boolean) : [];
   return tracked.length ? `${tracked.join(", ")} ${tracked.length === 1 ? "is" : "are"} tracked` : null;
 }
@@ -2294,7 +2293,7 @@ function oldSettingProblems(raw) {
   }
   return out;
 }
-var OLD_CYCLE_LOG, OLD_OUTAGES, OLD_SEEN, OLD_WATERMARK, OLD_KIT_FILES, OLD_RUNS_DIR, OLD_POST_LOGS, OLD_PATHS_KEY, OLD_TOP_KEYS;
+var OLD_CYCLE_LOG, OLD_OUTAGES, OLD_SEEN, OLD_WATERMARK, OLD_KIT_FILES, OLD_RUNS_DIR, OLD_POST_LOGS, OLD_PATHS_KEY, OLD_TOP_KEYS, OLD_TRACKED;
 var init_legacy = __esm({
   "src/opsbot-core/legacy.ts"() {
     "use strict";
@@ -2309,6 +2308,7 @@ var init_legacy = __esm({
     OLD_POST_LOGS = { slack: "logs/slack-posts.jsonl", whatsapp: "logs/whatsapp-posts.jsonl" };
     OLD_PATHS_KEY = "commit_paths";
     OLD_TOP_KEYS = [OLD_PATHS_KEY];
+    OLD_TRACKED = [...OLD_KIT_FILES, ...Object.values(OLD_POST_LOGS)];
   }
 });
 
@@ -9846,12 +9846,13 @@ function lastMonitorCall(evs, match) {
 function sessionLogSection(path, opts = {}) {
   const evs = readEvents(path);
   if (evs.length === 0) return null;
-  const from = Math.max(0, lastCompaction(evs));
-  const scope = from > 0 ? "since the last compaction" : "this session";
+  const compacted = lastCompaction(evs);
+  const start = compacted >= 0 ? compacted + 1 : 0;
+  const scope = compacted >= 0 ? "since the last compaction" : "this session";
   const forms = loopPromptForms(opts.loopPrompt ?? "");
-  const human = humanMessages2(evs, from + 1).filter((h) => !forms.some((f) => h.text.trim().startsWith(f)));
-  const calls = toolCalls2(evs, opts.calls ?? 12, from + 1);
-  const said = assistantStatements(evs, opts.statements ?? 3, from + 1);
+  const human = humanMessages2(evs, start).filter((h) => !forms.some((f) => h.text.trim().startsWith(f)));
+  const calls = toolCalls2(evs, opts.calls ?? 12, start);
+  const said = assistantStatements(evs, opts.statements ?? 3, start);
   const pm = opts.perMessage ?? 700;
   const lines = [];
   lines.push(`From your own session log (${scope}; ${path}). Three layers, different standing:`);
@@ -12528,7 +12529,7 @@ function systemctl(args) {
 function installed(s) {
   const dir = unitDir();
   if (!existsSync18(dir)) return [];
-  return readdirSync6(dir).filter((f) => f.startsWith(prefix(s))).sort();
+  return readdirSync6(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
 }
 function infraCommand(args) {
   const [sub, ...rest] = args;
@@ -12619,7 +12620,7 @@ function infraCommand(args) {
     ]
   };
 }
-var INFRA_USAGE, SPAN_RE;
+var INFRA_USAGE, SPAN_RE, UNIT_SUFFIXES;
 var init_infra = __esm({
   "src/opsbot-core/commands/infra.ts"() {
     "use strict";
@@ -12632,6 +12633,7 @@ var init_infra = __esm({
     init_sleep();
     INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
     SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
+    UNIT_SUFFIXES = [".service", ".timer"];
   }
 });
 
@@ -14358,7 +14360,7 @@ function logMigrate(args) {
   const cli = cliInvocation();
   const why = oldSetup(root);
   if (!why) {
-    return { migrate: "nothing to migrate \xB7 this checkout has none of the old log files' settings; the log is written to its branch" };
+    return { migrate: "nothing to migrate \xB7 this checkout has none of the old log files or their settings; the log is written to its branch" };
   }
   const headText = showHead(root, "opsbot.json");
   if (headText === null) throw new AxiError("opsbot.json is not committed in this checkout", "CANNOT_RUN");
