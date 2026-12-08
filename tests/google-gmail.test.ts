@@ -331,6 +331,60 @@ describe("heartbeat.d/11-gmail-sent", () => {
     expect(b.calls().some((c) => c[2] === hex(7) && c.includes("--headers"))).toBe(false);
   });
 
+  /** A stand-in core that answers `log read ledgers/<name> --json-out=<f>` from $CORE_ROWS and logs its argv. */
+  function standInCore(b: Bot, rows: unknown[] | null): { env: Record<string, string>; calls: () => string[][] } {
+    const bin = join(b.stub, "opsbot-core");
+    const log = join(b.stub, "core-calls");
+    writeFileSync(join(b.stub, "core-rows.json"), JSON.stringify(rows));
+    writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const rows = JSON.parse(fs.readFileSync(${JSON.stringify(join(b.stub, "core-rows.json"))}, "utf8"));
+if (rows === null) { console.log("error: the log branch opsbot/log cannot be read"); process.exit(1); }
+const out = args.find((a) => a.startsWith("--json-out="));
+fs.writeFileSync(out.slice(11), JSON.stringify(rows));
+`);
+    chmodSync(bin, 0o755);
+    return { env: { OPSBOT_CORE: bin }, calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []) };
+  }
+
+  test("own: a ledger on the log branch as the send log, read through the core, with the default and a named id field", () => {
+    const b = bot({ own_send_log: "ledger:sent" });
+    b.mail(sentMail());
+    const core = standInCore(b, [{ ledger: "sent", at: iso(-20), sent_id: hex(7) }, { ledger: "sent", at: iso(-30), other: hex(6) }]);
+    const r = b.run(SENT, { OPSBOT_SINCE: iso(-90), ...core.env });
+    expect(r.code).toBe(0);
+    expect(r.items.map((i) => [i.message, i.own])).toEqual([[hex(2), false], [hex(6), false], [hex(7), true]]);
+    expect(b.calls().some((c) => c[2] === hex(7) && c.includes("--headers"))).toBe(false);
+    const call = core.calls()[0]!;
+    expect(call.slice(0, 4)).toEqual(["log", "read", "ledgers/sent", "--since"]);
+    // a day before the window (OPSBOT_SINCE less the 30-minute lookback)
+    expect(call[4]).toBe(new Date(T0 - 120 * 60000 - 24 * 3600e3).toISOString().replace(/\.\d{3}Z$/, "Z"));
+
+    const named = bot({ own_send_log: "ledger:sent", own_send_field: "other" });
+    named.mail(sentMail());
+    const core2 = standInCore(named, [{ ledger: "sent", at: iso(-30), other: hex(6) }]);
+    expect(named.run(SENT, { OPSBOT_SINCE: iso(-90), ...core2.env }).items.map((i) => [i.message, i.own])).toEqual([[hex(2), false], [hex(6), true], [hex(7), false]]);
+  });
+
+  test("a send-log ledger that cannot be read is a warning, and every message is confirmed with Gmail", () => {
+    const b = bot({ own_send_log: "ledger:sent" });
+    b.mail(sentMail());
+    const core = standInCore(b, null);
+    const r = b.run(SENT, { OPSBOT_SINCE: iso(-90), ...core.env });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("the send log ledger sent cannot be read (the log branch opsbot/log cannot be read)");
+    expect(r.items.map((i) => [i.message, i.own])).toEqual([[hex(2), false], [hex(6), false], [hex(7), false]]);
+    expect(b.calls().some((c) => c[2] === hex(7) && c.includes("--headers"))).toBe(true);
+  });
+
+  test("own_send_log and own_send_field are checked", () => {
+    expect(L.settings({ streams: { gmail: { enabled: true, accounts: [{ account: ACCT }], own_send_log: "ledger:Bad Name" } } }).problems.join(" ")).toContain("a ledger name is lower-case");
+    expect(L.settings({ streams: { gmail: { enabled: true, accounts: [{ account: ACCT }], own_send_field: "two words" } } }).problems.join(" ")).toContain("own_send_field is a field name");
+    expect(L.settings({ streams: { gmail: { enabled: true, accounts: [{ account: ACCT }], own_send_log: "ledger:sent" } } }).problems).toEqual([]);
+  });
+
   test("a Message-ID found under in:sent in another thread does not confirm", () => {
     const b = bot();
     const m = sentMail();

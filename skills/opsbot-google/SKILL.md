@@ -148,7 +148,8 @@ peek is the same read. Settings:
 | `cap` | items one check prints, per reader | `50` |
 | `max_lookups` | header reads per check for a sender gws-axi cut at 40 characters | `15` |
 | `max_threads` | threads one search pages through before the window is narrowed | `1000` |
-| `own_send_log` | JSONL of the bot's own sends; each line's `sent_id` is a message id | unset |
+| `own_send_log` | the bot's own sends: a JSONL file, or `"ledger:<name>"` for a ledger on the log branch (read with `opsbot-core log read`); an unreadable ledger is a warning and every message is confirmed with Gmail | unset |
+| `own_send_field` | the field holding the message id, in a line or a ledger record | `sent_id` |
 
 **`10-gmail-inbox`** prints one item per thread touched since the window opened:
 
