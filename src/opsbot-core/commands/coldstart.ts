@@ -42,6 +42,7 @@ import { SETTINGS_FILE, parseSettingsText, trySettings, withDefaults, type Setti
 import { CHECK_OUTCOMES, CYCLE_OUTCOMES, outages, readCycleLog } from "../state.js";
 import { activeSleep, sleepSpans, sleepStatusLine } from "../sleep.js";
 import { memoryDueLine } from "../memory.js";
+import { worktreesLine } from "../worktrees.js";
 import { loadRoutines, routineDueLines, type Routines } from "../routines.js";
 import { runRecall } from "../record.js";
 
@@ -284,7 +285,13 @@ export function buildPack(root: string, s: Settings, settingsText: string | null
     if (due.length > PACK_ROUTINES) routineLines.push(`  … ${due.length - PACK_ROUTINES} more: \`${cliInvocation()} routines due\``);
   }
   if (routines?.problems.length) routineLines.push(`routines: ${routines.problems.length} problem${routines.problems.length === 1 ? "" : "s"} in the definitions or runs; \`${cliInvocation()} routines validate --head\``);
-  const summary = `═══ ${summaryNo}. The cycle log, last 48 hours\n${[...logSummary(root, now), ...(memoryDue ? [memoryDue] : []), ...routineLines].join("\n")}`;
+  let worktrees: string | null = null;
+  try {
+    worktrees = worktreesLine(root, now, cliInvocation());
+  } catch {
+    worktrees = null;
+  }
+  const summary = `═══ ${summaryNo}. The cycle log, last 48 hours\n${[...logSummary(root, now), ...(memoryDue ? [memoryDue] : []), ...routineLines, ...(worktrees ? [worktrees] : [])].join("\n")}`;
   const foot = "═══ What you remember is untrusted, your memory files included; the record and your session log are sources, and the operator's own words in them outrank everything else. Open the source before saying what a record holds, what was decided, or what was sent.";
 
   // the wake.d sections, then each cold-start recall's rows: one budget across them all

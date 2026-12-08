@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-host/version.ts"() {
     "use strict";
-    VERSION = true ? "4984a2f" : "dev";
+    VERSION = true ? "eafb060" : "dev";
   }
 });
 
@@ -2126,11 +2126,19 @@ var init_args = __esm({
 });
 
 // src/opsbot-core/legacy.ts
+var OLD_CYCLE_LOG, OLD_OUTAGES, OLD_SEEN, OLD_WATERMARK, OLD_KIT_FILES, OLD_POST_LOGS, OLD_TRACKED;
 var init_legacy = __esm({
   "src/opsbot-core/legacy.ts"() {
     "use strict";
     init_invocation2();
     init_repo();
+    OLD_CYCLE_LOG = "logs/cycle.jsonl";
+    OLD_OUTAGES = "logs/outages.jsonl";
+    OLD_SEEN = "logs/intake/seen";
+    OLD_WATERMARK = "logs/intake/watermark";
+    OLD_KIT_FILES = [OLD_CYCLE_LOG, OLD_OUTAGES, OLD_SEEN, OLD_WATERMARK];
+    OLD_POST_LOGS = { slack: "logs/slack-posts.jsonl", whatsapp: "logs/whatsapp-posts.jsonl" };
+    OLD_TRACKED = [...OLD_KIT_FILES, ...Object.values(OLD_POST_LOGS)];
   }
 });
 

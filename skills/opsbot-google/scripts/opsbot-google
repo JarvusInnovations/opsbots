@@ -218,7 +218,8 @@ grant there; they never send, draft, label, archive or delete. Each account take
 query (in:inbox), spam (false), sent (false), sent_query (in:sent), exclude_query and privacy.
 Other optional keys under streams.gmail: lookback_minutes (30), cap (50), max_lookups (15),
 max_threads (1000), privacy ("domain"; "full" shows addresses and a snippet), query, sent_query,
-exclude_query, own_send_log (a JSONL of the bot's own sends, by sent_id). No default names an
+exclude_query, own_send_log (the bot's own sends: a JSONL file, or ledger:<name> on the log branch)
+and own_send_field (the id field, sent_id). No default names an
 address.
 EOF
   fi

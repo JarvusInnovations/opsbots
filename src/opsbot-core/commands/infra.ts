@@ -125,11 +125,18 @@ function systemctl(args: string[]): { ok: boolean; out: string } {
   return { ok: r.code === 0, out: (r.stdout + r.stderr).trim() };
 }
 
+/** The suffixes of the unit files the kit renders. */
+const UNIT_SUFFIXES = [".service", ".timer"];
+
+/** The bot's unit files in the user unit directory: only regular files named
+ * `opsbot-<bot>-*.service` or `*.timer`, the kind `install` could have written. A drop-in directory
+ * (`opsbot-<bot>-.service.d/`) or anything else a person put there is never the kit's to remove. */
 function installed(s: Settings): string[] {
   const dir = unitDir();
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.startsWith(prefix(s)))
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x)))
+    .map((e) => e.name)
     .sort();
 }
 

@@ -30,7 +30,7 @@ the CLI is not on PATH.
    the next wake for those seconds and stop. A checkout still set up for the old log files
    is refused, exit 2, naming `log migrate` (see *Moving a bot to the log branch*). Otherwise
    it takes the lock, fast-forwards a clean checkout that is behind its remote
-   (`repo_sync`), records an outage if the last one was abandoned or the loop was stopped,
+   (`repo_sync`; with `sync` it also pushes the bot's own commits), records an outage if the last one was abandoned or the loop was stopped,
    runs `opsbot.d/cycle.d/begin/`, and runs the check. A wake from a wake file that names its inputs runs a **fast check**
    (see *A fast cycle* below); `cycle begin --full` forces the full one.
    - **Exit 0, nothing new.** One line ending `next <seconds> <reason>`. The check already
@@ -173,12 +173,30 @@ never sleeps and nothing below about sleep applies. It is a trial setting: it ha
 test bot, not yet for a week on a working one, so turn it on for one bot and read its log
 before relying on it.
 
-`repo_sync` (optional) is `pull` (the default) or `never`. With `pull`, each full cycle's
+`repo_sync` (optional) is `pull` (the default), `sync` or `never`. With `pull`, each full cycle's
 `cycle begin` fetches the checkout's branch and fast-forwards it when the working tree is
 clean and the branch is behind, so a bot needs no repo-sync hook of its own. A checkout that
 cannot fast-forward (uncommitted changes, a person's unpushed commit, a diverged branch) is one
 heartbeat item naming both commits, said once per remote head, and the cycle goes on with the
 program it has. A fast cycle leaves it for the next full one.
+
+`sync` does all of that and also pushes the bot's own commits on the program branch: the
+records it writes through gitsheets and its memory files, which nothing else pushes since the
+log moved to its own branch. It runs at every full `cycle begin` and at `cycle end` (only when
+there is something to push), and a quiet cycle that stops at `cycle begin` pushes there. Only
+the checkout ahead: a plain push. Both moved: it rebases the checkout's own commits onto origin
+and pushes, never forced, only when no tracked file has uncommitted changes, none of them is a
+merge, and every one changes only paths under `repo_sync_paths`. Anything else (a commit
+outside the list, a dirty tree, a rebase conflict, aborted at once) changes nothing and is one
+item for a person, said again only when origin moves. The closing line says `records pushed`
+or `records not pushed: <why>` when there was something to push.
+
+`repo_sync_paths` (optional) is a list of repo-relative path prefixes. Unset, it is
+`memory.dir` (unless memory is off) plus the `root` of each sheet a `record.recall` entry
+names, read from `.gitsheets/<sheet>.toml` at `HEAD`; a sheet with no root, or the repo itself
+as its root, adds nothing. Set it when the bot writes records to a sheet no recall names. A bot
+that wrote its own hook to push its program branch deletes that hook and sets
+`"repo_sync": "sync"`.
 
 `log` (optional) is `{branch, ledgers, state}`. The loop's own log is written to its own
 branch, `log.branch` (default `"opsbot/log"`), through `gitsheets-axi` (2.15.0 or later), and
@@ -225,6 +243,7 @@ under `16-references.md`.
 | `.git/opsbot-cycle.lock` | the writer lock `{pid, session, started}`, never committed |
 | `memory/` (`memory.dir`) | the session's auto memory: `MEMORY.md` and one file per memory; committed with the cycles |
 | `.git/opsbot-memory-review.json` | the snapshot a memory review diffs against; never committed |
+| `.git/opsbot-worktrees-looked` | the day `cycle end` last looked for stale worktrees and stray processes; never committed |
 | `routines/` (`routines.dir`) | the routine definitions, one markdown file each; read at `HEAD`; changed only through review |
 | `.git/opsbot-sleep` | while going down, asleep, or woken and not yet answered; removed by `cycle begin`; never committed. The log gets `sleep` and `wake` lines, and its readers treat the span between them as intended silence |
 
@@ -277,7 +296,7 @@ goes in a sheet with a recall (`14-record.md`), that every issue and pull reques
 about is a link in the form `TAG#123` or `TAG PR#123` (`16-references.md`, followed by the bot's
 tags from `references.repos` when it has any), when a mention is worth a person's attention and
 how to make one that notifies (`18-attention.md`), the delegation rubric (`20-delegation.md`: which model class earns which work, and what the
-loop keeps for itself), how to read the digest (`30-digest.md`), where scratch files go
+loop keeps for itself), where a builder's worktree goes and who removes it, and that no process outlives its work (`22-worktrees.md`), how to read the digest (`30-digest.md`), where scratch files go
 (`40-scratch.md`), how routines work (`45-routines.md`, only when the bot has a routine
 definition) and what memory files are for (`50-memory.md`, only while auto memory is on). They update with `npx skills update`, so no bot copies them into
 its CLAUDE.md.
@@ -293,6 +312,21 @@ directory, so the gate's required read needs no permission beyond the checkout. 
 flag left at the pack's earlier home, `~/.cache/<bot>/`, is honored once: a whole read of
 the old pack clears it, and the next `cold-start --write` removes it. The old pack file is
 left where it is; delete it by hand when you like. A bot's own `specs/persona.md` colors the style and never overrides it.
+
+## Worktrees and stray processes
+
+A builder you dispatch works in a git worktree under `.claude/worktrees/` in the checkout, one
+per pull request, named for its branch; you remove it in the cycle you learn its pull request
+merged or was abandoned, and a process it started does not outlive the work
+(`references/pack/22-worktrees.md` has the rules). `scripts/opsbot-core worktrees` fetches
+origin and lists every worktree (branch; `merged`, `gone`, `missing` or `open`; uncommitted
+files; commits on no remote branch; lock and whether its pid still runs; age), and every process
+of yours running from a worktree, from `.scratch/` or from a folder of the checkout that is gone (pid, parent,
+age, command). `--prune` removes only the worktrees that are merged or gone, clean, with nothing
+unpushed and not locked by a running process, and deletes their merged branches. It never stops
+a process: stop those yourself (`kill <pid>`), and put anything that must keep running in a
+`monitor.d/` unit. When anything is stale, `cycle end` says so in one `worktrees` line (it looks
+once a day) and the cold-start pack carries the same line.
 
 ## The console, and the record
 
@@ -410,9 +444,9 @@ record.** They live apart.
 
 ### The cycle
 
-- `scripts/opsbot-core cycle begin [--full] [--skip-hook <name>]...` — Refuse while another writer holds the checkout (exit 30, `wait · … · next <s>`); take the lock; record outages; run `cycle.d/begin/`; run the check. A wake from a wake file whose `wake.files` entry names its inputs (`{file, inputs}`) runs a fast check: only those inputs, the last full check's window, the watermark left alone, only `cycle.d/begin/` scripts named `*.fast`, and a `fast` field naming the inputs and when the next full check is due; a quiet deadline, a full check older than `check.full_minutes` (10; 0 turns fast checks off), a failed last check or `--full` runs the full check. Exit 0 nothing new (lock released), 10 new, 20 degraded (lock kept until `cycle end`). With `wake.files` set, a `wake` field says whether the live-wake monitor is armed and prints the call that arms it. With `loop.schedule: monitor`, on 0 and 30 the `wake` field holds the schedule monitor's state and the one Monitor call to make now. With `sleep` set, a nothing-new begin that finds the loop quiet for `after_minutes` prints a `sleep` field in place of `wake`: arm nothing, end the turn. A begin that finds `.git/opsbot-sleep` removes it and logs the wake. `--skip-hook <name>` (repeatable) runs the cycle without that `cycle.d/begin/` script, says so on the first line and records `skipped_hooks`; an unknown name exits 2. Each begin script's time rides the cycle's record (`hooks`); one over 60% of the script limit on three cycles in a row is a `hook-times` item.
+- `scripts/opsbot-core cycle begin [--full] [--skip-hook <name>]...` — Refuse while another writer holds the checkout (exit 30, `wait · … · next <s>`); take the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forward a clean checkout that is behind (one that cannot is a `repo-sync` item), and with `sync` push the checkout's own commits, rebased onto origin when both moved and every one stays under `repo_sync_paths` (else one item, nothing changed); record outages; run `cycle.d/begin/`; run the check. A wake from a wake file whose `wake.files` entry names its inputs (`{file, inputs}`) runs a fast check: only those inputs, the last full check's window, the watermark left alone, only `cycle.d/begin/` scripts named `*.fast`, and a `fast` field naming the inputs and when the next full check is due; a quiet deadline, a full check older than `check.full_minutes` (10; 0 turns fast checks off), a failed last check or `--full` runs the full check. Exit 0 nothing new (lock released), 10 new, 20 degraded (lock kept until `cycle end`). With `wake.files` set, a `wake` field says whether the live-wake monitor is armed and prints the call that arms it. With `loop.schedule: monitor`, on 0 and 30 the `wake` field holds the schedule monitor's state and the one Monitor call to make now. With `sleep` set, a nothing-new begin that finds the loop quiet for `after_minutes` prints a `sleep` field in place of `wake`: arm nothing, end the turn. A begin that finds `.git/opsbot-sleep` removes it and logs the wake. `--skip-hook <name>` (repeatable) runs the cycle without that `cycle.d/begin/` script, says so on the first line and records `skipped_hooks`; an unknown name exits 2. Each begin script's time rides the cycle's record (`hooks`); one over 60% of the script limit on three cycles in a row is a `hook-times` item.
 - `scripts/opsbot-core check [--no-commit]` — Run every `opsbot.d/heartbeat.d/` script and the core's `routines` input (one item per due routine occurrence), record seen keys, log, commit. With an `item` recall, a new item whose `from` or `conv` equals a row's `match` field carries those rows in a `recall` field. Exit 0 nothing new · 10 new (digest) · 20 degraded (failed inputs named) · 2 cannot run.
-- `scripts/opsbot-core cycle end --records N [--degraded] [--summary TEXT]` — Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release; print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle.
+- `scripts/opsbot-core cycle end --records N [--degraded] [--summary TEXT]` — Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (with `repo_sync: sync`, the checkout's own unpushed commits are synced as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle.
 - `scripts/opsbot-core check --peek` — Run every heartbeat script and the `routines` input as a check does (each script also gets `OPSBOT_PEEK=1`) and print the count of new items per input. Records, logs and commits nothing; the watermark and seen keys are untouched, so the next check sees the same items. Exit 0 · 10 · 20 · 2 as `check`.
 - `scripts/opsbot-core wake wait --until <epoch seconds>` — The schedule monitor's poller, run by the one `Monitor` call `cycle begin` and `cycle end` print and by nothing else. From the line counts the last check recorded, polls every 2 s; prints the new lines of any wake file (each prefixed with the file's basename, cut to 300 characters, at most 20) or `cycle due` when the time passes, and exits 0. Refuses a time more than 1800 s ahead (exit 2).
 - `scripts/opsbot-core wake backstop --key <key> --at <ISO time> [--grace <seconds>] --reason <text>` — The listeners' one wake routine, so no listener carries its own; a listener runs it detached, one at a time, and logs its line. Waits `--grace` (default 20 s) for a check begun after `--at` or the key seen on the log branch; waits out a cycle already running and looks again; skips the wait while the bot is asleep; then runs `nudge --now`, again every 10 s, until its outcome is `woke` or `cooldown`, a newer check begins, the key is seen, or 30 minutes pass. Prints one line, `backstop:` with `woken by monitor`, `nudged after <n>s`, `nudged after cycle`, `already woken`, `asleep: nudged` or `gave up`, and exits 0; its progress notes go to stderr. Exit 2 on a missing key, time or reason.
@@ -458,12 +492,13 @@ record.** They live apart.
 - `scripts/opsbot-core watchdog [--dry-run]` — When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps.
 - `scripts/opsbot-core nudge [--now [--reason TEXT]] [--dry-run]` — Re-issue `loop.prompt` to the named agent when the loop is quiet, unlocked, past cooldown and idle. `--now` (for listeners) skips the quiet test. A `working` agent whose own session log shows its turn ended (background work only) is prompted anyway, with a note. While the bot sleeps only `--now` acts, and it wakes it. Every reply ends with `outcome:`, the word to test (the prose is for people): `woke` or `nudged` when the prompt was typed, `cooldown` when another nudge typed it moments ago or is typing it now (one nudge at a time holds the marker), `refused` for any other reason not to (lock, mid-turn, blocked, asleep, quiet), `cannot` (exit 1) when the runtime failed, `dry-run`.
 - `scripts/opsbot-core sleep tick [--dry-run]` — The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached.
+- `scripts/opsbot-core worktrees [--prune] [--json-out <path>]` — Fetch origin (with prune), then list every worktree of the checkout: branch, whether it is merged into the default branch or gone from origin, uncommitted files, commits on no remote branch, lock (and whether the pid that locked it still runs), age; and every process of this user running from a worktree, from `.scratch/`, or from a folder of the checkout that is gone, with pid, parent, age and command. `--prune` removes only worktrees that are merged or gone, clean, with nothing unpushed and not locked by a running process (unlocking a lock whose holder has ended), and deletes their merged local branches; it never stops a process. `--json-out` writes the full lists to a file.
 - `scripts/opsbot-core infra install|uninstall|status [--dry-run]` — Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state.
 
 ### Setup
 
 - `scripts/opsbot-core hook install|uninstall|status [--scope project|global] [--dir PATH]` — Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default.
 - `scripts/opsbot-core hooks list [--point P]` — Every script that will run at each lifecycle point, in order, with its source.
-- `scripts/opsbot-core settings validate [--head]` — Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal).
+- `scripts/opsbot-core settings validate [--head]` — Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal).
 
 <!-- END GENERATED: command-reference -->

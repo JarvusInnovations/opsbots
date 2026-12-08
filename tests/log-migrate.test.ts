@@ -328,6 +328,32 @@ describe("log migrate", () => {
     expect(tryGit(b, "rev-parse", "--verify", "-q", B)).toBeNull();
   });
 
+  test("log.branch set before the move does not hide the old files: cycle begin refuses, and migrate moves the seen keys and the watermark", () => {
+    const b = makeBot({ settings: { ...BASE_SETTINGS, log: { branch: B } } });
+    bots.push(b);
+    write(b, "logs/cycle.jsonl", CYCLE_COMMITTED.slice(0, 3));
+    write(b, "logs/intake/seen", SEEN);
+    write(b, "logs/intake/watermark", "2026-03-01T09:00:00Z\n");
+    git(b.root, "add", "-A");
+    git(b.root, "commit", "-q", "-m", "chore(cycle): the last cycle the old way");
+    const begin = cli(b, ["cycle", "begin"], { now: T });
+    expect(begin.code).toBe(2);
+    expect(begin.out).toContain("log migrate");
+    expect(begin.out).toContain("logs/cycle.jsonl, logs/intake/seen, logs/intake/watermark are tracked");
+    expect(tryGit(b, "rev-parse", "--verify", "-q", B)).toBeNull();
+    const dry = cli(b, ["log", "migrate", "--dry-run"], { now: T });
+    expect(dry.code).toBe(0);
+    expect(dry.out).not.toContain("nothing to migrate");
+    expect(dry.out).toContain(`logs/intake/seen,${SEEN.length},`);
+    const r = cli(b, ["log", "migrate"], { now: T });
+    expect(r.code).toBe(0);
+    forgetLogBranch();
+    expect([...branchSeen(b.root, B)].sort()).toEqual([...SEEN].sort());
+    expect(branchWatermark(b.root, B)).toBe("2026-03-01T09:00:00Z");
+    // until the prepared commit is merged here, the loop still refuses
+    expect(cli(b, ["cycle", "begin"], { now: T }).code).toBe(2);
+  });
+
   test("settings validate on a config with the old file list fails and names the command; a new bot needs no migration", () => {
     const b = makeBot({ settings: { ...BASE_SETTINGS, commit_paths: ["logs/x.jsonl"] } });
     bots.push(b);

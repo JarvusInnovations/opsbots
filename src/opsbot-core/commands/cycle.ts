@@ -5,7 +5,9 @@
  * Refuses while another writer holds the checkout (a git operation in progress, the index
  * locked, or another live cycle's lock) with exit 30 "wait · <who> · next <s> <reason>". Takes
  * over an abandoned lock and records it as an outage. With `repo_sync: pull` a full cycle
- * fast-forwards a clean checkout that is behind; one that cannot is a heartbeat item. Records a
+ * fast-forwards a clean checkout that is behind; one that cannot is a heartbeat item. With
+ * `repo_sync: sync` it also pushes the checkout's own commits (rebased onto origin when both
+ * moved and every one stays under `repo_sync_paths`), and `cycle end` pushes again. Records a
  * `stopped` outage when no cycle logged within watchdog_minutes and none is open. Runs
  * cycle.d/begin/ (non-zero aborts the cycle as degraded), then the check: on 0 pushes the log,
  * releases and prints one line; on 10 or 20 prints the check's output and keeps the lock for
@@ -40,8 +42,9 @@ import {
 } from "../state.js";
 import { runCheck, type CoreInput } from "./check.js";
 import { changedMemoryFiles, memoryDueLine } from "../memory.js";
-import { repoSync } from "../sync.js";
+import { pushNote, repoSync, repoSyncPush, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
 import { loadRoutines, routineDueLines } from "../routines.js";
+import { worktreesDailyLine } from "../worktrees.js";
 import { sessionPointer } from "./coldstart.js";
 import { lastModel, readEvents } from "../transcript.js";
 import { driftReport, sessionDrift } from "../drift.js";
@@ -218,8 +221,11 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
   // leaves it for the next full one.
   const core: CoreInput[] = [];
   let unsynced: string | null = null;
-  if (settings.repo_sync === "pull" && !decision.fast) {
-    const sync = repoSync(root);
+  // `sync`: what happened to the checkout's own commits; the closing line says it
+  let records: SyncResult["push"] = null;
+  if (settings.repo_sync !== "never" && !decision.fast) {
+    const sync = settings.repo_sync === "sync" ? repoSyncPush(root, syncPaths(root, settings)) : repoSync(root);
+    records = sync.push ?? null;
     if (sync.item) core.push({ input: "repo-sync", items: [sync.item] });
     unsynced = sync.why;
     if (sync.moved) {
@@ -318,11 +324,15 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
     if (sleep) writeSleep(root, sleep);
     const pushed = pushLog(root, branch, nowMs());
     if (pushed.refused) return refusedPush(root, settings, r.line, pushed);
-    const prog = r.program ? pushCommits(root) : null;
+    // a quiet cycle has no `cycle end`: what the check committed (memory) is pushed here
+    let prog: string | null = null;
+    if (settings.repo_sync === "sync") {
+      if (r.program || (decision.fast && unpushedCount(root) > 0)) records = repoSyncPush(root, syncPaths(root, settings)).push ?? records;
+    } else prog = r.program ? pushCommits(root) : null;
     const why = [pushed.why, prog].filter(Boolean).join("; ") || null;
     releaseLock(root);
     setExit(0);
-    const out: Record<string, unknown> = { cycle: `${r.line}${why ? ` · not pushed: ${why}` : ""}${unsynced ? ` · not pulled: ${unsynced}` : ""}${skipNote} · next ${next(root, settings)}` };
+    const out: Record<string, unknown> = { cycle: `${r.line}${why ? ` · not pushed: ${why}` : ""}${pushNote(records)}${unsynced ? ` · not pulled: ${unsynced}` : ""}${skipNote} · next ${next(root, settings)}` };
     if (fastLine) out.fast = fastLine;
     const wake = sleep ? [] : wakeReport(root, settings, true);
     if (sleep) out.sleep = sleepFieldLines(settings, sleep);
@@ -334,7 +344,7 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
   setExit(r.code);
   const { check: checkLine, ...rest } = r.output;
   const held: Record<string, unknown> = {
-    check: `${String(checkLine)}${unsynced ? ` · not pulled: ${unsynced}` : ""}${skipNote}`,
+    check: `${String(checkLine)}${pushNote(records)}${unsynced ? ` · not pulled: ${unsynced}` : ""}${skipNote}`,
     ...(fastLine ? { fast: fastLine } : {}),
     ...rest,
     help: [
@@ -463,12 +473,18 @@ function cycleEndBranch(
   if (sleep) writeSleep(root, sleep);
   const files = changedMemoryFiles(root, settings);
   const progWhy = files.length ? commitOnly(root, files, "chore(bot): the files the cycle changed") : null;
-  const prog = files.length && !progWhy ? pushCommits(root) : null;
+  // `sync`: everything the checkout has that origin does not (records written through gitsheets,
+  // memory) goes up, rebased first when origin moved too; nothing to push, no fetch
+  let own: SyncResult["push"] = null;
+  let prog: string | null = null;
+  if (settings.repo_sync === "sync") {
+    if (unpushedCount(root) > 0) own = repoSyncPush(root, syncPaths(root, settings)).push ?? null;
+  } else prog = files.length && !progWhy ? pushCommits(root) : null;
   const pushed = pushLog(root, branch, nowMs());
   releaseLock(root);
   const not = [pushed.refused ? null : pushed.why, progWhy ? `the program branch's files not committed: ${progWhy}` : null, prog].filter(Boolean);
   const out: Record<string, unknown> = {
-    cycle: `finished · ${records} records · watermark ${wm ?? "none"}${degraded ? " (held: degraded)" : ""}${not.length ? ` · not pushed: ${not.join("; ")}` : ""}`,
+    cycle: `finished · ${records} records · watermark ${wm ?? "none"}${degraded ? " (held: degraded)" : ""}${not.length ? ` · not pushed: ${not.join("; ")}` : ""}${pushNote(own)}`,
   };
   if (pushed.refused) {
     setExit(20);
@@ -506,6 +522,13 @@ function closing(
     if (due.length) out.routines = due;
   } catch {
     // the check names a routine that cannot be read; the close does not repeat it
+  }
+  // stale worktrees or stray processes: one line, at most once a day, so the bot acts on it
+  try {
+    const wt = worktreesDailyLine(root, nowMs(), settings.timezone, cliInvocation());
+    if (wt) out.worktrees = wt;
+  } catch {
+    // a checkout whose worktrees cannot be read says nothing here; the command says why
   }
   if (arrived.length) return out;
   const wake = wakeReport(root, settings, true);
