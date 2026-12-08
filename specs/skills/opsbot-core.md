@@ -124,7 +124,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `wake wait --until <epoch seconds>` | the schedule monitor's poller, run by the session's one `Monitor` call and by nothing else: polls every 2 seconds from the line counts the last check recorded; prints the new lines of any wake file, each prefixed with the file's basename and cut to 300 characters, at most 20, and exits 0; or prints `cycle due` and exits 0 when the time passes. Without a recorded count for a file it starts at that file's end. A time more than 1 800 seconds ahead is refused | 0 · 2 |
 | `next-delay` | reads the log and the cadence table; prints `<seconds> <reason>`. With `loop.schedule: "monitor"` no delay passes 1 740 seconds (29 minutes: the delay plus the monitor's one-minute margin stays inside the harness's 30-minute limit), and a capped reason says so: `night (capped at 29 min: a monitor's limit)` | 0 |
 | `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
-| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, delegation rubric, worktrees and stray processes); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
+| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, promised times, delegation rubric, worktrees and stray processes); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status|release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
 | `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · session-ended · stopped`; times default to now; end closes the open one | 0 |
@@ -317,7 +317,9 @@ names it, and its open-row count by the recall's filter; a sheet no recall names
 The kit ships no sheets of its own: a bot's records are its own design. `templates/sheets/`
 holds two starting points a bot may copy, `work` (what it is in the middle of: `title`,
 `status`, `next`, `waiting_on`, `updated`) and `promises` (`to`, `what`, `due`, `status`,
-`settled_by`), each with its recall entry in a comment.
+`settled_by`), each with its recall entry in a comment. A promise's `due` is a date a person or
+something outside the bot set, or the day the bot said it would look again; never the bot's guess
+at how long its own work will take (*Promised times*).
 
 ## Issue and pull request references
 
@@ -396,6 +398,38 @@ their attention for them. A typed `@name` notifies nobody, and to the bot it loo
 >
 > The test: a person who arrives at your mention knowing nothing can act on it within a
 > minute or two of reading.
+
+## Promised times
+
+A fifth kit section rides every cold-start pack, right after the attention section and ahead of
+the mode section. A bot that tells a person its own work will be done "by 5 p.m." has made the
+time up: an agent's guess at its own duration is nearly always far too long, and the person plans
+around it or waits for nothing. Only a time something outside the bot sets is worth giving.
+
+**`references/pack/19-promised-times.md`**, verbatim:
+
+> # Do not promise a time you made up
+>
+> You do not know how long your own work will take. An agent's guess at its own
+> implementation time is wrong nearly every time, and almost always far too long: work you
+> call "by 5 p.m." is often done in minutes. A person who is given that time plans around it,
+> or waits for nothing.
+>
+> - **Never give a person a time that rests only on your own estimate of how long you, or an
+>   agent you dispatch, will take.** Not "by 5 p.m.", not "in about an hour", not "tomorrow
+>   morning", not "this should take a few minutes".
+> - **Say instead that you are on it and will be back shortly:** "Working on it now; I'll
+>   report back here shortly." Then report when it is done, or when you hit something that
+>   stops you.
+> - **Give a time only when something outside you sets it:** a deadline a person stated, a
+>   meeting, a scheduled release or job, a published office hour, a wait a system reports
+>   (a queue, a rate limit, a build's own estimate), or a step that waits on a named person.
+>   Say what sets the time: "after the 3 p.m. deploy", "once the operator approves it".
+> - **A promise to check back is a promise.** If you do say when you will next look at
+>   something that is waiting on someone else, record it and keep it. That is a check on
+>   them, never a forecast of your own work.
+> - **The same goes for your record and your console:** no durations for your own work in a
+>   plan, a status line or a hand-off.
 
 ## Worktrees and stray processes
 
