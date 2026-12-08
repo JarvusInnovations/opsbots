@@ -1,7 +1,7 @@
 ---
 status: done
 done: 2026-12-08
-pr: TBD
+pr: 163
 depends: [repo-sync-push, worktrees-hygiene]
 specs:
   - specs/skills/opsbot-core.md
