@@ -103,12 +103,27 @@ describe("what types and compares the prompt uses the built one", () => {
     const body = s.loop.prompt.replace(/^\/loop /, "");
     const f = join(bot.home, "session.jsonl");
     const user = (min: number, content: string) => JSON.stringify({ type: "user", timestamp: `2026-03-02T15:${String(min).padStart(2, "0")}:00Z`, message: { role: "user", content } });
-    // the kit's own reader starts after the first entry of a log with no compaction
     writeFileSync(f, [JSON.stringify({ type: "system", timestamp: "2026-03-02T15:00:00Z" }), user(1, "please look at the deploy"), user(5, s.loop.prompt), user(9, body), user(12, `${body} (woken: due)`)].join("\n") + "\n");
     expect(lastOperatorAt(readEvents(f), s.loop.prompt)).toBe("2026-03-02T15:01:00Z");
     const sec = sessionLogSection(f, { loopPrompt: s.loop.prompt })!;
     expect(sec).toContain("please look at the deploy");
     expect(sec).not.toContain("Follow the opsbot-core skill");
+  });
+
+  test("the kit's own reader keeps the first entry of a log with no compaction, and starts after a compaction", () => {
+    bot = makeBot({ settings: noPrompt });
+    const f = join(bot.home, "session.jsonl");
+    const user = (min: number, content: string) => JSON.stringify({ type: "user", timestamp: `2026-03-02T15:${String(min).padStart(2, "0")}:00Z`, message: { role: "user", content } });
+    writeFileSync(f, [user(0, "the very first message"), user(3, "a second one")].join("\n") + "\n");
+    const sec = sessionLogSection(f)!;
+    expect(sec).toContain("this session");
+    expect(sec).toContain("» the very first message");
+    expect(sec).toContain("» a second one");
+    const summary = JSON.stringify({ type: "user", isCompactSummary: true, timestamp: "2026-03-02T15:04:00Z", message: { role: "user", content: "This session is being continued from a previous conversation. Summary: …" } });
+    writeFileSync(f, [summary, user(5, "after the compaction")].join("\n") + "\n");
+    const after = sessionLogSection(f)!;
+    expect(after).toContain("since the last compaction");
+    expect(after).toContain("» after the compaction");
   });
 
   test("the cold-start pack leaves the built prompt out of the operator's words", () => {

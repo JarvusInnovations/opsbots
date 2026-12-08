@@ -208,13 +208,15 @@ const hhmm = (ts: string) => (ts.length >= 16 ? ts.slice(11, 16) + "Z" : ts);
 export function sessionLogSection(path: string, opts: { calls?: number; statements?: number; perMessage?: number; loopPrompt?: string } = {}): string | null {
   const evs = readEvents(path);
   if (evs.length === 0) return null;
-  const from = Math.max(0, lastCompaction(evs));
-  const scope = from > 0 ? "since the last compaction" : "this session";
+  // just after the last compaction; the whole log, its first entry included, when there is none
+  const compacted = lastCompaction(evs);
+  const start = compacted >= 0 ? compacted + 1 : 0;
+  const scope = compacted >= 0 ? "since the last compaction" : "this session";
   // the loop prompt is typed by the nudge and the bot's wakeups, not the operator speaking
   const forms = loopPromptForms(opts.loopPrompt ?? "");
-  const human = humanMessages(evs, from + 1).filter((h) => !forms.some((f) => h.text.trim().startsWith(f)));
-  const calls = toolCalls(evs, opts.calls ?? 12, from + 1);
-  const said = assistantStatements(evs, opts.statements ?? 3, from + 1);
+  const human = humanMessages(evs, start).filter((h) => !forms.some((f) => h.text.trim().startsWith(f)));
+  const calls = toolCalls(evs, opts.calls ?? 12, start);
+  const said = assistantStatements(evs, opts.statements ?? 3, start);
   const pm = opts.perMessage ?? 700;
   const lines: string[] = [];
   lines.push(`From your own session log (${scope}; ${path}). Three layers, different standing:`);
