@@ -24,22 +24,26 @@ export const OLD_PATHS_KEY = "commit_paths";
 /** Top-level keys opsbot.json may still carry so that they are refused by name, not as unknown. */
 export const OLD_TOP_KEYS = [OLD_PATHS_KEY];
 
+/** The files whose being tracked at HEAD means the log files were never moved: the kit's own and
+ * the default post logs. */
+export const OLD_TRACKED = [...OLD_KIT_FILES, ...Object.values(OLD_POST_LOGS)];
+
 /** Why the checkout at HEAD is still set up for the log files, or null when it is not: the old
- * setting in opsbot.json, or one of the kit's log files tracked. Two git calls at most. */
+ * setting in opsbot.json, or one of the old log files tracked. An explicit `log.branch` does not
+ * settle it: a bot whose settings set it before it migrated still keeps its seen keys and
+ * watermark in those files, and a loop that started an empty log branch would lose them. Two git
+ * calls at most. */
 export function oldSetup(root: string, settingsAtHead?: string | null): string | null {
   const text = settingsAtHead !== undefined ? settingsAtHead : showHead(root, "opsbot.json");
   if (text !== null) {
     try {
       const v = JSON.parse(text);
       if (v && typeof v === "object" && v[OLD_PATHS_KEY] !== undefined) return `opsbot.json sets ${OLD_PATHS_KEY}`;
-      // an explicit log.branch is the migration's own mark (or a bot that opted in): the log is
-      // on the branch, and any file left behind is dead
-      if (v && typeof v === "object" && v.log && typeof v.log === "object" && typeof v.log.branch === "string" && v.log.branch) return null;
     } catch {
       // settings that cannot be read are refused by loadSettings
     }
   }
-  const r = git(root, ["ls-tree", "--name-only", "HEAD", "--", ...OLD_KIT_FILES]);
+  const r = git(root, ["ls-tree", "--name-only", "HEAD", "--", ...OLD_TRACKED]);
   const tracked = r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter(Boolean) : [];
   return tracked.length ? `${tracked.join(", ")} ${tracked.length === 1 ? "is" : "are"} tracked` : null;
 }
