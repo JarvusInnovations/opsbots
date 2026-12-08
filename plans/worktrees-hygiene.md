@@ -1,6 +1,7 @@
 ---
 status: done
 done: 2026-12-07
+pr: 160
 depends: [migration-findings]
 specs:
   - specs/skills/opsbot-core.md
