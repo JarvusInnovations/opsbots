@@ -44,6 +44,7 @@ import { runCheck, type CoreInput } from "./check.js";
 import { changedMemoryFiles, memoryDueLine } from "../memory.js";
 import { pushNote, repoSync, repoSyncPush, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
 import { loadRoutines, routineDueLines } from "../routines.js";
+import { worktreesDailyLine } from "../worktrees.js";
 import { sessionPointer } from "./coldstart.js";
 import { lastModel, readEvents } from "../transcript.js";
 import { driftReport, sessionDrift } from "../drift.js";
@@ -521,6 +522,13 @@ function closing(
     if (due.length) out.routines = due;
   } catch {
     // the check names a routine that cannot be read; the close does not repeat it
+  }
+  // stale worktrees or stray processes: one line, at most once a day, so the bot acts on it
+  try {
+    const wt = worktreesDailyLine(root, nowMs(), settings.timezone, cliInvocation());
+    if (wt) out.worktrees = wt;
+  } catch {
+    // a checkout whose worktrees cannot be read says nothing here; the command says why
   }
   if (arrived.length) return out;
   const wake = wakeReport(root, settings, true);
