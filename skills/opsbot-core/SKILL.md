@@ -243,6 +243,7 @@ under `16-references.md`.
 | `.git/opsbot-cycle.lock` | the writer lock `{pid, session, started}`, never committed |
 | `memory/` (`memory.dir`) | the session's auto memory: `MEMORY.md` and one file per memory; committed with the cycles |
 | `.git/opsbot-memory-review.json` | the snapshot a memory review diffs against; never committed |
+| `.git/opsbot-worktrees-looked` | the day `cycle end` last looked for stale worktrees and stray processes; never committed |
 | `routines/` (`routines.dir`) | the routine definitions, one markdown file each; read at `HEAD`; changed only through review |
 | `.git/opsbot-sleep` | while going down, asleep, or woken and not yet answered; removed by `cycle begin`; never committed. The log gets `sleep` and `wake` lines, and its readers treat the span between them as intended silence |
 
@@ -295,7 +296,7 @@ goes in a sheet with a recall (`14-record.md`), that every issue and pull reques
 about is a link in the form `TAG#123` or `TAG PR#123` (`16-references.md`, followed by the bot's
 tags from `references.repos` when it has any), when a mention is worth a person's attention and
 how to make one that notifies (`18-attention.md`), the delegation rubric (`20-delegation.md`: which model class earns which work, and what the
-loop keeps for itself), how to read the digest (`30-digest.md`), where scratch files go
+loop keeps for itself), where a builder's worktree goes and who removes it, and that no process outlives its work (`22-worktrees.md`), how to read the digest (`30-digest.md`), where scratch files go
 (`40-scratch.md`), how routines work (`45-routines.md`, only when the bot has a routine
 definition) and what memory files are for (`50-memory.md`, only while auto memory is on). They update with `npx skills update`, so no bot copies them into
 its CLAUDE.md.
@@ -311,6 +312,21 @@ directory, so the gate's required read needs no permission beyond the checkout. 
 flag left at the pack's earlier home, `~/.cache/<bot>/`, is honored once: a whole read of
 the old pack clears it, and the next `cold-start --write` removes it. The old pack file is
 left where it is; delete it by hand when you like. A bot's own `specs/persona.md` colors the style and never overrides it.
+
+## Worktrees and stray processes
+
+A builder you dispatch works in a git worktree under `.claude/worktrees/` in the checkout, one
+per pull request, named for its branch; you remove it in the cycle you learn its pull request
+merged or was abandoned, and a process it started does not outlive the work
+(`references/pack/22-worktrees.md` has the rules). `scripts/opsbot-core worktrees` fetches
+origin and lists every worktree (branch; `merged`, `gone`, `missing` or `open`; uncommitted
+files; commits on no remote branch; lock and whether its pid still runs; age), and every process
+of yours running from a worktree, from `.scratch/` or from a folder of the checkout that is gone (pid, parent,
+age, command). `--prune` removes only the worktrees that are merged or gone, clean, with nothing
+unpushed and not locked by a running process, and deletes their merged branches. It never stops
+a process: stop those yourself (`kill <pid>`), and put anything that must keep running in a
+`monitor.d/` unit. When anything is stale, `cycle end` says so in one `worktrees` line (it looks
+once a day) and the cold-start pack carries the same line.
 
 ## The console, and the record
 
@@ -476,6 +492,7 @@ record.** They live apart.
 - `scripts/opsbot-core watchdog [--dry-run]` — When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps.
 - `scripts/opsbot-core nudge [--now [--reason TEXT]] [--dry-run]` — Re-issue `loop.prompt` to the named agent when the loop is quiet, unlocked, past cooldown and idle. `--now` (for listeners) skips the quiet test. A `working` agent whose own session log shows its turn ended (background work only) is prompted anyway, with a note. While the bot sleeps only `--now` acts, and it wakes it. Every reply ends with `outcome:`, the word to test (the prose is for people): `woke` or `nudged` when the prompt was typed, `cooldown` when another nudge typed it moments ago or is typing it now (one nudge at a time holds the marker), `refused` for any other reason not to (lock, mid-turn, blocked, asleep, quiet), `cannot` (exit 1) when the runtime failed, `dry-run`.
 - `scripts/opsbot-core sleep tick [--dry-run]` — The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached.
+- `scripts/opsbot-core worktrees [--prune] [--json-out <path>]` — Fetch origin (with prune), then list every worktree of the checkout: branch, whether it is merged into the default branch or gone from origin, uncommitted files, commits on no remote branch, lock (and whether the pid that locked it still runs), age; and every process of this user running from a worktree, from `.scratch/`, or from a folder of the checkout that is gone, with pid, parent, age and command. `--prune` removes only worktrees that are merged or gone, clean, with nothing unpushed and not locked by a running process (unlocking a lock whose holder has ended), and deletes their merged local branches; it never stops a process. `--json-out` writes the full lists to a file.
 - `scripts/opsbot-core infra install|uninstall|status [--dry-run]` — Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state.
 
 ### Setup
