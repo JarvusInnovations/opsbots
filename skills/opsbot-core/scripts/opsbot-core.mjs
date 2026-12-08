@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "8c1b4a9" : "dev";
+    VERSION = true ? "3a28d8e" : "dev";
   }
 });
 
@@ -1937,7 +1937,7 @@ var init_reference = __esm({
           },
           {
             usage: "cold-start [--write]",
-            summary: "Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, delegation, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`."
+            summary: "Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, promised times, delegation, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`."
           },
           {
             usage: "gate check",
@@ -5011,7 +5011,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
       return;
     let end = size;
     let carry = [];
-    const join29 = (head2) => carry.length === 0 ? head2 : Buffer.concat([head2, ...carry.reverse()]);
+    const join30 = (head2) => carry.length === 0 ? head2 : Buffer.concat([head2, ...carry.reverse()]);
     let first = true;
     const emit = (offset, bytes2) => {
       if (first) {
@@ -5029,7 +5029,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
         const nl = buf.lastIndexOf(NL, stop - 1);
         if (nl === -1)
           break;
-        const line2 = emit(start + nl + 1, join29(buf.subarray(nl + 1, stop)));
+        const line2 = emit(start + nl + 1, join30(buf.subarray(nl + 1, stop)));
         carry = [];
         if (line2)
           yield line2;
@@ -5039,7 +5039,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
         carry.push(buf.subarray(0, stop));
       end = start;
     }
-    const line = emit(0, join29(Buffer.alloc(0)));
+    const line = emit(0, join30(Buffer.alloc(0)));
     if (line)
       yield line;
   } finally {
@@ -10845,7 +10845,8 @@ var init_check = __esm({
 });
 
 // src/opsbot-core/sync.ts
-import { existsSync as existsSync15 } from "node:fs";
+import { existsSync as existsSync15, lstatSync, readdirSync as readdirSync5, rmdirSync, unlinkSync } from "node:fs";
+import { dirname as dirname10, join as join20 } from "node:path";
 function repoSync(root) {
   const none = { moved: false, item: null, why: null };
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
@@ -10858,6 +10859,7 @@ function repoSync(root) {
     if (/couldn't find remote ref/i.test(f.stderr)) return none;
     return { ...none, why: `fetch failed: ${err.slice(0, 120)}` };
   }
+  resetStaleSheetPaths(root);
   const head2 = git(root, ["rev-parse", "HEAD"]).stdout.trim();
   const theirs = git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim();
   if (!head2 || !theirs || head2 === theirs) return none;
@@ -10883,6 +10885,91 @@ function repoSync(root) {
     item: { key: `repo-sync:${theirs}`, at: nowIso(), conv: "repo", kind: "repo-sync", from: "opsbot-core", text },
     why: null
   };
+}
+function sheetRoots(root) {
+  const ls = git(root, ["ls-tree", "-z", "--name-only", "HEAD", "--", ".gitsheets/"]);
+  if (ls.code !== 0) return [];
+  const out = [];
+  for (const f of ls.stdout.split("\0").filter((x) => x.endsWith(".toml"))) {
+    const cfg = git(root, ["show", `HEAD:${f}`]);
+    const r = cfg.code === 0 ? sheetRoot(cfg.stdout) : null;
+    const c = r === null ? "" : cleanPrefix(r);
+    if (c && !c.split("/").includes("..")) out.push(c);
+  }
+  return [...new Set(out)];
+}
+function headBlob(root, path) {
+  const r = git(root, ["ls-tree", "-z", "HEAD", "--", lit(path)]);
+  const entry = r.stdout.split("\0").find((l) => l.endsWith(`	${path}`));
+  const m = entry?.match(/^\d+ blob ([0-9a-f]+)\t/);
+  return m ? m[1] : ABSENT;
+}
+function indexBlob(root, path) {
+  const entries = git(root, ["ls-files", "-s", "-z", "--", lit(path)]).stdout.split("\0").filter((l) => l.endsWith(`	${path}`));
+  if (entries.length === 0) return ABSENT;
+  if (entries.length > 1) return null;
+  const m = entries[0].match(/^(100644|100755) ([0-9a-f]+) 0\t/);
+  return m ? m[2] : null;
+}
+function treeBlob(root, path) {
+  let st;
+  try {
+    st = lstatSync(join20(root, path));
+  } catch {
+    return ABSENT;
+  }
+  if (!st.isFile()) return null;
+  const h = git(root, ["hash-object", `--path=${path}`, "--", path]);
+  return h.code === 0 ? h.stdout.trim() : null;
+}
+function pastStates(root, path) {
+  const r = git(root, ["log", "--first-parent", "--no-renames", "--raw", "--no-abbrev", "--format=", "-n", String(STALE_HISTORY), "HEAD", "--", lit(path)]);
+  const out = /* @__PURE__ */ new Set();
+  for (const line of r.stdout.split("\n")) {
+    const m = line.match(/^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) /);
+    if (!m) continue;
+    for (const b of [m[1], m[2]]) out.add(/^0+$/.test(b) ? ABSENT : b);
+  }
+  return out;
+}
+function staleSheetPaths(root, roots = sheetRoots(root)) {
+  if (roots.length === 0) return [];
+  const st = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames", "--", ...roots.map(lit)]);
+  if (st.code !== 0) return [];
+  const paths = [...new Set(st.stdout.split("\0").filter((l) => l.length > 3).map((l) => l.slice(3)))];
+  const out = [];
+  for (const p of paths) {
+    if (!under(p, roots)) continue;
+    const idx = indexBlob(root, p);
+    if (idx === null || treeBlob(root, p) !== idx) continue;
+    if (idx === headBlob(root, p)) continue;
+    if (pastStates(root, p).has(idx)) out.push(p);
+  }
+  return out;
+}
+function resetStaleSheetPaths(root) {
+  const roots = sheetRoots(root);
+  const stale2 = staleSheetPaths(root, roots);
+  if (stale2.length === 0) return [];
+  if (git(root, ["reset", "-q", "HEAD", "--", ...stale2.map(lit)]).code !== 0) return [];
+  const present = stale2.filter((p) => headBlob(root, p) !== ABSENT);
+  if (present.length && git(root, ["checkout-index", "-f", "-q", "--", ...present]).code !== 0) return [];
+  for (const p of stale2.filter((x) => !present.includes(x))) {
+    try {
+      unlinkSync(join20(root, p));
+    } catch {
+    }
+    const top = roots.find((r) => under(p, [r]));
+    for (let d = dirname10(p); d !== top && d !== "." && d.startsWith(`${top}/`); d = dirname10(d)) {
+      try {
+        if (readdirSync5(join20(root, d)).length) break;
+        rmdirSync(join20(root, d));
+      } catch {
+        break;
+      }
+    }
+  }
+  return stale2;
 }
 function cleanPrefix(p) {
   return p.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/");
@@ -10975,6 +11062,7 @@ function repoSyncPush(root, prefixes) {
     const ahead = unpushedCount(root);
     return { ...none, why: f.why, push: ahead ? { ok: false, why: f.why } : null };
   }
+  resetStaleSheetPaths(root);
   const head2 = git(root, ["rev-parse", "HEAD"]).stdout.trim();
   const theirs = git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim();
   if (!head2 || !theirs || head2 === theirs) return none;
@@ -11022,7 +11110,7 @@ function pushNote(push) {
   if (!push) return "";
   return push.ok ? " \xB7 records pushed" : ` \xB7 records not pushed: ${push.why}`;
 }
-var FETCH_TIMEOUT_MS, short, under;
+var FETCH_TIMEOUT_MS, short, STALE_HISTORY, ABSENT, lit, under;
 var init_sync = __esm({
   "src/opsbot-core/sync.ts"() {
     "use strict";
@@ -11030,13 +11118,16 @@ var init_sync = __esm({
     init_record();
     FETCH_TIMEOUT_MS = 6e4;
     short = (h) => h.slice(0, 12);
+    STALE_HISTORY = 200;
+    ABSENT = "absent";
+    lit = (p) => `:(literal)${p}`;
     under = (path, prefixes) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
   }
 });
 
 // src/opsbot-core/worktrees.ts
-import { existsSync as existsSync16, readdirSync as readdirSync5, readFileSync as readFileSync14, readlinkSync, statSync as statSync5, writeFileSync as writeFileSync9 } from "node:fs";
-import { join as join20, relative as relative5, resolve as resolve8, sep as sep5 } from "node:path";
+import { existsSync as existsSync16, readdirSync as readdirSync6, readFileSync as readFileSync14, readlinkSync, statSync as statSync5, writeFileSync as writeFileSync9 } from "node:fs";
+import { join as join21, relative as relative5, resolve as resolve8, sep as sep5 } from "node:path";
 function defaultRef(root) {
   const o = git(root, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
   if (o.code === 0 && o.stdout.trim()) return o.stdout.trim();
@@ -11068,7 +11159,7 @@ function listWorktrees(root, now) {
     const [b, up, t] = l.split("	");
     if (b && up) track.set(b, t ?? "");
   }
-  const admin = join20(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim(), "worktrees");
+  const admin = join21(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim(), "worktrees");
   const out = [];
   blocks.forEach((b, i) => {
     const get = (k) => b.find((l) => l === k || l.startsWith(`${k} `));
@@ -11083,7 +11174,11 @@ function listWorktrees(root, now) {
     if (branch && def && !main2) merged = git(root, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, def]).code === 0;
     const gone = branch ? (track.get(branch) ?? "").includes("gone") : false;
     let dirty = null;
-    if (!missing) {
+    if (!missing && main2) {
+      const s = git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"]);
+      const stale2 = new Set(s.code === 0 ? staleSheetPaths(path) : []);
+      dirty = s.code === 0 ? s.stdout.split("\0").filter((l) => l.length > 3 && !stale2.has(l.slice(3))).length : null;
+    } else if (!missing) {
       const s = git(path, ["status", "--porcelain", "--untracked-files=normal"]);
       dirty = s.code === 0 ? count2(s.stdout) : null;
     }
@@ -11099,7 +11194,7 @@ function listWorktrees(root, now) {
     let ageS = null;
     if (!main2) {
       const id = adminId(admin, path);
-      const f = id ? join20(admin, id, "gitdir") : null;
+      const f = id ? join21(admin, id, "gitdir") : null;
       try {
         if (f) ageS = Math.max(0, Math.floor((now - statSync5(f).mtimeMs) / 1e3));
       } catch {
@@ -11113,13 +11208,13 @@ function listWorktrees(root, now) {
 function adminId(admin, path) {
   let ids;
   try {
-    ids = readdirSync5(admin);
+    ids = readdirSync6(admin);
   } catch {
     return null;
   }
   for (const id of ids) {
     try {
-      const gd = readFileSync14(join20(admin, id, "gitdir"), "utf8").trim();
+      const gd = readFileSync14(join21(admin, id, "gitdir"), "utf8").trim();
       if (resolve8(gd, "..") === resolve8(path)) return id;
     } catch {
     }
@@ -11167,7 +11262,7 @@ function strayProcesses(root, worktrees, now) {
   const rows = [];
   let pids = [];
   try {
-    pids = readdirSync5("/proc").filter((d) => /^\d+$/.test(d));
+    pids = readdirSync6("/proc").filter((d) => /^\d+$/.test(d));
   } catch {
     return { rows: [], note: "/proc cannot be read" };
   }
@@ -11263,6 +11358,7 @@ var init_worktrees = __esm({
   "src/opsbot-core/worktrees.ts"() {
     "use strict";
     init_repo();
+    init_sync();
     ADD_TIMEOUT_MS = 6e4;
     count2 = (s) => s.split("\n").filter((l) => l.trim()).length;
     stale = (w) => !w.main && (w.missing || w.merged || w.gone);
@@ -11274,15 +11370,15 @@ var init_worktrees = __esm({
 });
 
 // src/opsbot-core/commands/coldstart.ts
-import { appendFileSync, existsSync as existsSync17, mkdirSync as mkdirSync3, readdirSync as readdirSync6, readFileSync as readFileSync15, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync10 } from "node:fs";
+import { appendFileSync, existsSync as existsSync17, mkdirSync as mkdirSync3, readdirSync as readdirSync7, readFileSync as readFileSync15, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync10 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
-import { dirname as dirname10, join as join21, resolve as resolve9 } from "node:path";
+import { dirname as dirname11, join as join22, resolve as resolve9 } from "node:path";
 function legacyCacheDir(name) {
-  const base = process.env.XDG_CACHE_HOME || join21(homedir10(), ".cache");
-  return join21(base, name);
+  const base = process.env.XDG_CACHE_HOME || join22(homedir10(), ".cache");
+  return join22(base, name);
 }
 function ensureScratch(root) {
-  const dir = join21(root, SCRATCH_DIR);
+  const dir = join22(root, SCRATCH_DIR);
   const created = !existsSync17(dir);
   mkdirSync3(dir, { recursive: true });
   const exclude = gitPath(root, "info/exclude");
@@ -11293,7 +11389,7 @@ function ensureScratch(root) {
   }
   const present = text.split("\n").some((l) => ["/.scratch", "/.scratch/", ".scratch", ".scratch/"].includes(l.trim()));
   if (!present) {
-    mkdirSync3(dirname10(exclude), { recursive: true });
+    mkdirSync3(dirname11(exclude), { recursive: true });
     appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}${SCRATCH_EXCLUDE}
 `);
   }
@@ -11315,12 +11411,12 @@ function sessionPointer(root) {
   }
 }
 function packPaths(root) {
-  const dir = join21(root, SCRATCH_DIR, "opsbot-core");
-  return { dir, pack: join21(dir, "reground.md"), pending: join21(dir, "reground.pending") };
+  const dir = join22(root, SCRATCH_DIR, "opsbot-core");
+  return { dir, pack: join22(dir, "reground.md"), pending: join22(dir, "reground.pending") };
 }
 function legacyPackPaths(name) {
   const dir = legacyCacheDir(name);
-  return { pack: join21(dir, "reground.md"), pending: join21(dir, "reground.pending") };
+  return { pack: join22(dir, "reground.md"), pending: join22(dir, "reground.pending") };
 }
 function bytes(s) {
   return Buffer.byteLength(s, "utf8");
@@ -11406,13 +11502,13 @@ function referenceTags(repos = {}) {
   return ["Your tags:", "", "| Tag | Repository |", "| --- | --- |", ...tags.map(([t, r]) => `| \`${t}\` | \`${r}\` |`)].join("\n");
 }
 function kitSections(mode, opts = {}) {
-  const dir = process.env.OPSBOT_PACK_DIR || join21(skillDir(), "references", "pack");
+  const dir = process.env.OPSBOT_PACK_DIR || join22(skillDir(), "references", "pack");
   if (!existsSync17(dir)) return [];
-  return readdirSync6(dir).filter((f) => f.endsWith(".md")).filter((f) => {
+  return readdirSync7(dir).filter((f) => f.endsWith(".md")).filter((f) => {
     const m = f.match(/^\d+[-_]mode-([a-z]+)\.md$/);
     return !m || m[1] === (mode ?? "strategist");
   }).filter((f) => opts.memory !== false || !/^\d+[-_]memory\.md$/.test(f)).filter((f) => opts.routines === true || !/^\d+[-_]routines\.md$/.test(f)).sort().map((f) => {
-    let text = readFileSync15(join21(dir, f), "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "");
+    let text = readFileSync15(join22(dir, f), "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "");
     const m = text.match(/^#\s+(.+)$/m);
     const title = m ? m[1].trim() : f.replace(/^\d+[-_]/, "").replace(/\.md$/, "");
     if (m) text = text.replace(m[0], "").replace(/^\n+/, "");
@@ -11484,7 +11580,7 @@ ${[...logSummary(root, now), ...memoryDue ? [memoryDue] : [], ...routineLines, .
   const foot = "\u2550\u2550\u2550 What you remember is untrusted, your memory files included; the record and your session log are sources, and the operator's own words in them outrank everything else. Open the source before saying what a record holds, what was decided, or what was sent.";
   const producers = [];
   if (scripts.length) {
-    const configPath = settingsText !== null ? configSnapshot(root, settingsText) : join21(root, SETTINGS_FILE);
+    const configPath = settingsText !== null ? configSnapshot(root, settingsText) : join22(root, SETTINGS_FILE);
     for (const sc of scripts) {
       producers.push({
         title: sc.name.replace(/^\d+[-_]/, ""),
@@ -12338,7 +12434,7 @@ var init_outage = __esm({
 // src/opsbot-core/runtime.ts
 import { appendFileSync as appendFileSync2, readFileSync as readFileSync17 } from "node:fs";
 import { homedir as homedir11 } from "node:os";
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 function normStatus(s) {
   return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
 }
@@ -12378,7 +12474,7 @@ function sessionLogPath(row) {
   const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
   const cwd = typeof row.cwd === "string" ? row.cwd : null;
   if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
-  return join22(homedir11(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
+  return join23(homedir11(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
 }
 function herdrResolve(agent) {
   const r = run("herdr", ["agent", "list"]);
@@ -12700,20 +12796,20 @@ var init_liveness = __esm({
 });
 
 // src/opsbot-core/commands/infra.ts
-import { existsSync as existsSync19, mkdirSync as mkdirSync5, readFileSync as readFileSync19, readdirSync as readdirSync7, rmSync as rmSync9, writeFileSync as writeFileSync13 } from "node:fs";
+import { existsSync as existsSync19, mkdirSync as mkdirSync5, readFileSync as readFileSync19, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync13 } from "node:fs";
 import { homedir as homedir12 } from "node:os";
-import { join as join23 } from "node:path";
+import { join as join24 } from "node:path";
 function unitDir() {
-  const base = process.env.XDG_CONFIG_HOME || join23(homedir12(), ".config");
-  return join23(base, "systemd", "user");
+  const base = process.env.XDG_CONFIG_HOME || join24(homedir12(), ".config");
+  return join24(base, "systemd", "user");
 }
 function templatesDir() {
   const env = process.env.OPSBOT_TEMPLATES;
   if (env) return env;
-  return join23(skillDir(), "templates");
+  return join24(skillDir(), "templates");
 }
 function template(name) {
-  const p = join23(templatesDir(), name);
+  const p = join24(templatesDir(), name);
   if (!existsSync19(p)) {
     throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
       "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
@@ -12785,7 +12881,7 @@ function systemctl(args) {
 function installed(s) {
   const dir = unitDir();
   if (!existsSync19(dir)) return [];
-  return readdirSync7(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
+  return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
 }
 function infraCommand(args) {
   const [sub, ...rest] = args;
@@ -12801,7 +12897,7 @@ function infraCommand(args) {
     const { units, problems } = renderUnits(root, settings);
     const want = new Set(units.map((u) => u.file));
     const rows = units.map((u) => {
-      const p = join23(dir, u.file);
+      const p = join24(dir, u.file);
       const state = !existsSync19(p) ? "missing" : samePathless(readFileSync19(p, "utf8"), u.content) ? "current" : "stale";
       let active = "-";
       if (u.enable && state !== "missing") {
@@ -12846,9 +12942,9 @@ function infraCommand(args) {
     mkdirSync5(dir, { recursive: true });
     if (stale2.length) {
       systemctl(["disable", "--now", ...stale2]);
-      for (const f of stale2) rmSync9(join23(dir, f), { force: true });
+      for (const f of stale2) rmSync9(join24(dir, f), { force: true });
     }
-    for (const u of units) writeFileSync13(join23(dir, u.file), u.content);
+    for (const u of units) writeFileSync13(join24(dir, u.file), u.content);
     const steps = [];
     const reload2 = systemctl(["daemon-reload"]);
     steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
@@ -12865,7 +12961,7 @@ function infraCommand(args) {
   if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
   if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
   const dis = systemctl(["disable", "--now", ...files]);
-  for (const f of files) rmSync9(join23(dir, f), { force: true });
+  for (const f of files) rmSync9(join24(dir, f), { force: true });
   const reload = systemctl(["daemon-reload"]);
   if (!reload.ok) setExit(1);
   return {
@@ -12896,10 +12992,10 @@ var init_infra = __esm({
 // src/opsbot-core/commands/hook.ts
 import { existsSync as existsSync20, mkdirSync as mkdirSync6, readFileSync as readFileSync20, writeFileSync as writeFileSync14 } from "node:fs";
 import { homedir as homedir13 } from "node:os";
-import { dirname as dirname11, join as join24, relative as relative6 } from "node:path";
+import { dirname as dirname12, join as join25, relative as relative6 } from "node:path";
 function settingsPath(scope, dir) {
-  if (scope === "global") return join24(homedir13(), ".claude", "settings.json");
-  return join24(dir, ".claude", "settings.json");
+  if (scope === "global") return join25(homedir13(), ".claude", "settings.json");
+  return join25(dir, ".claude", "settings.json");
 }
 function hookBase(scope, dir) {
   const shim = shimPath();
@@ -12918,7 +13014,7 @@ function readSettings(p) {
   }
 }
 function writeSettings(p, s) {
-  mkdirSync6(dirname11(p), { recursive: true });
+  mkdirSync6(dirname12(p), { recursive: true });
   writeFileSync14(p, `${JSON.stringify(s, null, 2)}
 `);
 }
@@ -13202,8 +13298,8 @@ var init_sleep2 = __esm({
 });
 
 // src/opsbot-core/commands/memory.ts
-import { copyFileSync, existsSync as existsSync21, mkdirSync as mkdirSync7, readdirSync as readdirSync8, readFileSync as readFileSync21, statSync as statSync9, writeFileSync as writeFileSync15 } from "node:fs";
-import { dirname as dirname12, join as join25, resolve as resolve10 } from "node:path";
+import { copyFileSync, existsSync as existsSync21, mkdirSync as mkdirSync7, readdirSync as readdirSync9, readFileSync as readFileSync21, statSync as statSync9, writeFileSync as writeFileSync15 } from "node:fs";
+import { dirname as dirname13, join as join26, resolve as resolve10 } from "node:path";
 function settingsFor(root) {
   try {
     return loadSettings(root).settings;
@@ -13249,11 +13345,11 @@ function status(args) {
   return out;
 }
 function protocolLines() {
-  const dir = process.env.OPSBOT_PACK_DIR || join25(skillDir(), "references", "pack");
-  const f = join25(dir, "50-memory.md");
-  const alt = join25(skillDir(), PACK_SECTION);
+  const dir = process.env.OPSBOT_PACK_DIR || join26(skillDir(), "references", "pack");
+  const f = join26(dir, "50-memory.md");
+  const alt = join26(skillDir(), PACK_SECTION);
   const file = existsSync21(f) ? f : existsSync21(alt) ? alt : null;
-  if (!file) return [`(the protocol is in ${join25(skillDir(), GUIDE)})`];
+  if (!file) return [`(the protocol is in ${join26(skillDir(), GUIDE)})`];
   const items = [];
   let cur = null;
   const body = readFileSync21(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
@@ -13299,7 +13395,7 @@ function review(args) {
       })) : "0 memory files: nothing to review",
       index: st.index ? `${MEMORY_INDEX} \xB7 ${st.index.lines} lines \xB7 ${st.index.bytes} bytes` : `no ${MEMORY_INDEX}`,
       protocol: protocolLines(),
-      guide: join25(skillDir(), GUIDE),
+      guide: join26(skillDir(), GUIDE),
       help: [`For each file: fold, update, keep or prune; then run \`${cli} memory review --done --note "<what was folded where>"\``]
     };
     return out2;
@@ -13342,20 +13438,20 @@ function indexTarget(line) {
 }
 function planImport(src, dest) {
   const plan = { copy: [], same: [], clashes: [], skipped: [], indexAdd: [], indexSkipped: [] };
-  for (const e of readdirSync8(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const e of readdirSync9(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (e.name === MEMORY_INDEX) continue;
     if (e.name.startsWith(".") || !e.isFile()) {
       plan.skipped.push(e.name);
       continue;
     }
-    const to = join25(dest, e.name);
+    const to = join26(dest, e.name);
     if (!existsSync21(to)) plan.copy.push(e.name);
-    else if (statSync9(to).isFile() && readFileSync21(to).equals(readFileSync21(join25(src, e.name)))) plan.same.push(e.name);
+    else if (statSync9(to).isFile() && readFileSync21(to).equals(readFileSync21(join26(src, e.name)))) plan.same.push(e.name);
     else plan.clashes.push(e.name);
   }
-  const srcIdx = join25(src, MEMORY_INDEX);
+  const srcIdx = join26(src, MEMORY_INDEX);
   if (existsSync21(srcIdx)) {
-    const destIdx = join25(dest, MEMORY_INDEX);
+    const destIdx = join26(dest, MEMORY_INDEX);
     const have = existsSync21(destIdx) ? readFileSync21(destIdx, "utf8").split("\n") : [];
     const haveLines = new Set(have.map((l) => l.trim()).filter(Boolean));
     const haveTargets = new Set(have.map(indexTarget).filter((t) => t !== null));
@@ -13396,11 +13492,11 @@ function importCommand(args) {
   const dry = flags["dry-run"] === true;
   if (!dry) {
     mkdirSync7(dest, { recursive: true });
-    for (const f of plan.copy) copyFileSync(join25(src, f), join25(dest, f));
+    for (const f of plan.copy) copyFileSync(join26(src, f), join26(dest, f));
     if (plan.indexAdd.length) {
-      const destIdx = join25(dest, MEMORY_INDEX);
+      const destIdx = join26(dest, MEMORY_INDEX);
       const cur = existsSync21(destIdx) ? readFileSync21(destIdx, "utf8") : "";
-      mkdirSync7(dirname12(destIdx), { recursive: true });
+      mkdirSync7(dirname13(destIdx), { recursive: true });
       writeFileSync15(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
 `);
     }
@@ -14006,7 +14102,7 @@ var init_worktrees2 = __esm({
 // src/opsbot-core/commands/logbranch.ts
 import { createHash as createHash5 } from "node:crypto";
 import { existsSync as existsSync23, mkdirSync as mkdirSync8, readFileSync as readFileSync22, writeFileSync as writeFileSync17 } from "node:fs";
-import { isAbsolute as isAbsolute3, join as join26, resolve as resolve12 } from "node:path";
+import { isAbsolute as isAbsolute3, join as join27, resolve as resolve12 } from "node:path";
 function needBranch(root, _what) {
   return logBranch(root);
 }
@@ -14184,8 +14280,8 @@ function parseSheet(name) {
 function fetchPeer(root, source, branch) {
   const src = /^[a-z][a-z0-9+.-]*:\/\//i.test(source) || /^[^/]+@[^:]+:/.test(source) ? source : resolve12(process.cwd(), source);
   const id = createHash5("sha256").update(src).digest("hex").slice(0, 16);
-  const dir = gitPath(root, join26("opsbot-peers", `${id}.git`));
-  if (!existsSync23(join26(dir, "HEAD"))) {
+  const dir = gitPath(root, join27("opsbot-peers", `${id}.git`));
+  if (!existsSync23(join27(dir, "HEAD"))) {
     mkdirSync8(dir, { recursive: true });
     const init = run("git", ["init", "-q", "--bare", dir], { timeoutMs: FETCH_TIMEOUT_MS2 });
     if (init.code !== 0) throw new AxiError(`cannot make a place for ${source}'s log: ${init.stderr.trim().split("\n")[0] ?? ""}`, "CANNOT_RUN");
@@ -14298,8 +14394,8 @@ var init_logbranch = __esm({
 });
 
 // src/opsbot-core/commands/migrate.ts
-import { copyFileSync as copyFileSync2, existsSync as existsSync24, mkdirSync as mkdirSync9, readdirSync as readdirSync9, readFileSync as readFileSync23, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync18 } from "node:fs";
-import { basename as basename10, dirname as dirname13, extname, join as join27 } from "node:path";
+import { copyFileSync as copyFileSync2, existsSync as existsSync24, mkdirSync as mkdirSync9, readdirSync as readdirSync10, readFileSync as readFileSync23, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync18 } from "node:fs";
+import { basename as basename10, dirname as dirname14, extname, join as join28 } from "node:path";
 function nameFor(path) {
   const stem = basename10(path).replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "");
   return (stem || "ledger").slice(0, 64);
@@ -14309,11 +14405,11 @@ function trackedFiles(root) {
   return r.code === 0 ? r.stdout.split("\0").filter(Boolean) : [];
 }
 function walkFiles(root, rel) {
-  const abs = join27(root, rel);
+  const abs = join28(root, rel);
   if (!existsSync24(abs)) return [];
   if (!statSync10(abs).isDirectory()) return [rel];
   const out = [];
-  for (const e of readdirSync9(abs, { withFileTypes: true })) {
+  for (const e of readdirSync10(abs, { withFileTypes: true })) {
     const p = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) out.push(...walkFiles(root, p));
     else if (e.isFile()) out.push(p);
@@ -14389,12 +14485,12 @@ function inventory(root, raw, assigns) {
     if (seen.has(path)) return;
     seen.add(path);
     const a = assigns.get(path);
-    const exists = existsSync24(join27(root, path));
+    const exists = existsSync24(join28(root, path));
     if (a && !OLD_KIT_FILES.includes(path)) sources.push({ path, kind: a.kind, name: a.name ?? (a.kind === "ledger" || a.kind === "state" ? nameFor(path) : void 0), why, tracked: tracked.has(path), exists });
     else sources.push({ path, kind, ...name ? { name } : {}, why, tracked: tracked.has(path), exists });
   };
   const kitKind = { [OLD_CYCLE_LOG]: "cycles", [OLD_OUTAGES]: "outages", [OLD_SEEN]: "seen", [OLD_WATERMARK]: "watermark" };
-  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync24(join27(root, f))) add(f, kitKind[f], "the kit's log");
+  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync24(join28(root, f))) add(f, kitKind[f], "the kit's log");
   const posts = postLogs(raw);
   const byPath = new Map(Object.entries(posts).map(([ch, p]) => [p, ch]));
   const classify2 = (p, why) => {
@@ -14411,7 +14507,7 @@ function inventory(root, raw, assigns) {
     if (files.length === 0) absent.push(entry);
     for (const f of files) if (!OLD_KIT_FILES.includes(f)) classify2(f, `listed in ${OLD_PATHS_KEY}`);
   }
-  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync24(join27(root, p))) add(p, "posts", `the ${ch} post log`, ch);
+  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync24(join28(root, p))) add(p, "posts", `the ${ch} post log`, ch);
   const rd = runsDir(raw);
   for (const f of [.../* @__PURE__ */ new Set([...walkFiles(root, rd), ...[...tracked].filter((t) => t.startsWith(`${rd}/`))])].sort()) {
     if (f.endsWith(".md") && basename10(f) !== "README.md") add(f, "runs", "a routine run");
@@ -14420,7 +14516,7 @@ function inventory(root, raw, assigns) {
   const hooks = [...tracked].filter((f) => f.startsWith("opsbot.d/"));
   const hookText = hooks.map((h) => {
     try {
-      return [h, readFileSync23(join27(root, h), "utf8")];
+      return [h, readFileSync23(join28(root, h), "utf8")];
     } catch {
       return [h, ""];
     }
@@ -14482,7 +14578,7 @@ function build2(root, sources, branch, now) {
       count3(sheet === "ledgers" ? `ledgers/${String(rec.ledger)}` : sheet === "posts" ? `posts/${String(rec.channel)}` : sheet);
     };
     if (src.kind === "runs") {
-      const text = readFileSync23(join27(root, src.path), "utf8");
+      const text = readFileSync23(join28(root, src.path), "utf8");
       tally.lines = 1;
       const at0 = lineTimes(root, src.path, now)[0] ?? now;
       try {
@@ -14508,7 +14604,7 @@ function build2(root, sources, branch, now) {
       continue;
     }
     if (src.kind === "state") {
-      const text = readFileSync23(join27(root, src.path), "utf8");
+      const text = readFileSync23(join28(root, src.path), "utf8");
       tally.lines = 1;
       const times2 = lineTimes(root, src.path, now).sort();
       const at = times2[times2.length - 1] ?? now;
@@ -14583,7 +14679,7 @@ function build2(root, sources, branch, now) {
 function readLines2(root, path, keepEmpty = false) {
   let text;
   try {
-    text = readFileSync23(join27(root, path), "utf8");
+    text = readFileSync23(join28(root, path), "utf8");
   } catch {
     return [];
   }
@@ -14698,7 +14794,7 @@ function logMigrate(args) {
   }
   const headText = showHead(root, "opsbot.json");
   if (headText === null) throw new AxiError("opsbot.json is not committed in this checkout", "CANNOT_RUN");
-  const wt = existsSync24(join27(root, "opsbot.json")) ? readFileSync23(join27(root, "opsbot.json"), "utf8") : null;
+  const wt = existsSync24(join28(root, "opsbot.json")) ? readFileSync23(join28(root, "opsbot.json"), "utf8") : null;
   if (wt !== headText) {
     throw new AxiError("opsbot.json has changes that are not committed; the prepared commit is made from the one at HEAD", "CANNOT_RUN", ["Commit or discard the change to opsbot.json, then run log migrate again"]);
   }
@@ -14806,9 +14902,9 @@ function logMigrate(args) {
   const backup = gitPath(root, "opsbot-migrate");
   for (const s of ignored) {
     if (!s.exists) continue;
-    const dst = join27(backup, s.path);
-    mkdirSync9(dirname13(dst), { recursive: true });
-    copyFileSync2(join27(root, s.path), dst);
+    const dst = join28(backup, s.path);
+    mkdirSync9(dirname14(dst), { recursive: true });
+    copyFileSync2(join28(root, s.path), dst);
   }
   const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim() || "main";
   const body = [
@@ -14846,7 +14942,7 @@ ${body}
     `${untrackedLeft.length ? 5 : 4}. Start the loop again: \`${cli} cycle begin\` writes to ${branch} from here on. Until step 3 it refuses to run.`,
     ...built.ledgers.size || built.states.size ? [`${untrackedLeft.length ? 6 : 5}. Change the hooks that wrote ${[...built.ledgers].map((n) => `ledger ${n}`).concat([...built.states].map((n) => `state ${n}`)).join(", ")} to \`${cli} log append <ledger>\` and \`${cli} log state set <name>\`, and delete any repo-sync hook of the bot's own: cycle begin fast-forwards the checkout itself`] : [`${untrackedLeft.length ? 6 : 5}. Delete any repo-sync hook of the bot's own: cycle begin fast-forwards the checkout itself`]
   ];
-  if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join27(backup, s.path)}`);
+  if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join28(backup, s.path)}`);
   return out;
 }
 var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj4, norm;
@@ -14878,7 +14974,7 @@ var init_migrate = __esm({
 
 // src/opsbot-core/commands/simple.ts
 import { existsSync as existsSync25, readFileSync as readFileSync24 } from "node:fs";
-import { join as join28 } from "node:path";
+import { join as join29 } from "node:path";
 function nextDelayCommand(args) {
   parseArgs(args, {}, "next-delay");
   const root = requireRoot();
@@ -15014,7 +15110,7 @@ function settingsCommand(args) {
     text = showHead(root, SETTINGS_FILE);
     where = `${SETTINGS_FILE} at HEAD`;
   } else {
-    const p = join28(root, SETTINGS_FILE);
+    const p = join29(root, SETTINGS_FILE);
     text = existsSync25(p) ? readFileSync24(p, "utf8") : null;
     where = SETTINGS_FILE;
   }
@@ -15024,7 +15120,7 @@ function settingsCommand(args) {
     ]);
   }
   const { raw, problems } = parseSettingsText(text, where);
-  const claude = join28(root, ".claude", "settings.json");
+  const claude = join29(root, ".claude", "settings.json");
   if (raw && existsSync25(claude)) {
     try {
       const cs = JSON.parse(readFileSync24(claude, "utf8"));

@@ -191,6 +191,15 @@ outside the list, a dirty tree, a rebase conflict, aborted at once) changes noth
 item for a person, said again only when origin moves. The closing line says `records pushed`
 or `records not pushed: <why>` when there was something to push.
 
+`gitsheets-axi` commits records without touching the index or the working tree, so `git status`
+shows each record it wrote as a staged change that would undo it. Before `pull` or `sync` judges
+the tree, it puts those paths back to `HEAD`: a path under the `root` of any sheet configured at
+`HEAD` whose index and working tree agree, differ from `HEAD`, and hold what the path held at an
+earlier commit (or no file, when an earlier commit had none). Anything else under a sheet root, a
+person's edit, still counts as dirty and is left alone. A record a recent commit created and a
+person removed with `git rm` comes back; make that removal through gitsheets. A bot that kept its
+own hook to reset this state deletes it.
+
 `repo_sync_paths` (optional) is a list of repo-relative path prefixes. Unset, it is
 `memory.dir` (unless memory is off) plus the `root` of each sheet a `record.recall` entry
 names, read from `.gitsheets/<sheet>.toml` at `HEAD`; a sheet with no root, or the repo itself
@@ -295,7 +304,8 @@ terminal is a log and not a channel (`12-console.md`), that what must outlive a 
 goes in a sheet with a recall (`14-record.md`), that every issue and pull request a person reads
 about is a link in the form `TAG#123` or `TAG PR#123` (`16-references.md`, followed by the bot's
 tags from `references.repos` when it has any), when a mention is worth a person's attention and
-how to make one that notifies (`18-attention.md`), the delegation rubric (`20-delegation.md`: which model class earns which work, and what the
+how to make one that notifies (`18-attention.md`), that no person is given a time resting only
+on the bot's own guess at how long its work will take (`19-promised-times.md`), the delegation rubric (`20-delegation.md`: which model class earns which work, and what the
 loop keeps for itself), where a builder's worktree goes and who removes it, and that no process outlives its work (`22-worktrees.md`), how to read the digest (`30-digest.md`), where scratch files go
 (`40-scratch.md`), how routines work (`45-routines.md`, only when the bot has a routine
 definition) and what memory files are for (`50-memory.md`, only while auto memory is on). They update with `npx skills update`, so no bot copies them into
@@ -455,7 +465,7 @@ record.** They live apart.
 ### Cold start
 
 - `scripts/opsbot-core start [--continue] [--dry-run] [-- <extra claude args>]` — Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this.
-- `scripts/opsbot-core cold-start [--write]` — Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, delegation, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`.
+- `scripts/opsbot-core cold-start [--write]` — Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, promised times, delegation, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`.
 - `scripts/opsbot-core gate check` — PreToolUse body: exit 0 when nothing is pending or this call reads the pack whole; otherwise deny (exit 2).
 
 ### State

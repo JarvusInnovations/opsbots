@@ -51,12 +51,14 @@ describe("cold-start", () => {
     const kr = out.indexOf("═══ 1.3 What must outlive a compaction goes in a record (the kit's; updates with the skill)");
     const kl = out.indexOf("═══ 1.4 Every issue and pull request is a link (the kit's; updates with the skill)");
     const ka = out.indexOf("═══ 1.5 A mention costs the person something (the kit's; updates with the skill)");
-    const k2 = out.indexOf("═══ 1.6 Delegation (the kit's; updates with the skill)");
+    const kt = out.indexOf("═══ 1.6 Do not promise a time you made up (the kit's; updates with the skill)");
+    const k2 = out.indexOf("═══ 1.7 Delegation (the kit's; updates with the skill)");
     expect(kc).toBeGreaterThan(k1);
     expect(kr).toBeGreaterThan(kc);
     expect(kl).toBeGreaterThan(kr);
     expect(ka).toBeGreaterThan(kl);
-    expect(k2).toBeGreaterThan(ka);
+    expect(kt).toBeGreaterThan(ka);
+    expect(k2).toBeGreaterThan(kt);
     const i2 = out.indexOf("═══ 2. owed");
     expect(k1).toBeGreaterThan(i1);
     expect(k2).toBeGreaterThan(k1);

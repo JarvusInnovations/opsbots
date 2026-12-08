@@ -178,6 +178,35 @@ describe("the pack sections", () => {
     }
   });
 
+  test("19-promised-times.md carries the spec's text verbatim under a one-line comment header", () => {
+    const text = readFileSync(join(PACK, "19-promised-times.md"), "utf8");
+    const [header, ...rest] = text.split("\n");
+    expect(header).toMatch(/^<!-- .* -->$/);
+    expect(rest.join("\n")).toBe(fromSpec("19-promised-times.md"));
+  });
+
+  test("the promised-times section sorts right after the attention section and before the mode sections, and rides every pack", () => {
+    const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
+    const at = (f: string) => files.indexOf(f);
+    expect(at("19-promised-times.md")).toBe(at("18-attention.md") + 1);
+    for (const mode of files.filter((f) => /-mode-/.test(f))) expect(at(mode)).toBeGreaterThan(at("19-promised-times.md"));
+    for (const settings of [{ loop: { prompt: "p", mode: "dispatcher" } }, { loop: { prompt: "p", mode: "strategist" } }, { memory: false }]) {
+      bot = makeBot();
+      setSettings(bot, settings);
+      const out = cli(bot, ["cold-start"], { now: T0 }).out;
+      const a = out.indexOf("A mention costs the person something (the kit's");
+      const t = out.indexOf("Do not promise a time you made up (the kit's");
+      const d = out.indexOf("Delegation (the kit's");
+      const m = out.indexOf("Your loop mode:");
+      expect(a).toBeGreaterThan(0);
+      expect(t).toBeGreaterThan(a);
+      expect(d).toBeGreaterThan(t);
+      expect(m).toBeGreaterThan(t);
+      expect(out).toContain("Working on it now; I'll\n  report back here shortly.");
+      bot.cleanup();
+    }
+  });
+
   test("10-writing.md carries specs/writing.md verbatim under a one-line comment header", () => {
     const [header, blank, ...rest] = readFileSync(join(PACK, "10-writing.md"), "utf8").split("\n");
     expect(header).toMatch(/^<!-- .* -->$/);
