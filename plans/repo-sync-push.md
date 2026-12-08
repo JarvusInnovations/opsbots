@@ -1,6 +1,7 @@
 ---
 status: done
 done: 2026-12-07
+pr: 158
 depends: [log-branch-migrate]
 specs:
   - specs/skills/opsbot-core.md
