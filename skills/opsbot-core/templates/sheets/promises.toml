@@ -29,7 +29,7 @@ description = 'What was promised, as said'
 [gitsheet.schema.properties.due]
 type = 'string'
 format = 'date'
-description = "When it is due, YYYY-MM-DD in the bot's timezone"
+description = "When it is due, YYYY-MM-DD in the bot's timezone: a date a person or something outside the bot set, or the day the bot said it would look again, never its own guess at how long its work will take"
 
 [gitsheet.schema.properties.status]
 type = 'string'
