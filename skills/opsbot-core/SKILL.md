@@ -191,6 +191,15 @@ outside the list, a dirty tree, a rebase conflict, aborted at once) changes noth
 item for a person, said again only when origin moves. The closing line says `records pushed`
 or `records not pushed: <why>` when there was something to push.
 
+`gitsheets-axi` commits records without touching the index or the working tree, so `git status`
+shows each record it wrote as a staged change that would undo it. Before `pull` or `sync` judges
+the tree, it puts those paths back to `HEAD`: a path under the `root` of any sheet configured at
+`HEAD` whose index and working tree agree, differ from `HEAD`, and hold what the path held at an
+earlier commit (or no file, when an earlier commit had none). Anything else under a sheet root, a
+person's edit, still counts as dirty and is left alone. A record a recent commit created and a
+person removed with `git rm` comes back; make that removal through gitsheets. A bot that kept its
+own hook to reset this state deletes it.
+
 `repo_sync_paths` (optional) is a list of repo-relative path prefixes. Unset, it is
 `memory.dir` (unless memory is off) plus the `root` of each sheet a `record.recall` entry
 names, read from `.gitsheets/<sheet>.toml` at `HEAD`; a sheet with no root, or the repo itself

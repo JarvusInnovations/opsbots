@@ -5,10 +5,12 @@
  * remote, the bot's checkout, and a person's clone.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BASE_SETTINGS, cli, git, makeBot, writeStream, type Bot } from "./helpers";
-import { syncPaths, sheetRoot } from "../src/opsbot-core/sync";
+import { BASE_SETTINGS, cli, git, makeBot, realBin, writeStream, type Bot } from "./helpers";
+import { resetStaleSheetPaths, sheetRoots, staleSheetPaths, syncPaths, sheetRoot } from "../src/opsbot-core/sync";
+import { listWorktrees } from "../src/opsbot-core/worktrees";
 import { withDefaults } from "../src/opsbot-core/settings";
 
 setDefaultTimeout(120_000);
@@ -25,7 +27,7 @@ afterEach(() => {
 const WORK_SHEET = "[gitsheet]\nroot = 'records/work'\npath = '${{ id }}'\n";
 
 /** A bot with `repo_sync: sync`, a `work` sheet a recall names, a remote, and a person's clone. */
-function synced(settings: Record<string, unknown> = {}): { b: Bot; person: string; remote: string } {
+function synced(settings: Record<string, unknown> = {}, sheet = WORK_SHEET): { b: Bot; person: string; remote: string } {
   const b = makeBot({
     settings: {
       ...BASE_SETTINGS,
@@ -37,7 +39,7 @@ function synced(settings: Record<string, unknown> = {}): { b: Bot; person: strin
   });
   bots.push(b);
   mkdirSync(join(b.root, ".gitsheets"), { recursive: true });
-  writeFileSync(join(b.root, ".gitsheets", "work.toml"), WORK_SHEET);
+  writeFileSync(join(b.root, ".gitsheets", "work.toml"), sheet);
   git(b.root, "add", "-A");
   git(b.root, "commit", "-q", "-m", "init");
   const remote = join(b.home, "remote.git");
@@ -237,5 +239,174 @@ describe("the allowlist", () => {
     expect(paths.code).toBe(1);
     expect(paths.out).toContain("repo_sync_paths[0]");
     expect(paths.out).toContain("repo_sync_paths[1]");
+  });
+});
+
+// ------------------------------------------------------------------ gitsheets' stale index
+
+const GS = realBin("gitsheets-axi");
+/** The real gitsheets-axi, run in the bot's checkout: it commits through plumbing and leaves the
+ * index and working tree behind HEAD. */
+const gs = (b: Bot, ...args: string[]) => {
+  const r = spawnSync(GS ?? "gitsheets-axi", args, { cwd: b.root, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`gitsheets-axi ${args.join(" ")}: ${r.stdout}${r.stderr}`);
+};
+/** A bucketed sheet: a status change moves the record's file. */
+const BUCKETED = "[gitsheet]\nroot = 'records/work'\npath = '${{ status }}/${{ id }}'\n";
+const status = (root: string) => git(root, "status", "--porcelain", "--untracked-files=all").trim();
+const at = (b: Bot, p: string) => existsSync(join(b.root, p));
+
+/** A bot whose sheet already holds record `a` (open), pushed, with a clean tree. */
+function withRecord(settings: Record<string, unknown> = {}) {
+  const s = synced(settings, BUCKETED);
+  gs(s.b, "upsert", "work", "--data", JSON.stringify({ id: "a", status: "open", title: "first" }));
+  git(s.b.root, "reset", "-q", "--hard");
+  git(s.b.root, "push", "-q", "origin", "main");
+  expect(status(s.b.root)).toBe("");
+  return s;
+}
+
+const WRITES: Array<[string, (b: Bot) => void, string, Array<[string, boolean]>]> = [
+  ["an upsert of a new record", (b) => gs(b, "upsert", "work", "--data", JSON.stringify({ id: "b", status: "open", title: "new" })), "D  records/work/open/b.toml", [["records/work/open/b.toml", true]]],
+  ["a patch", (b) => gs(b, "patch", "work", JSON.stringify({ id: "a" }), "--patch", JSON.stringify({ title: "changed" })), "M  records/work/open/a.toml", [["records/work/open/a.toml", true]]],
+  ["a move between buckets", (b) => gs(b, "patch", "work", JSON.stringify({ id: "a" }), "--patch", JSON.stringify({ status: "done" })), "R  records/work/done/a.toml -> records/work/open/a.toml", [["records/work/open/a.toml", false], ["records/work/done/a.toml", true]]],
+  ["a delete", (b) => gs(b, "delete", "work", "open/a"), "A  records/work/open/a.toml", [["records/work/open/a.toml", false]]],
+];
+
+describe("gitsheets' stale index", () => {
+  test.skipIf(!GS)("the sheet roots are read from every .gitsheets/*.toml at HEAD", () => {
+    const { b } = synced({}, BUCKETED);
+    writeFileSync(join(b.root, ".gitsheets", "loose.toml"), "[gitsheet]\npath = '${{ id }}'\n");
+    writeFileSync(join(b.root, ".gitsheets", "other.toml"), "[gitsheet]\nroot = './notes/other/'\npath = '${{ id }}'\n");
+    git(b.root, "add", "-A");
+    git(b.root, "commit", "-q", "-m", "two more sheets");
+    expect(sheetRoots(b.root)).toEqual(["notes/other", "records/work"]);
+  });
+
+  for (const [name, write, shown, files] of WRITES) {
+    test.skipIf(!GS)(`${name} followed by a diverged origin: records pushed, the tree clean`, () => {
+      const { b, person, remote } = withRecord();
+      write(b);
+      // the reproduction: git status shows the write as a staged change that would undo it
+      expect(status(b.root)).toBe(shown);
+      const mine = head(b.root);
+      const theirs = push(person, "notes.md", "a note\n");
+      const r = cli(b, ["cycle", "begin"], { now: T });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("records pushed");
+      expect(r.out).not.toContain("repo-sync");
+      expect(originHead(remote)).toBe(head(b.root));
+      expect(git(b.root, "rev-parse", "HEAD~1").trim()).toBe(theirs);
+      expect(git(b.root, "diff", mine, "HEAD", "--name-only").trim()).toBe("notes.md");
+      expect(status(b.root)).toBe("");
+      for (const [f, present] of files) expect([f, at(b, f)]).toEqual([f, present]);
+    });
+  }
+
+  test.skipIf(!GS)("several writes, pushed while the index stayed behind, then only origin moves: fast-forwarded", () => {
+    const { b, person, remote } = withRecord();
+    for (const [, write] of WRITES) write(b);
+    expect(status(b.root)).not.toBe("");
+    // a plain push leaves the index where it was
+    git(b.root, "push", "-q", "origin", "main");
+    const theirs = push(person, "notes.md", "a note\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("repo-sync");
+    expect(head(b.root)).toBe(theirs);
+    expect(originHead(remote)).toBe(theirs);
+    expect(status(b.root)).toBe("");
+    expect(at(b, "records/work/open/b.toml")).toBe(true);
+    // the delete named open/a, which the move had already emptied: done/a stays
+    expect(at(b, "records/work/open/a.toml")).toBe(false);
+    expect(at(b, "records/work/done/a.toml")).toBe(true);
+  });
+
+  test.skipIf(!GS)("pull gets the same: the stale index does not stop a fast-forward", () => {
+    const { b, person } = withRecord({ repo_sync: "pull" });
+    gs(b, "patch", "work", JSON.stringify({ id: "a" }), "--patch", JSON.stringify({ status: "done" }));
+    git(b.root, "push", "-q", "origin", "main");
+    const theirs = push(person, "notes.md", "a note\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(0);
+    expect(head(b.root)).toBe(theirs);
+    expect(status(b.root)).toBe("");
+  });
+
+  test.skipIf(!GS)("a person's edit to a record gitsheets wrote is refused and left untouched", () => {
+    const { b, person, remote } = withRecord();
+    gs(b, "patch", "work", JSON.stringify({ id: "a" }), "--patch", JSON.stringify({ title: "changed" }));
+    const edit = 'id = "a"\nstatus = "open"\ntitle = "a person typed this"\n';
+    writeFileSync(join(b.root, "records/work/open/a.toml"), edit);
+    expect(staleSheetPaths(b.root)).toEqual([]);
+    const mine = head(b.root);
+    const theirs = push(person, "notes.md", "x\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(10);
+    expect(r.out).toContain("uncommitted changes (records/work/open/a.toml)");
+    expect(r.out).toContain("records not pushed:");
+    expect(head(b.root)).toBe(mine);
+    expect(originHead(remote)).toBe(theirs);
+    expect(readFileSync(join(b.root, "records/work/open/a.toml"), "utf8")).toBe(edit);
+  });
+
+  test.skipIf(!GS)("a person's edit to a record gitsheets never touched is refused and left untouched; the stale one beside it is put back", () => {
+    const { b, person } = withRecord();
+    gs(b, "upsert", "work", "--data", JSON.stringify({ id: "c", status: "open", title: "c" }));
+    git(b.root, "reset", "-q", "--hard");
+    gs(b, "upsert", "work", "--data", JSON.stringify({ id: "b", status: "open", title: "new" }));
+    const edit = 'id = "a"\nstatus = "open"\ntitle = "by hand"\n';
+    writeFileSync(join(b.root, "records/work/open/a.toml"), edit);
+    // a hand edit staged with git add holds content no commit has: a person's, too
+    const staged = 'id = "c"\nstatus = "open"\ntitle = "staged by hand"\n';
+    writeFileSync(join(b.root, "records/work/open/c.toml"), staged);
+    git(b.root, "add", "records/work/open/c.toml");
+    const mine = head(b.root);
+    push(person, "notes.md", "x\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(10);
+    expect(r.out).toContain("records/work/open/a.toml");
+    expect(r.out).toContain("2 files have uncommitted changes");
+    expect(head(b.root)).toBe(mine);
+    expect(readFileSync(join(b.root, "records/work/open/a.toml"), "utf8")).toBe(edit);
+    expect(readFileSync(join(b.root, "records/work/open/c.toml"), "utf8")).toBe(staged);
+    expect(at(b, "records/work/open/b.toml")).toBe(true);
+    expect(git(b.root, "status", "--porcelain", "--untracked-files=all").split("\n").filter(Boolean).sort()).toEqual(["M  records/work/open/c.toml", " M records/work/open/a.toml"].sort());
+  });
+
+  test.skipIf(!GS)("an edit outside the sheet roots is unchanged behavior: refused, kept, named alone", () => {
+    const { b, person, remote } = withRecord();
+    gs(b, "patch", "work", JSON.stringify({ id: "a" }), "--patch", JSON.stringify({ status: "done" }));
+    writeFileSync(join(b.root, "rules.md"), "an edit not committed\n");
+    const mine = head(b.root);
+    const theirs = push(person, "notes.md", "x\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(10);
+    expect(r.out).toContain("1 file has uncommitted changes (rules.md)");
+    expect(head(b.root)).toBe(mine);
+    expect(originHead(remote)).toBe(theirs);
+    expect(readFileSync(join(b.root, "rules.md"), "utf8")).toBe("an edit not committed\n");
+  });
+
+  test.skipIf(!GS)("what is put back is a state a commit holds: nothing is lost from history", () => {
+    const { b } = withRecord();
+    const before = readFileSync(join(b.root, "records/work/open/a.toml"), "utf8");
+    gs(b, "patch", "work", JSON.stringify({ id: "a" }), "--patch", JSON.stringify({ title: "changed" }));
+    expect(resetStaleSheetPaths(b.root)).toEqual(["records/work/open/a.toml"]);
+    expect(status(b.root)).toBe("");
+    expect(readFileSync(join(b.root, "records/work/open/a.toml"), "utf8")).not.toBe(before);
+    expect(git(b.root, "show", "HEAD~1:records/work/open/a.toml")).toBe(before);
+    // so is a hand-staged removal of a record a recent commit created: HEAD's file comes back
+    git(b.root, "rm", "-q", "records/work/open/a.toml");
+    expect(resetStaleSheetPaths(b.root)).toEqual(["records/work/open/a.toml"]);
+    expect(status(b.root)).toBe("");
+  });
+
+  test.skipIf(!GS)("worktrees does not count the stale paths as the checkout's uncommitted changes", () => {
+    const { b } = withRecord();
+    for (const [, write] of WRITES) write(b);
+    writeFileSync(join(b.root, "rules.md"), "an edit not committed\n");
+    const main = listWorktrees(b.root, Date.now()).find((w) => w.main)!;
+    expect(main.dirty).toBe(1);
   });
 });
