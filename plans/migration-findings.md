@@ -23,7 +23,7 @@ Five faults that bots met while moving to the log branch. Each is small and stan
    log is a ledger on the log branch could not use it.
 4. The kit's fallback session-log reader skipped the first entry of a log with no compaction,
    so a session's very first message could be missed (noted in `standard-loop-prompt`).
-5. `log migrate` was slow with thousands of seen keys.
+5. `log migrate` was slow with thousands of seen keys: profiled here; the cause is upstream.
 
 Out: any change to what `log migrate` writes.
 
@@ -64,8 +64,9 @@ Out: any change to what `log migrate` writes.
       core, with the default and a custom id field; an unreadable ledger confirms with Gmail.
 - [x] `tests/loop-prompt.test.ts`: the first message of a log with no compaction is in the
       section.
-- [ ] Migrate made faster by batching: not done. The profile shows the kit already writes one
-      batch; the cost is per record inside gitsheets-axi (Notes).
+- [x] `log migrate` profiled with 1 000, 2 000 and 6 000 synthetic seen keys and one 300-record
+      CPU profile; timings and the cause are in Notes. The kit already writes one batch, so the
+      speed-up is a follow-up in gitsheets-axi, not a change here.
 - [x] `bun run type-check` and `bun run check` clean.
 
 ## Notes
@@ -86,3 +87,9 @@ Out: any change to what `log migrate` writes.
   so it would not be faster. The fix belongs in gitsheets-axi: run the pre-check inside the one
   transaction the batch already opens. Until then a migration takes about a minute and a half
   per thousand seen keys on a busy host.
+
+## Follow-ups
+
+- gitsheets-axi: run `upsert`'s bulk pre-check (`willChange`) inside the batch's one
+  transaction instead of opening a transaction and spawning `git` per record. That is what makes
+  `log migrate` take about 70 ms a seen key.
