@@ -4,6 +4,7 @@ done: 2026-12-09
 depends: [opsbot-google-meet]
 specs:
   - specs/skills/opsbot-google.md
+pr: 176
 ---
 
 # Plan: opsbot-google, the Google Chat push
