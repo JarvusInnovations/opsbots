@@ -6,19 +6,22 @@ description: >-
   a line with no content to a wake file, and a Meet listener that hears that a transcript was
   written for a meeting the bot's account organized (through a Workspace Events subscription),
   with a reader that turns each into a check item with the meeting's times, code and document,
-  never its text. Also two Gmail readers over gws-axi (new mail in several mailboxes as items,
+  never its text, and a Google Chat listener that wakes the bot within seconds of a direct message
+  to its account or a mention of it (one Workspace Events subscription per space, every space and
+  DM it is in, re-listed), so the bot's own chat reader runs at once. Also two Gmail readers over gws-axi (new mail in several mailboxes as items,
   senders cut to the domain by default; the mail the mailboxes sent, drafts excluded), each
   capped with the watermark held for the rest; heartbeats that fail while a push is unhealthy, the
   listeners' own narrow OAuth grant, OpenTofu modules for the cloud objects, optional
   mailbox-admin scripts (gmailctl filters, one-click unsubscribe) that run only on the operator's
   word, and an install, login, ensure and status command. It listens and reads; it never sends.
-  Use when giving a bot instant mail or transcript wake-ups, reading a bot's mailboxes or sent
+  Use when giving a bot instant mail, transcript or Google Chat wake-ups, reading a bot's mailboxes or sent
   mail into its check, setting up or checking either push, signing the listener in, when mail or a
   transcript reaches the bot late or never, when a push or Gmail reader input fails or holds, or
   when a sign-in, watch, pull, history or write problem appears in a wake file. Triggers: "Gmail
   push", "Gmail reader", "sent mail", "Meet transcripts", "opsbot-google", "gmail watch",
   "Workspace Events", "Pub/Sub subscription", "wake on mail", "streams.gmail", "gmail_push",
-  "meet_push", "google-push-token", "sign-in problem", "gmail-apply", "unsubscribe".
+  "meet_push", "chat_push", "Google Chat push", "chat mentions", "google-push-token",
+  "sign-in problem", "gmail-apply", "unsubscribe".
 ---
 
 # opsbot-google: push from Google, and the Gmail readers
@@ -29,12 +32,18 @@ that is not `gmail search` or `gmail read`. The only parts that change a mailbox
 mailbox-admin scripts (`install --admin`), and you run those with `--apply` only on your
 operator's word, given for that change, each time.
 
-Two sources, each two scripts that drop into the bot's `opsbot.d/` (the `opsbot-core` lifecycle
+Three sources, each two scripts that drop into the bot's `opsbot.d/` (the `opsbot-core` lifecycle
 directories), one library they share, and one command that installs, signs in and checks them.
-A bot installs either source or both (`--source gmail|meet|both`; `gmail` by default).
+A bot installs any of them (`--source gmail|meet|chat|both|all`, or a comma list such as
+`gmail,chat`; `gmail` by default; `both` is Gmail and Meet).
 
 **Meet: Google sends the transcript event only for meetings the account organized.** A meeting
 the account was only invited to produces nothing.
+
+**Chat: the listener only wakes; your chat reader reads.** It wakes the bot for a direct message
+to its account or a mention of it. It never makes an item: the wake runs a fast check of the
+bot's own chat reader (the `heartbeat.d/` script that already reads its Google Chat), which picks
+the message up as it does at every check.
 
 | Piece | Goes to | Does |
 | --- | --- | --- |
@@ -42,7 +51,9 @@ the account was only invited to produces nothing.
 | `templates/heartbeat.d/15-gmail-push` | `opsbot.d/heartbeat.d/` | every check: no items; fails while the push is unhealthy |
 | `templates/monitor.d/35-meet-transcripts` | `opsbot.d/monitor.d/` | always on: keeps the Workspace Events subscription, pulls its events, writes a line per transcript or lifecycle event, runs the backstop |
 | `templates/heartbeat.d/25-meet-transcripts` | `opsbot.d/heartbeat.d/` | every check: one item per transcript, resolved through the Meet API; fails while the Meet push is unhealthy |
-| `templates/infra/gmail/`, `templates/infra/meet/` | your infra repo | each source's four cloud objects, as an OpenTofu module with no defaults |
+| `templates/monitor.d/32-chat-push` | `opsbot.d/monitor.d/` | always on: lists the spaces, keeps one Workspace Events subscription per space, pulls its events, looks each message up for its sender and mentions, writes a line for a DM or a mention, runs the backstop |
+| `templates/heartbeat.d/16-chat-push` | `opsbot.d/heartbeat.d/` | every check: no items; fails while the Chat push or any space's subscription is unhealthy |
+| `templates/infra/gmail/`, `infra/meet/`, `infra/chat/` | your infra repo | each source's four cloud objects, as an OpenTofu module with no defaults |
 | `scripts/google-push.mjs` | stays in the skill | the logic: OAuth, Pub/Sub, Gmail, Workspace Events, Meet, problems; the templates load it |
 | `templates/heartbeat.d/10-gmail-inbox` | `opsbot.d/heartbeat.d/` | every check: new mail in the bot's mailboxes, one item per thread; what the Gmail push's wake runs |
 | `templates/heartbeat.d/11-gmail-sent` | `opsbot.d/heartbeat.d/` | every check: mail the mailboxes sent, one item per message confirmed sent |
@@ -95,6 +106,19 @@ while it is missing); `ensure --source meet` makes the Workspace Events subscrip
 Both sources share the token file by default: sign in with `--source both` (a one-source sign-in
 that would drop an enabled source's scopes from the shared file is refused).
 
+For Chat, `--source chat`, with these differences: the topic's publisher is
+`chat-api-push@system.gserviceaccount.com` and the topic lives in the OAuth client's project
+(`templates/infra/chat/`); the client's project enables the Google Chat API and the Google
+Workspace Events API (no Chat app needs configuring); the grant is `chat.messages.readonly`,
+`chat.spaces.readonly` and `pubsub`; `streams.chat_push.user_id` is the account's Chat user,
+`users/<id>` (the same id as its directory id, and the `sender.name` of any message it posted, as
+your chat reader sees it); `ensure --source chat` makes the subscriptions; and the `wake.files`
+entry names your chat reader beside the health input:
+`{ "file": "~/.cache/<bot>/chat-push.jsonl", "inputs": ["16-chat-push", "<your chat reader>"] }`.
+A token file shared with another enabled source takes a sign-in for all of them
+(`login --source gmail,chat`; `login` refuses one that would drop the other's scopes and names
+the list).
+
 ## Settings (`streams.gmail_push`)
 
 | Key | Meaning | Default |
@@ -124,6 +148,25 @@ that would drop an enabled source's scopes from the shared file is refused).
 | `renew_hours` | how often the subscription is extended | `6` |
 | `lookback_minutes` | extra window the reader reads before `$OPSBOT_SINCE` | `30` |
 | `enrich` | a repo path to an executable that adds keys to each item (below) | unset |
+
+## Settings (`streams.chat_push`)
+
+`enabled`, `account`, `project`, `topic`, `subscription`, `token_file`, `wake_grace_seconds`,
+`problem_after_minutes` and `stale_minutes` as for Gmail; `wake_file` defaults to
+`~/.cache/<bot>/chat-push.jsonl`, `state_file` to `~/.cache/<bot>/chat-push-state.json`. Then:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `user_id` | the account's Chat user, `users/<id>` (or the bare id): its own messages never wake, a mention of it does | required |
+| `spaces` | `"all"`: every space, group chat and direct message the account is a member of, listed again every `relist_minutes`; or a list of space ids (`spaces/<id>` or the bare id) | required |
+| `mention_names` | plain names that count as a mention when written as a word (`@` optional), for people who type the name instead of picking the mention. Setting it makes the lookup ask for the message's text, matched in memory and never written | `[]` |
+| `mention_all` | a mention of `@all` wakes | `false` |
+| `group_chat_is_dm` | a message in an unnamed group chat wakes like a direct message | `false` |
+| `wake_on_every_message` | `true`, or a list of space ids: any message there wakes | `false` |
+| `include_edits` | also subscribe to edits; an edit that is for the bot wakes again | `false` |
+| `max_spaces` | spaces subscribed at most; the rest fail the health input | `100` |
+| `renew_hours` | how often every subscription is extended | `6` |
+| `relist_minutes` | how often the spaces are listed again (new DMs), and failed spaces retried | `10` |
 
 No default names a project, an address or a zone. A missing required key makes the listener
 refuse to start (it names the key) and `status` show it `missing`. Every file is created 0600 in
@@ -221,7 +264,7 @@ prints a token. It retries with backoff from 5 seconds, doubling to 5 minutes.
 
 **Problems, once each.** A failure is counted by kind: `sign-in` (no token file, a missing
 scope, a revoked grant, a 401, a 403 naming a scope), `watch`, `pull`, `history`, `write`. When a
-kind has failed for `problem_after_minutes`, or at once for `sign-in`, the listener appends
+kind has failed for `problem_after_minutes`, or at once for `sign-in` and `payload`, the listener appends
 `{"key": "gmail:problem:<kind>:<since>", "type": "problem", "kind": …, "recorded_at": …}` once and
 keeps the detail in the state file. The next success of that kind clears it; a standing problem
 survives a restart. On `sign-in` it waits 30 minutes between tries; the fix is `login`. A failed
@@ -279,6 +322,53 @@ and neither reads nor writes the cache: one unresolved item per line (`transcrip
 failed, or for the Meet push's health: no state; a problem stands; no subscription, or one not
 `ACTIVE` or lapsed; no pull within `stale_minutes`.
 
+**The Chat listener** (`monitor.d/32-chat-push`):
+
+1. **Spaces.** `spaces.list` (every space the account is a member of, direct messages included)
+   for `"all"`, or `spaces.get` once per named space for its type. At start, every
+   `relist_minutes`, and after any lifecycle event.
+2. **One subscription per space.** It lists the account's subscriptions for the new-message event
+   (`google.workspace.chat.message.v1.created`, and `.updated` with `include_edits`) once, takes
+   per space the one whose target is `//chat.googleapis.com/spaces/<id>` and whose endpoint is
+   `topic`, and creates it (none; `payloadOptions.includeResource: false`, so the longest
+   lifetime, seven days), reactivates it (`SUSPENDED`) or extends it (`ttl: "0s"`). A listing
+   ensures only new spaces and ones without a healthy subscription; every space is extended every
+   `renew_hours`. One space's failure (Google refusing a target) does not stop the others: it is
+   kept per space, raised as the `watch` problem, and fails the health input. Subscriptions
+   delivering elsewhere are never touched; one of ours for a space no longer wanted lapses.
+3. **Per message event** (a batch event names several), for a space it subscribed: one
+   `spaces.messages.get` with `fields=name,sender(name,type),annotations(type,userMention),thread(name)`
+   (and `text` with `mention_names`). It wakes for: a direct message (or a group chat with
+   `group_chat_is_dm`); a `USER_MENTION` of `user_id` (or of `users/all` with `mention_all`, or a
+   mention name); `wake_on_every_message`. Never for the account's own message. A message gone
+   (404) or no longer readable (403) is skipped.
+4. **One line per wake**: `{"key": "gchat:<message name>", "type": "message", "reason":
+   "dm"|"mention"|"space"|"unchecked", "account": …, "space": "spaces/…", "message":
+   "spaces/…/messages/…", "recorded_at": …}` (an edit's key adds `:edit:<event id>`). Never a
+   word of the text, never the sender. **Then** the state, **then** the acknowledgement, **then**
+   the backstop (`--reason chat`).
+5. **The unknown fails loudly.** An event that names no message, or a lookup with no sender,
+   wakes as `unchecked` rather than be dropped, and the first raises the `payload` problem at
+   once. A lifecycle event (`expirationReminder`, `suspended`, `expired`) writes no line: it is
+   logged with its reason and makes the listener ensure every space again.
+
+Problems as for Gmail (`chat:problem:<kind>:<since>`): `sign-in`, `spaces` (the listing, or
+spaces past `max_spaces`), `watch` (a subscription), `lookup`, `payload`, `pull`, `write`.
+
+**The Chat health input** (`heartbeat.d/16-chat-push`) prints no items. It reads the state file
+only and exits 1, one reason per line, when there is no state, a problem stands, no space is on
+record, a space's subscription is missing, not `ACTIVE`, lapsed or could not be made, spaces were
+left past `max_spaces`, or the last pull is older than `stale_minutes`. Safe under a peek.
+
+**Your chat reader picks the message up.** The wake runs a fast check of the inputs the wake
+file's entry names: `16-chat-push` and your reader. Your reader reads as it always does (since
+`$OPSBOT_SINCE`, or its own cursor) and finds the new message; the core's seen keys keep it from
+being reported twice. The listener's key is not your reader's key, and does not need to be: the
+backstop is satisfied by a check that began after the event. When a push is missed (a space whose
+subscription failed, a new DM not yet listed, a listener down), your reader still finds the
+message at the next check: polling is the backstop, and the health input says the push is not
+whole.
+
 **`enrich`** names an executable inside the bot's repo; a path outside it is refused (the input
 fails). The reader runs it once per transcript item, from the repo root, with the item as JSON
 on stdin. It prints one JSON object; each key is added to the item unless the item has it
@@ -290,10 +380,10 @@ of its meetings goes, never into the kit.
 
 | Command | Does | Exit |
 | --- | --- | --- |
-| `install [--source gmail\|gmail-read\|meet\|both] [--admin] [--dry-run] [--force]` | copies the source's scripts into `opsbot.d/` (`gmail`: the push and the readers; `gmail-read`: the readers alone; a file that differs is left without `--force`), and with `--admin` the mailbox-admin scripts into `bin/`; prints the settings blocks, the `wake.files` entry and the next commands; never writes `opsbot.json` | 0 · 2 |
-| `login --source … --client <file> [--paste]` | the installed-app sign-in with PKCE; asks for exactly `gmail.metadata` and `pubsub` (Gmail), `meetings.space.readonly` and `pubsub` (Meet), or their union (`both`); refuses a partial grant, and a one-source grant that would drop an enabled source from a shared token file; writes the token file | 0 · 1 · 2 |
-| `ensure [--source …] [--dry-run]` | creates or renews the Gmail watch now, keeping the cursor; creates, reactivates or extends the Meet subscription | 0 · 1 · 2 |
-| `status [--source …]` | one row each, `ok`, `missing` or `differs`, with the fix: the settings; the token file (present, 0600, the scopes); the subscription (answers a pull); the watch and its expiry; the last pull; standing problems; `wake.files` with inputs; each script against its template; the unit. For Meet the same rows, prefixed `meet`, with `meet events` (the Workspace Events subscription: on record, `ACTIVE`, not lapsed) in place of the watch, and a missing `user_id` row that says how to find it It only reads: a token it refreshes stays in memory, and a message its pull receives is handed straight back | 0 · 1 · 2 |
+| `install [--source gmail\|gmail-read\|meet\|chat\|both\|all\|<list>] [--admin] [--dry-run] [--force]` | copies the source's scripts into `opsbot.d/` (`gmail`: the push and the readers; `gmail-read`: the readers alone; a file that differs is left without `--force`), and with `--admin` the mailbox-admin scripts into `bin/`; prints the settings blocks, the `wake.files` entry and the next commands; never writes `opsbot.json` | 0 · 2 |
+| `login --source … --client <file> [--paste]` | the installed-app sign-in with PKCE; asks for exactly `gmail.metadata` and `pubsub` (Gmail), `meetings.space.readonly` and `pubsub` (Meet), `chat.messages.readonly`, `chat.spaces.readonly` and `pubsub` (Chat), or the union for several sources; refuses a partial grant, and a grant that would drop an enabled source from a shared token file (naming the `--source` list to use); writes the token file | 0 · 1 · 2 |
+| `ensure [--source …] [--dry-run]` | creates or renews the Gmail watch now, keeping the cursor; creates, reactivates or extends the Meet subscription; lists the Chat spaces and does the same for each space's subscription, printing one line per space and exiting 1 when any space failed | 0 · 1 · 2 |
+| `status [--source …]` | one row each, `ok`, `missing` or `differs`, with the fix: the settings; the token file (present, 0600, the scopes); the subscription (answers a pull); the watch and its expiry; the last pull; standing problems; `wake.files` with inputs; each script against its template; the unit. For Meet the same rows, prefixed `meet`, with `meet events` (the Workspace Events subscription: on record, `ACTIVE`, not lapsed) in place of the watch, and a missing `user_id` row that says how to find it. For Chat, prefixed `chat`, with `chat spaces` and one `chat space spaces/<id>` row per space (its type, and its subscription `ACTIVE` and not lapsed, or the error that kept it from one) in place of the watch; a `wake.files` entry that names `16-chat-push` alone `differs` (a wake would run no reader). It only reads: a token it refreshes stays in memory, and a message its pull receives is handed straight back | 0 · 1 · 2 |
 
 `--source` defaults to `gmail`. `status` checks the readers under `gmail-read`, or under `gmail`
 when `streams.gmail` is set or a reader is installed: the settings, each account readable through
@@ -312,6 +402,14 @@ template.
 - **A transcript never arrives.** The account must have organized the meeting. Then `status
   --source meet`: `meet events` not `ok` (a `suspended` item names the cause in the journal: a
   revoked grant, or a lost publisher grant on the topic), or the Meet listener's unit.
+- **A Chat message reaches the bot only at its next check.** `status --source chat`: a `chat
+  space` row not `ok` (Google refused that space, or its subscription was suspended: the cause is
+  in `journalctl --user -u opsbot-<bot>-monitor-32-chat-push`), the `wake.files` row (your reader
+  must be named), or the unit. A DM opened since the last listing is subscribed within
+  `relist_minutes`; its first message waits for the check.
+- **An `unchecked` line, or a `payload` problem.** Google sent an event the listener could not
+  read as a message. It woke the bot anyway; the journal names the event type. If it repeats,
+  Google's event shape has changed.
 - **A `resync` line.** Google dropped the cursor (it keeps history for about a week, sometimes
   less). The bot's inbox reader should read back further than usual once.
 - **`10-gmail-inbox` or `11-gmail-sent` fails.** The reason is gws-axi's own line, prefixed with
@@ -322,7 +420,7 @@ template.
 ## Test-only environment
 
 `OPSBOT_GOOGLE_AUTH_URL`, `OPSBOT_GOOGLE_TOKEN_URL`, `OPSBOT_GOOGLE_GMAIL_URL`,
-`OPSBOT_GOOGLE_PUBSUB_URL`, `OPSBOT_GOOGLE_EVENTS_URL` and `OPSBOT_GOOGLE_MEET_URL` point the endpoints at a stand-in server; `OPSBOT_GOOGLE_BACKOFF_MS`
+`OPSBOT_GOOGLE_PUBSUB_URL`, `OPSBOT_GOOGLE_EVENTS_URL`, `OPSBOT_GOOGLE_MEET_URL` and `OPSBOT_GOOGLE_CHAT_URL` point the endpoints at a stand-in server; `OPSBOT_GOOGLE_BACKOFF_MS`
 and `OPSBOT_GOOGLE_SIGNIN_RETRY_MS` shorten the waits; `OPSBOT_GOOGLE_PUSH` names another copy
 of the library. For the readers, `GWS_AXI` names the gws-axi binary, `OPSBOT_GMAIL_BACKOFF_MS`
 shortens the rate-limit wait, `OPSBOT_GMAIL_READ` names another copy of `gmail-read.mjs`, and
