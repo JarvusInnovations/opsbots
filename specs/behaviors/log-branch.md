@@ -43,7 +43,10 @@ a record must carry.
   `opsbot-core log append <ledger>` (a JSON record on stdin) or `opsbot-core log state set
   <name>`, and reads with `opsbot-core log read <sheet> [--since <time>] [--filter …]` and
   `opsbot-core log state get <name>`. Writes made during a cycle ride that cycle's commit.
-  A write made outside a cycle (a person running a script by hand) is its own commit.
+  A write made outside a cycle (a person running a script by hand) is its own commit. The
+  skill ships the wrapper a script uses for all of this, in JavaScript and shell, with a test
+  double ([The log client library](../skills/opsbot-core.md#the-log-client-library)); only the
+  checkout that writes the log writes it, and a person's clone keeps its appends in `.scratch/`.
 - **A ledger record that changes later is a record, not a log line.** A ledger is
   append-only. Something a script goes back and edits (a request that is opened and then
   closed) belongs in a sheet on the program branch, with a recall if it must come back.
