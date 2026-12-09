@@ -1,7 +1,7 @@
 ---
 status: done
 done: 2026-12-08
-pr: TBD
+pr: 165
 depends: [slack-peers, slack-listen-channels, slack-own-threads, slack-watch, slack-peer-guard-answers-person]
 specs:
   - specs/skills/opsbot-slack.md
