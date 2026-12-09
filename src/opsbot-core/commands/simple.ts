@@ -18,6 +18,7 @@ import { SETTINGS_FILE, buildLoopPrompt, loadSettings, parseSettingsText, withDe
 import { routineProblems } from "./routines.js";
 import { queryRecall, recallSheetProblems } from "../record.js";
 import { judgeLock, pidAlive, readCycleLog, readLock, releaseLock, type LogLine } from "../state.js";
+import { hostWorktreesProblems } from "../treehouse.js";
 
 // ------------------------------------------------------------ next-delay
 
@@ -183,6 +184,12 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     ]);
   }
   const { raw, problems } = parseSettingsText(text, where);
+  // the worktree root may not be the checkout or inside it: a test only a checkout can make
+  if (raw) {
+    const host = raw.host as Record<string, unknown> | undefined;
+    const known = new Set(hostWorktreesProblems(host));
+    for (const p of hostWorktreesProblems(host, root)) if (!known.has(p)) problems.push(p);
+  }
   // one value, one place: Claude Code's own autocompact setting must agree
   const claude = join(root, ".claude", "settings.json");
   if (raw && existsSync(claude)) {

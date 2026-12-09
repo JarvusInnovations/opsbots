@@ -1,14 +1,17 @@
 /**
- * The checkout's worktrees and the stray processes they leave (specs/skills/opsbot-core.md,
- * Worktrees and stray processes). Bots dispatch builder agents into git worktrees; merged
- * branches' worktrees pile up, some locked, and processes started from a worktree or a scratch
- * directory keep running after the directory is gone. This module only looks, and removes a
- * worktree when every test says it is safe; it never stops a process.
+ * The bot's worktrees, the strays and the processes they leave (specs/skills/opsbot-core.md,
+ * Worktrees). Every worktree should be a lease from the treehouse pool (treehouse.ts); any other
+ * git worktree of the bot's repositories is a stray, and so is a clone of them in a temporary
+ * directory. This module only looks, and removes a stray worktree when every test says it is
+ * safe; it never stops a process.
  */
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { git, gitPath, run } from "./repo.js";
+import { trySettings } from "./settings.js";
 import { staleSheetPaths } from "./sync.js";
+import { inPool, leaseRepos, rootFrom, rootSetting } from "./treehouse.js";
 
 export interface Worktree {
   /** Absolute path. */
@@ -199,17 +202,19 @@ function bootTime(): number | null {
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
 /**
- * Processes owned by this user whose working directory or command line points into a worktree
- * of this checkout (the checkout itself aside), into its `.scratch/`, or at a path inside the
- * checkout (or a worktree of it) that no longer exists: a removed worktree or scratch folder.
- * Processes elsewhere are never this checkout's to report. Linux only (`/proc`); elsewhere none
- * are listed and `note` says why.
+ * Processes owned by this user whose working directory or command line points into one of
+ * `dirs` (the stray worktrees and temporary clones, each with how to name it), into the
+ * checkout's `.scratch/`, or at a path inside the checkout (or one of `dirs`) that no longer
+ * exists: a removed worktree or scratch folder. Processes elsewhere, and in the pool's slots
+ * (treehouse lists those), are never reported here. Linux only (`/proc`); elsewhere none are
+ * listed and `note` says why.
  */
-export function strayProcesses(root: string, worktrees: Worktree[], now: number): { rows: StrayProcess[]; note: string | null } {
+export function strayProcesses(root: string, dirs: Array<{ path: string; label: string }>, now: number): { rows: StrayProcess[]; note: string | null } {
   if (!existsSync("/proc/self/stat")) return { rows: [], note: "no /proc here: processes are not listed" };
   const uid = process.getuid?.();
   const btime = bootTime();
-  const others = worktrees.filter((w) => !w.main).map((w) => resolve(w.path));
+  const others = dirs.map((d) => resolve(d.path));
+  const labelOf = new Map(dirs.map((d) => [resolve(d.path), d.label]));
   const top = resolve(root);
   const scratch = resolve(root, ".scratch");
   const me = process.pid;
@@ -234,7 +239,7 @@ export function strayProcesses(root: string, worktrees: Worktree[], now: number)
       const hits = (x: string, missing: boolean) => {
         if (missing && ours(x)) return "path gone";
         const w = others.find((d) => inside(x, d));
-        if (w) return `worktree ${relOrAbs(root, w)}`;
+        if (w) return `${labelOf.get(w) ?? "worktree"} ${relOrAbs(root, w)}`;
         if (inside(x, scratch)) return ".scratch/";
         return null;
       };
@@ -296,21 +301,144 @@ export function removeWorktree(root: string, w: Worktree): Removal {
 
 const firstErr = (s: string) => (s.split("\n").find((l) => l.trim()) ?? "no message").trim().slice(0, 160);
 
-// ------------------------------------------------------------------ the one-line report
+// ------------------------------------------------------------------ the pool and the strays
 
-/** The one line a cycle's close and the cold-start pack carry, or null when nothing is stale. */
-export function worktreesLine(root: string, now: number, cli: string): string | null {
-  let wts: Worktree[];
+/** The pool directory from the checkout's settings, or null when the root cannot be read (a bad
+ * setting: `settings validate` names it, and every worktree then reads as a stray). */
+export function poolOf(checkout: string): string | null {
   try {
-    wts = listWorktrees(root, now);
+    const s = trySettings(checkout);
+    return rootFrom(s ? (s.worktrees.root ?? undefined) : rootSetting(checkout), checkout).pool;
   } catch {
     return null;
   }
-  const st = wts.filter(stale).length;
-  const procs = strayProcesses(root, wts, now).rows.length;
-  if (!st && !procs) return null;
-  const parts = [st ? `${st} stale worktree${st === 1 ? "" : "s"} (merged, gone from origin, or missing)` : null, procs ? `${procs} stray process${procs === 1 ? "" : "es"}` : null].filter(Boolean);
-  return `worktrees: ${parts.join(", ")}; run \`${cli} worktrees\`, then \`--prune\`, and stop what you started`;
+}
+
+export interface RepoView {
+  repo: string;
+  /** The repository's worktrees in the pool (leased or not). */
+  pool: Worktree[];
+  /** Every other worktree but the checkout itself. */
+  strays: Worktree[];
+}
+
+export function repoView(repo: string, pool: string | null, now: number): RepoView {
+  const all = listWorktrees(repo, now).filter((w) => !w.main);
+  const isPool = (w: Worktree) => pool !== null && inPool(w.path, pool);
+  return { repo, pool: all.filter(isPool), strays: all.filter((w) => !isPool(w)) };
+}
+
+/** A pool worktree whose branch is merged or gone: its lease is due back. */
+export const dueBack = (w: Worktree) => !w.missing && w.branch !== null && (w.merged || w.gone);
+
+export interface Clone {
+  path: string;
+  url: string;
+  branch: string | null;
+  dirty: number | null;
+  unpushed: number | null;
+}
+
+/** Where a bot leaves throwaway clones: the temp directories and the checkout's `.scratch/`. */
+export function cloneRoots(checkout: string): string[] {
+  const env = process.env.OPSBOT_CLONE_DIRS;
+  if (env !== undefined) return env.split(":").filter(Boolean);
+  return [...new Set(["/tmp", "/var/tmp", tmpdir(), process.env.TMPDIR ?? "", join(checkout, ".scratch")].filter(Boolean).map((d) => resolve(d)))];
+}
+
+const normUrl = (u: string) => u.trim().replace(/\.git$/, "").replace(/\/+$/, "").replace(/^git@([^:]+):/, "https://$1/").replace(/^ssh:\/\/git@/, "https://").toLowerCase();
+
+/** Clones of `urls` owned by this user directly in, or one level below, each of `roots`. Reads
+ * each candidate's `.git/config` as text: no git call for a directory that is not one. */
+export function tempClones(urls: string[], roots: string[], skip: string[]): Clone[] {
+  const want = new Set(urls.filter(Boolean).map(normUrl));
+  if (!want.size) return [];
+  const uid = process.getuid?.();
+  const skipped = skip.map((p) => resolve(p));
+  const out: Clone[] = [];
+  const seen = new Set<string>();
+  const look = (dir: string) => {
+    if (seen.has(dir) || skipped.some((p) => p === dir)) return;
+    seen.add(dir);
+    let text: string;
+    try {
+      const st = statSync(join(dir, ".git"));
+      if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) return;
+      text = readFileSync(join(dir, ".git", "config"), "utf8");
+    } catch {
+      return;
+    }
+    const url = [...text.matchAll(/^\s*url\s*=\s*(.+)$/gm)].map((m) => m[1]!.trim()).find((u) => want.has(normUrl(u)));
+    if (!url) return;
+    const b = git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]);
+    const st = git(dir, ["status", "--porcelain", "--untracked-files=normal"]);
+    const up = git(dir, ["rev-list", "--count", "--branches", "--not", "--remotes"]);
+    out.push({
+      path: dir,
+      url,
+      branch: b.code === 0 ? b.stdout.trim() || null : null,
+      dirty: st.code === 0 ? count(st.stdout) : null,
+      unpushed: up.code === 0 ? Number(up.stdout.trim()) : null,
+    });
+  };
+  for (const r of roots) {
+    let names: string[];
+    try {
+      names = readdirSync(r);
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      const d = join(r, n);
+      look(d);
+      let sub: string[] = [];
+      try {
+        if (statSync(d).isDirectory() && (uid === undefined || statSync(d).uid === uid)) sub = readdirSync(d);
+      } catch {
+        sub = [];
+      }
+      for (const m of sub.slice(0, 200)) look(join(d, m));
+    }
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export const cloneSafe = (c: Clone) => c.dirty === 0 && c.unpushed === 0;
+
+/** `origin`'s URL of a repository, or "". */
+export function originUrl(repo: string): string {
+  const r = git(repo, ["remote", "get-url", "origin"]);
+  return r.code === 0 ? r.stdout.trim() : "";
+}
+
+// ------------------------------------------------------------------ the one-line report
+
+/** The one line a cycle's close and the cold-start pack carry, or null when nothing is due. Git
+ * only: no fetch, no treehouse call. */
+export function worktreesLine(root: string, now: number, cli: string): string | null {
+  let strays = 0;
+  let due = 0;
+  const dirs: Array<{ path: string; label: string }> = [];
+  try {
+    const pool = poolOf(root);
+    for (const repo of leaseRepos(root)) {
+      const v = repoView(repo, pool, now);
+      strays += v.strays.filter(stale).length;
+      due += v.pool.filter(dueBack).length;
+      dirs.push(...v.strays.map((w) => ({ path: w.path, label: "stray" })));
+    }
+  } catch {
+    return null;
+  }
+  const procs = strayProcesses(root, dirs, now).rows.length;
+  if (!strays && !due && !procs) return null;
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const parts = [
+    due ? `${n(due, "leased worktree", "leased worktrees")} whose branch merged or is gone (return ${due === 1 ? "it" : "them"})` : null,
+    strays ? `${n(strays, "stale stray worktree", "stale stray worktrees")} outside the pool` : null,
+    procs ? n(procs, "stray process", "stray processes") : null,
+  ].filter(Boolean);
+  return `worktrees: ${parts.join(", ")}; run \`${cli} worktrees\`, return what is done, \`--prune\` the strays, and stop what you started`;
 }
 
 const LOOKED = "opsbot-worktrees-looked";

@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-host/version.ts"() {
     "use strict";
-    VERSION = true ? "eafb060" : "dev";
+    VERSION = true ? "ea30040" : "dev";
   }
 });
 
@@ -861,7 +861,7 @@ async function defaultRunInstall(plan, stdout, context) {
   }
   stdout.write(`running: ${plan.command}
 `);
-  return new Promise((resolve5) => {
+  return new Promise((resolve7) => {
     const [command, ...args] = argv;
     const child = spawn(packageManagerExecutable(command, context.platform), args, {
       stdio: ["ignore", "pipe", "pipe"],
@@ -874,10 +874,10 @@ async function defaultRunInstall(plan, stdout, context) {
       process.stderr.write(chunk);
     });
     child.on("error", (error) => {
-      resolve5({ ok: false, message: error.message });
+      resolve7({ ok: false, message: error.message });
     });
     child.on("close", (code) => {
-      resolve5(code === 0 ? { ok: true } : { ok: false, message: `${plan.command} exited with code ${code}` });
+      resolve7(code === 0 ? { ok: true } : { ok: false, message: `${plan.command} exited with code ${code}` });
     });
   });
 }
@@ -1760,12 +1760,12 @@ var DESCRIPTION, COMMAND_GROUPS;
 var init_reference = __esm({
   "src/opsbot-host/reference.ts"() {
     "use strict";
-    DESCRIPTION = "The host floor under an ops bot's loop, run as the bot's Linux user: what is installed and what is missing, the virtual desktop with VNC on the tailnet, and the headless browser bridge with its environment in every place it must be";
+    DESCRIPTION = "The host floor under an ops bot's loop, run as the bot's Linux user: what is installed and what is missing, the virtual desktop with VNC on the tailnet, the headless browser bridge with its environment in every place it must be, the worktree pool's root and its tool, and the docker group";
     COMMAND_GROUPS = [
       {
         group: "Status",
         commands: [
-          { usage: "status", summary: "One row per piece (lingering, session retention, node, each tool with gitsheets-axi's version (differs below 2.15.0, which the log branch needs), the desktop units, the VNC password, Chrome, the browser MCP, the environment in repo settings, environment.d and .bashrc): ok, missing or differs, with the command that fixes it. Exit 1 while anything is to fix." }
+          { usage: "status", summary: "One row per piece (lingering, session retention, node, each tool with gitsheets-axi's version (differs below 2.15.0, which the log branch needs), the desktop units, the VNC password, Chrome, the browser MCP, the environment in repo settings, environment.d and .bashrc; treehouse's version, the worktree root, its pool directory, its filesystem and free space (differs when it shares / while a data disk has a directory for this user), the root in the user config, environment.d and .bashrc, and the root treehouse itself resolves; with host.docker not false, Docker, the docker group in the database and in this session, and docker info): ok, missing or differs, with the command that fixes it. Exit 1 while anything is to fix." }
         ]
       },
       {
@@ -1774,6 +1774,7 @@ var init_reference = __esm({
           { usage: 'bootstrap [--dry-run] [--tools "a b"|none] [--node <version>] [--no-herdr]', summary: "A fresh Linux user up to a session that can start, with no root: ~/.local/bin and the asdf shims on PATH above .bashrc's interactive guard, asdf, node (the repo's pinned version, else the latest 22; a system node does not count), the GitHub CLI, the AXI tools (gh-axi, gws-axi, slack-axi, gitsheets-axi, agent-recall-axi, chrome-devtools-axi unless --tools names others; a gitsheets-axi older than 2.15.0 is upgraded), agent-recall-axi's session hook for the user, Claude Code, herdr and its agent skill (user-wide: npx skills add -g ogulcancelik/herdr --skill herdr), and the repo's skills from skills-lock.json. Installs only what is missing and prints the sign-ins only a person can do. It is scripts/bootstrap.sh, plain bash, so a machine with no node yet pipes it from the repo; for a bot's user or a person's fresh VM alike." },
           { usage: "desktop install [--dry-run]", summary: "Xvfb, Openbox and x11vnc as user units on the bot's display, VNC bound to the tailnet address only, a VNC password generated once into ~/.config/<bot>/vnc-password. Idempotent; --dry-run prints every file whole and every command." },
           { usage: "sessions keep [--dry-run]", summary: "Set cleanupPeriodDays to 36500 in the bot's user-level ~/.claude/settings.json, every other key untouched, so Claude Code stops pruning its session logs after 30 days: they are its full-resolution memory." },
+          { usage: "worktrees install [--dry-run]", summary: "treehouse at the kit's pinned version (the release archive, its SHA-256 checked against the kit, into ~/.local/bin), the root host.worktrees.root names (default ~) and its pool directory <root>/.treehouse at mode 700, and the root in every place treehouse reads it: ~/.config/treehouse/config.toml (root only, the rest kept), environment.d and above .bashrc's interactive guard, with TREEHOUSE_NO_UPDATE_CHECK=1. A root whose parent this user cannot write prints the root-only command. Idempotent; --dry-run prints every file whole." },
           { usage: "browser install [--dry-run]", summary: "chrome-devtools-axi and chrome-devtools-mcp under the bot's node when missing; the bridge port, MCP path and DISPLAY into environment.d and above .bashrc's interactive guard; prints the .claude/settings.json env block for the operator to commit (never writes it)." }
         ]
       },
@@ -2679,10 +2680,418 @@ var init_session = __esm({
   }
 });
 
+// src/opsbot-core/treehouse.ts
+import { existsSync as existsSync6, readFileSync as readFileSync4, realpathSync as realpathSync3, writeFileSync } from "node:fs";
+import { homedir as homedir5, tmpdir } from "node:os";
+import { isAbsolute as isAbsolute2, join as join5, normalize as normalize2, resolve as resolve5, sep as sep2 } from "node:path";
+function volatileDirs() {
+  const env = process.env.OPSBOT_VOLATILE_DIRS;
+  if (env !== void 0) return env.split(":").filter(Boolean);
+  const t = tmpdir();
+  return [.../* @__PURE__ */ new Set([...VOLATILE, ...t && t !== "/" ? [t] : []])];
+}
+function expandHome2(v, home2 = homedir5()) {
+  if (v === "~") return home2;
+  if (v.startsWith("~/")) return normalize2(join5(home2, v.slice(2)));
+  return normalize2(v);
+}
+function realOr(p) {
+  try {
+    return realpathSync3(p);
+  } catch {
+    return p;
+  }
+}
+function rootProblems(v, opts = {}) {
+  if (v === void 0) return [];
+  if (typeof v !== "string" || !v.trim()) return ["host.worktrees.root must be a non-empty string (an absolute path; ~/ allowed)"];
+  if (v.includes("$")) return [`host.worktrees.root ${JSON.stringify(v)} uses a variable; write the path out (~/ is allowed)`];
+  if (v.startsWith("~") && v !== "~" && !v.startsWith("~/")) return [`host.worktrees.root ${JSON.stringify(v)}: only ~ and ~/ are expanded`];
+  const abs = expandHome2(v, opts.home);
+  if (!isAbsolute2(abs)) return [`host.worktrees.root ${JSON.stringify(v)} must be an absolute path (or start with ~/)`];
+  const problems = [];
+  for (const d of volatileDirs()) {
+    if (inside(abs, d) || inside(realOr(abs), realOr(d))) {
+      problems.push(`host.worktrees.root ${JSON.stringify(v)} is inside ${d}, which does not keep its contents; choose a directory on a disk that does`);
+      break;
+    }
+  }
+  if (opts.checkout) {
+    const c = resolve5(opts.checkout);
+    if (inside(abs, c) || inside(realOr(abs), realOr(c))) problems.push(`host.worktrees.root ${JSON.stringify(v)} is the bot's checkout or inside it; worktrees go outside the checkout`);
+  }
+  return problems;
+}
+function rootFrom(value, checkout, home2 = homedir5()) {
+  const problems = rootProblems(value, { home: home2, checkout });
+  if (problems.length) throw new AxiError(problems[0], "VALIDATION_ERROR", ["Fix host.worktrees.root in opsbot.json, then run `settings validate`"]);
+  const root = typeof value === "string" ? expandHome2(value, home2) : home2;
+  return { root, pool: join5(root, ".treehouse"), source: typeof value === "string" ? "opsbot.json" : "default" };
+}
+var TREEHOUSE_VERSION, TREEHOUSE_SHA256, VOLATILE, inside;
+var init_treehouse = __esm({
+  "src/opsbot-core/treehouse.ts"() {
+    "use strict";
+    init_dist2();
+    init_repo();
+    TREEHOUSE_VERSION = "3.1.8";
+    TREEHOUSE_SHA256 = {
+      "linux-amd64": "bd6227d909ba8046263ae5d4e072ccbcf43010cac9d7289b1262126510edfeed",
+      "linux-arm64": "3d1c02c8ab13049709ace66be51d99b72fe7b6d0b73d0d0efd90f226e1aa87d1"
+    };
+    VOLATILE = ["/tmp", "/var/tmp", "/dev/shm", "/run", "/proc", "/sys"];
+    inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(sep2) ? dir : dir + sep2);
+  }
+});
+
+// src/opsbot-host/worktrees.ts
+import { createHash } from "node:crypto";
+import { accessSync as accessSync3, chmodSync, constants as constants3, existsSync as existsSync7, mkdirSync, mkdtempSync, readFileSync as readFileSync5, renameSync, rmSync as rmSync2, statfsSync, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { tmpdir as tmpdir2, userInfo as userInfo2 } from "node:os";
+import { dirname as dirname4, isAbsolute as isAbsolute3, join as join6, normalize as normalize3, resolve as resolve6 } from "node:path";
+function hostRoot(h) {
+  const w = h.raw?.worktrees;
+  const value = w && typeof w === "object" && !Array.isArray(w) ? w.root : void 0;
+  return rootFrom(value, h.root, home());
+}
+function worktreeEnv(root) {
+  return { TREEHOUSE_ROOT: root, TREEHOUSE_NO_UPDATE_CHECK: "1" };
+}
+function envText(env) {
+  return `# Written by opsbot-host from opsbot.json host.worktrees.root, for systemd user units.
+${Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n")}
+`;
+}
+function wtBlock(env) {
+  return [WT_BEGIN, ...Object.entries(env).map(([k, v]) => `export ${k}=${JSON.stringify(v)}`), WT_END].join("\n");
+}
+function withWorktreeBlock(text, block) {
+  const body = (text ?? "").split("\n");
+  const b = body.indexOf(WT_BEGIN);
+  const e = body.indexOf(WT_END);
+  const guard = body.findIndex((l) => GUARD_RE.test(l));
+  if (b >= 0 && e > b && body.slice(b, e + 1).join("\n") === block && (guard < 0 || e < guard)) return text ?? "";
+  const rest = b >= 0 && e > b ? [...body.slice(0, b), ...body.slice(e + 1)] : body;
+  while (rest.length && rest[0] === "") rest.shift();
+  return `${block}
+
+${rest.join("\n")}`;
+}
+function tomlRoot(text) {
+  if (!text) return void 0;
+  for (const line of text.split("\n")) {
+    if (/^\s*\[/.test(line)) break;
+    const m = line.match(/^\s*root\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/);
+    if (m) return m[1] !== void 0 ? JSON.parse(`"${m[1]}"`) : m[2];
+  }
+  return void 0;
+}
+function withTomlRoot(text, root) {
+  const line = `root = ${JSON.stringify(root)}`;
+  const lines = (text ?? "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\[/.test(lines[i])) break;
+    if (/^\s*root\s*=/.test(lines[i])) {
+      if (lines[i] === line) return text ?? "";
+      lines[i] = line;
+      return lines.join("\n");
+    }
+  }
+  const head = `# root: written by opsbot-host from opsbot.json host.worktrees.root
+${line}
+`;
+  return text && text.trim() ? `${head}
+${text}` : head;
+}
+function archive() {
+  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : null;
+  if (process.platform !== "linux" || !arch) return null;
+  const sha256 = TREEHOUSE_SHA256[`linux-${arch}`];
+  if (!sha256) return null;
+  const name = `treehouse-v${TREEHOUSE_VERSION}-linux-${arch}.tar.gz`;
+  const url = process.env.OPSBOT_TREEHOUSE_URL || `https://github.com/kunchenguid/treehouse/releases/download/v${TREEHOUSE_VERSION}/${name}`;
+  return { name, url, sha256 };
+}
+function installedVersion() {
+  const w = shell("command -v treehouse");
+  if (w.code !== 0 || !w.out) return { version: null, path: null };
+  const v = shell("TREEHOUSE_NO_UPDATE_CHECK=1 treehouse --version");
+  const m = v.out.match(/v?(\d+\.\d+\.\d+\S*)/);
+  return { version: m ? m[1] : null, path: w.out.split("\n").pop().trim() };
+}
+function installBinary() {
+  const a = archive();
+  if (!a) return { ok: false, line: `no pinned treehouse archive for ${process.platform}-${process.arch}` };
+  const tmp = mkdtempSync(join6(tmpdir2(), "opsbot-treehouse-"));
+  try {
+    const file = join6(tmp, a.name);
+    const dl = run2("curl", ["-fsSL", "-o", file, a.url]);
+    if (dl.code !== 0) return { ok: false, line: `download failed: ${(dl.err.split("\n").find((l) => l.trim()) ?? `exit ${dl.code}`).trim()}` };
+    const got = createHash("sha256").update(readFileSync5(file)).digest("hex");
+    if (got !== a.sha256) return { ok: false, line: `refused ${a.name}: its SHA-256 is ${got}, the kit pins ${a.sha256}` };
+    const x = run2("tar", ["xzf", file, "-C", tmp, "treehouse"]);
+    if (x.code !== 0 || !existsSync7(join6(tmp, "treehouse"))) return { ok: false, line: `could not unpack ${a.name}: ${x.err.trim() || `exit ${x.code}`}` };
+    mkdirSync(dirname4(BIN()), { recursive: true });
+    chmodSync(join6(tmp, "treehouse"), 493);
+    renameSync(join6(tmp, "treehouse"), BIN());
+    return { ok: true, line: `treehouse v${TREEHOUSE_VERSION} into ${BIN().replace(home(), "~")} (SHA-256 checked)` };
+  } finally {
+    rmSync2(tmp, { recursive: true, force: true });
+  }
+}
+function ownerAndMode(p) {
+  try {
+    const s = statSync2(p);
+    return s.isDirectory() ? { uid: s.uid, mode: s.mode & 511 } : null;
+  } catch {
+    return null;
+  }
+}
+function writable(p) {
+  try {
+    accessSync3(p, constants3.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function existingAncestor(p) {
+  let d = resolve6(p);
+  while (!existsSync7(d) && dirname4(d) !== d) d = dirname4(d);
+  return d;
+}
+function installSteps(h, dry) {
+  const info = hostRoot(h);
+  const steps = [];
+  const rootOnly = [];
+  const user = userInfo2().username;
+  const step = (piece, state, detail) => steps.push({ piece, state, detail });
+  const have = installedVersion();
+  if (have.version === TREEHOUSE_VERSION) step("treehouse", "ok", `v${have.version} \xB7 ${have.path}`);
+  else if (dry) step("treehouse", "would", `install v${TREEHOUSE_VERSION} from ${archive()?.url ?? "(no archive pinned for this machine)"} into ${BIN()}, after checking its SHA-256${have.version ? ` (replacing v${have.version})` : ""}`);
+  else {
+    const r = installBinary();
+    step("treehouse", r.ok ? "added" : "failed", r.line);
+  }
+  const own = ownerAndMode(info.root);
+  if (own) {
+    step("worktree root", own.uid === myUid2() ? "ok" : "failed", own.uid === myUid2() ? info.root : `${info.root} is owned by uid ${own.uid}, not this user`);
+  } else {
+    const parent = existingAncestor(info.root);
+    if (writable(parent)) {
+      if (dry) step("worktree root", "would", `mkdir -m 700 ${info.root}`);
+      else {
+        mkdirSync(info.root, { recursive: true, mode: 448 });
+        step("worktree root", "added", info.root);
+      }
+    } else {
+      const cmd = `sudo install -d -o ${user} -g ${user} -m 700 ${info.root}`;
+      rootOnly.push(cmd);
+      step("worktree root", dry ? "would" : "failed", `${parent} is not writable by ${user}: as root, ${cmd}`);
+    }
+  }
+  const pool = ownerAndMode(info.pool);
+  const rootReady = existsSync7(info.root) && ownerAndMode(info.root)?.uid === myUid2();
+  if (pool && pool.uid === myUid2() && pool.mode === 448) step("pool dir", "ok", `${info.pool} mode 700`);
+  else if (pool && pool.uid !== myUid2()) step("pool dir", "failed", `${info.pool} is owned by uid ${pool.uid}, not this user`);
+  else if (dry || !rootReady) step("pool dir", "would", pool ? `chmod 700 ${info.pool}` : `mkdir -m 700 ${info.pool}`);
+  else if (pool) {
+    chmodSync(info.pool, 448);
+    step("pool dir", "added", `${info.pool} tightened to mode 700`);
+  } else {
+    mkdirSync(info.pool, { mode: 448 });
+    chmodSync(info.pool, 448);
+    step("pool dir", "added", `${info.pool} mode 700`);
+  }
+  const env = worktreeEnv(info.root);
+  const files = [
+    ["treehouse config", USER_CONFIG(), withTomlRoot(readText(USER_CONFIG()), info.root)],
+    ["environment.d", ENV_FILE(), envText(env)],
+    [".bashrc", join6(home(), ".bashrc"), withWorktreeBlock(readText(join6(home(), ".bashrc")), wtBlock(env))]
+  ];
+  for (const [piece, p, want] of files) {
+    const cur = readText(p);
+    if (cur === want) step(piece, "ok", p.replace(home(), "~"));
+    else if (dry) step(piece, "would", `write ${p.replace(home(), "~")}:
+${want}`);
+    else {
+      mkdirSync(dirname4(p), { recursive: true });
+      writeFileSync2(p, want);
+      step(piece, "added", p.replace(home(), "~"));
+    }
+  }
+  return { steps, rootOnly };
+}
+function readMounts() {
+  const text = readText(process.env.OPSBOT_HOST_MOUNTS || "/proc/mounts") ?? "";
+  const un = (s) => s.replace(/\\(\d{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+  return text.split("\n").filter(Boolean).map((l) => {
+    const [device = "", mountpoint = "", fstype = ""] = l.split(/\s+/);
+    return { device: un(device), mountpoint: un(mountpoint), fstype };
+  });
+}
+function mountOf(path, mounts) {
+  let best = null;
+  for (const m of mounts) {
+    const mp = m.mountpoint;
+    if (path === mp || path.startsWith(mp === "/" ? "/" : `${mp}/`)) {
+      if (!best || mp.length >= best.mountpoint.length) best = m;
+    }
+  }
+  return best;
+}
+function dataDiskAdvice(o) {
+  if (!o.rootOnSlash) return null;
+  for (const m of o.mounts) {
+    if (!REAL_FS.has(m.fstype) || m.mountpoint === "/" || SYSTEM_MOUNT.test(m.mountpoint) || m.device === o.slashDevice) continue;
+    for (const d of [join6(m.mountpoint, o.user), join6(m.mountpoint, "home", o.user)]) if (o.owned(d)) return d;
+  }
+  return null;
+}
+function resolvedPool(h) {
+  const homeDir = home();
+  const toPool = (v, base) => {
+    const ex = v.replace(/\$\{?HOME\}?/g, homeDir);
+    const abs = isAbsolute3(ex) ? ex : resolve6(base ?? homeDir, ex);
+    return join6(normalize3(abs), ".treehouse");
+  };
+  const env = (shell('printf "@@%s@@" "$TREEHOUSE_ROOT"').out.match(/@@(.*)@@/) ?? [])[1]?.trim() ?? "";
+  if (env) return { pool: toPool(env, h.root), source: "TREEHOUSE_ROOT in the bot's shell" };
+  if (h.root && existsSync7(join6(h.root, "treehouse.toml"))) {
+    const r = tomlRoot(readText(join6(h.root, "treehouse.toml")));
+    return r ? { pool: toPool(r, h.root), source: "the checkout's treehouse.toml" } : { pool: join6(homeDir, ".treehouse"), source: "the default: the checkout's treehouse.toml sets no root and hides the user config" };
+  }
+  const u = tomlRoot(readText(USER_CONFIG()));
+  if (u) return { pool: toPool(u, h.root), source: "the user config" };
+  return { pool: join6(homeDir, ".treehouse"), source: "the default" };
+}
+function worktreeRows(h, cli) {
+  const rows = [];
+  const add = (piece, ok, detail, fix) => rows.push({ piece, state: ok === true ? "ok" : ok === "differs" ? "differs" : "missing", detail, fix: ok === true ? "" : fix });
+  let info;
+  try {
+    info = hostRoot(h);
+  } catch (e) {
+    add("worktree root", "differs", e.message, "fix host.worktrees.root in opsbot.json");
+    return rows;
+  }
+  const install = `${cli} worktrees install`;
+  const have = installedVersion();
+  add(
+    "treehouse",
+    have.version === TREEHOUSE_VERSION ? true : have.version ? "differs" : false,
+    have.version ? `v${have.version} \xB7 ${have.path}${have.version === TREEHOUSE_VERSION ? "" : ` (the kit pins v${TREEHOUSE_VERSION})`}` : "not on PATH",
+    install
+  );
+  const user = userInfo2().username;
+  const own = ownerAndMode(info.root);
+  const rootFix = own || writable(existingAncestor(info.root)) ? install : `as root: sudo install -d -o ${user} -g ${user} -m 700 ${info.root}, then ${install}`;
+  add("worktree root", own?.uid === myUid2() ? true : own ? "differs" : false, `${info.root} (${info.source})${own && own.uid !== myUid2() ? ` owned by uid ${own.uid}` : own ? "" : ": missing"}`, rootFix);
+  const pool = ownerAndMode(info.pool);
+  add("worktree pool dir", pool && pool.uid === myUid2() && pool.mode === 448 ? true : pool ? "differs" : false, pool ? `${info.pool} mode ${pool.mode.toString(8)}` : `${info.pool}: missing`, install);
+  const mounts = readMounts();
+  const anc = existingAncestor(info.root);
+  const m = mountOf(anc, mounts);
+  let free = "free space unknown";
+  try {
+    const s = statfsSync(anc);
+    free = `${human2(Number(s.bavail) * Number(s.bsize))} free`;
+  } catch {
+  }
+  let rootOnSlash = false;
+  try {
+    rootOnSlash = statSync2(anc).dev === statSync2("/").dev;
+  } catch {
+  }
+  const slash = mountOf("/", mounts);
+  const advice = dataDiskAdvice({
+    rootOnSlash,
+    mounts,
+    user,
+    uid: myUid2(),
+    slashDevice: slash?.device ?? "",
+    owned: (p) => ownerAndMode(p)?.uid === myUid2()
+  });
+  add(
+    "worktree filesystem",
+    advice ? "differs" : true,
+    `${m ? `${m.mountpoint} (${m.fstype}, ${m.device})` : "mount unknown"} \xB7 ${free}${advice ? ` \xB7 on the same filesystem as /, while ${advice} is on a data disk` : ""}`,
+    advice ? `set host.worktrees.root to ${advice} in opsbot.json, commit it, then ${install}` : ""
+  );
+  const cfg = tomlRoot(readText(USER_CONFIG()));
+  add("treehouse config", cfg === info.root ? true : cfg === void 0 ? false : "differs", cfg === void 0 ? `${USER_CONFIG().replace(home(), "~")}: no root` : `root = ${cfg}`, install);
+  const env = worktreeEnv(info.root);
+  const envD = envDAll();
+  const inEnvD = Object.entries(env).every(([k, v]) => new RegExp(`^${k}=${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m").test(envD));
+  add("env TREEHOUSE_ROOT (environment.d)", inEnvD, inEnvD ? info.root : "absent or different", install);
+  const bashrc = readText(join6(home(), ".bashrc"));
+  const b = bashrcState(bashrc, "TREEHOUSE_ROOT");
+  const nu = bashrcState(bashrc, "TREEHOUSE_NO_UPDATE_CHECK");
+  add(
+    "env TREEHOUSE_ROOT (.bashrc)",
+    b.value === info.root && b.beforeGuard && nu.value === "1" ? true : b.value === null ? false : "differs",
+    b.value === null ? "absent" : `${b.value}${b.beforeGuard ? "" : " (below the interactive guard)"}`,
+    install
+  );
+  const r = resolvedPool(h);
+  add(
+    "treehouse resolves",
+    resolve6(r.pool) === resolve6(info.pool) ? true : "differs",
+    `${r.pool} (from ${r.source})`,
+    r.source.includes("treehouse.toml") ? `remove root from the checkout's treehouse.toml, or set TREEHOUSE_ROOT: ${install}` : install
+  );
+  return rows;
+}
+function dockerRows(h) {
+  if (!dockerOn(h)) return [];
+  const rows = [];
+  const add = (piece, ok, detail, fix) => rows.push({ piece, state: ok === true ? "ok" : ok === "differs" ? "differs" : "missing", detail, fix: ok === true ? "" : fix });
+  const user = userInfo2().username;
+  const uid2 = myUid2();
+  const relogin = `then a new login; for a lingering user, sudo systemctl restart user@${uid2}.service (it stops the user's services) or a reboot`;
+  const groupFix = `as root: sudo usermod -aG docker ${user}, ${relogin}. The docker group is root on the host: set host.docker to false where the bot must not have it`;
+  const cli = shell("command -v docker");
+  const where = cli.out.split("\n").pop().trim();
+  add("docker", cli.code === 0 && !!where, where || "not on PATH", "as root: install Docker Engine (https://docs.docker.com/engine/install/)");
+  const db = shell(`id -nG ${user}`).out.split("\n").pop().split(/\s+/);
+  const now = shell("id -nG").out.split("\n").pop().split(/\s+/);
+  const inDb = db.includes("docker");
+  const inSession = now.includes("docker");
+  add(
+    "docker group",
+    inDb && inSession ? true : inDb ? "differs" : false,
+    inDb && inSession ? `${user} is in docker` : inDb ? `${user} is in docker, but this session started before it was added` : `${user} is not in docker`,
+    inDb ? relogin.replace(/^then /, "") : groupFix
+  );
+  const info = shell("docker info --format '{{.ServerVersion}}'");
+  add("docker access", info.code === 0, info.code === 0 ? `server ${info.out.trim().split("\n").pop()}` : "docker info failed as this user", inDb ? relogin.replace(/^then /, "") : groupFix);
+  return rows;
+}
+var ENV_FILE, USER_CONFIG, BIN, WT_BEGIN, WT_END, dockerOn, GUARD_RE, myUid2, REAL_FS, SYSTEM_MOUNT, human2;
+var init_worktrees = __esm({
+  "src/opsbot-host/worktrees.ts"() {
+    "use strict";
+    init_treehouse();
+    init_host();
+    init_host();
+    ENV_FILE = () => join6(home(), ".config", "environment.d", "20-opsbot-worktrees.conf");
+    USER_CONFIG = () => join6(home(), ".config", "treehouse", "config.toml");
+    BIN = () => join6(home(), ".local", "bin", "treehouse");
+    WT_BEGIN = "# >>> opsbot-host: worktree root (exported before the interactive guard) >>>";
+    WT_END = "# <<< opsbot-host worktrees <<<";
+    dockerOn = (h) => h.raw?.docker !== false;
+    GUARD_RE = /^\s*case \$- in|\[\[ \$- != \*i\* \]\]|\[ -z "\$PS1" \]/;
+    myUid2 = () => typeof process.getuid === "function" ? process.getuid() : userInfo2().uid;
+    REAL_FS = /* @__PURE__ */ new Set(["ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs", "nilfs2"]);
+    SYSTEM_MOUNT = /^\/(boot|snap|proc|sys|dev|run|var\/lib\/(docker|containerd|snapd))(\/|$)/;
+    human2 = (n) => n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+  }
+});
+
 // src/opsbot-host/commands/status.ts
-import { existsSync as existsSync6, statSync as statSync2 } from "node:fs";
-import { join as join5 } from "node:path";
-import { userInfo as userInfo2 } from "node:os";
+import { existsSync as existsSync8, statSync as statSync3 } from "node:fs";
+import { join as join7 } from "node:path";
+import { userInfo as userInfo3 } from "node:os";
 function browserEnvRow(repo, cli) {
   const set = repo ? SESSION_OWNED_ENV.filter((k) => k in repo) : [];
   return set.length ? {
@@ -2696,7 +3105,7 @@ function statusRows(h) {
   const cli = cliInvocation();
   const rows = [];
   const add = (piece, ok, detail, fix) => rows.push({ piece, state: ok === true ? "ok" : ok === "differs" ? "differs" : "missing", detail, fix: ok === true ? "" : fix });
-  const user = userInfo2().username;
+  const user = userInfo3().username;
   const lg = run2("loginctl", ["show-user", user, "-p", "Linger", "--value"]);
   add("linger", lg.out.trim() === "yes", lg.out.trim() || "unknown", `as root: loginctl enable-linger ${user}`);
   let keep;
@@ -2738,10 +3147,10 @@ function statusRows(h) {
     );
   }
   const pw = vncPasswordFile(h);
-  const pwMode = existsSync6(pw) ? statSync2(pw).mode & 511 : null;
+  const pwMode = existsSync8(pw) ? statSync3(pw).mode & 511 : null;
   add(
     "vnc password",
-    pwMode === 384 && existsSync6(vncPasswd()) ? true : pwMode === null ? false : "differs",
+    pwMode === 384 && existsSync8(vncPasswd()) ? true : pwMode === null ? false : "differs",
     pwMode === null ? "none" : `${pw.replace(home(), "~")} mode ${pwMode.toString(8)}`,
     `${cli} desktop install`
   );
@@ -2754,9 +3163,9 @@ function statusRows(h) {
   );
   const env = envValues(h);
   const mcp = env.CHROME_DEVTOOLS_AXI_MCP_PATH;
-  add("browser mcp", !!mcp && existsSync6(mcp), mcp ?? "npm root -g failed", `${cli} browser install`);
+  add("browser mcp", !!mcp && existsSync8(mcp), mcp ?? "npm root -g failed", `${cli} browser install`);
   const envD = envDAll();
-  const bashrc = readText(join5(home(), ".bashrc"));
+  const bashrc = readText(join7(home(), ".bashrc"));
   const repo = repoEnv(h.root);
   for (const [k, v] of Object.entries(env)) {
     const inEnvD = new RegExp(`^${k}=${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m").test(envD);
@@ -2777,6 +3186,8 @@ function statusRows(h) {
     );
   }
   rows.push(browserEnvRow(repo, cli));
+  rows.push(...worktreeRows(h, cli));
+  rows.push(...dockerRows(h));
   return rows;
 }
 function statusCommand() {
@@ -2800,6 +3211,7 @@ var init_status = __esm({
     init_host();
     init_log();
     init_session();
+    init_worktrees();
     TOOLS = ["claude", "herdr", "gh-axi", "gws-axi", "slack-axi", "gitsheets-axi", "agent-recall-axi", "chrome-devtools-axi"];
   }
 });
@@ -2829,9 +3241,9 @@ var init_home = __esm({
 });
 
 // src/opsbot-host/commands/desktop.ts
-import { chmodSync, existsSync as existsSync7, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync as chmodSync2, existsSync as existsSync9, mkdirSync as mkdirSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { dirname as dirname4 } from "node:path";
+import { dirname as dirname5 } from "node:path";
 function desktopCommand(args) {
   const [sub, ...rest] = args;
   const usage = "desktop install [--dry-run]";
@@ -2855,21 +3267,21 @@ function desktopCommand(args) {
       would[p] = text;
       continue;
     }
-    mkdirSync(dirname4(p), { recursive: true });
-    writeFileSync(p, text);
+    mkdirSync2(dirname5(p), { recursive: true });
+    writeFileSync3(p, text);
     changed.push(p);
   }
   const pwFile = vncPasswordFile(h);
   const commands = [];
-  if (existsSync7(pwFile) && existsSync7(vncPasswd())) kept.push(pwFile);
+  if (existsSync9(pwFile) && existsSync9(vncPasswd())) kept.push(pwFile);
   else if (dry) would[pwFile] = "(a generated 14-character password, mode 0600; ~/.vnc/passwd from it with x11vnc -storepasswd)";
   else {
-    const pw = existsSync7(pwFile) ? (readText(pwFile) ?? "").trim() : randomBytes(12).toString("base64url").slice(0, 14);
-    mkdirSync(dirname4(pwFile), { recursive: true });
-    writeFileSync(pwFile, `${pw}
+    const pw = existsSync9(pwFile) ? (readText(pwFile) ?? "").trim() : randomBytes(12).toString("base64url").slice(0, 14);
+    mkdirSync2(dirname5(pwFile), { recursive: true });
+    writeFileSync3(pwFile, `${pw}
 `, { mode: 384 });
-    chmodSync(pwFile, 384);
-    mkdirSync(dirname4(vncPasswd()), { recursive: true });
+    chmodSync2(pwFile, 384);
+    mkdirSync2(dirname5(vncPasswd()), { recursive: true });
     const r = run2("x11vnc", ["-storepasswd", pw, vncPasswd()]);
     if (r.code !== 0) throw new AxiError(`x11vnc -storepasswd failed: ${(r.err || r.out).split("\n")[0]}`, "CANNOT_RUN", ["Install x11vnc (as root: apt install x11vnc xvfb openbox)"]);
     changed.push(pwFile, vncPasswd());
@@ -2894,9 +3306,9 @@ var init_desktop = __esm({
 });
 
 // src/opsbot-host/commands/browser.ts
-import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname5, join as join6 } from "node:path";
-import { existsSync as existsSync8 } from "node:fs";
+import { mkdirSync as mkdirSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { dirname as dirname6, join as join8 } from "node:path";
+import { existsSync as existsSync10 } from "node:fs";
 function withBashrcBlock(text, block) {
   const body = (text ?? "").split("\n");
   const b = body.indexOf(BASHRC_BEGIN);
@@ -2964,7 +3376,7 @@ async function sessionCommand(args) {
       requireBotUser(h);
       const b = browserConfig(h);
       const apply = flags.apply === true;
-      if (!existsSync8(b.profileDir)) throw new AxiError(`refused: the profile ${b.profileDir} is missing`, "CANNOT_RUN", [`${cli} browser session status`]);
+      if (!existsSync10(b.profileDir)) throw new AxiError(`refused: the profile ${b.profileDir} is missing`, "CANNOT_RUN", [`${cli} browser session status`]);
       const held = profileHeld(b.profileDir);
       if (apply && held) {
         setExit(1);
@@ -3004,13 +3416,13 @@ function browserCommand(args) {
     }
   } else kept.push(...PACKAGES.map((p) => `npm ${p}`));
   const env = envValues(h);
-  if (!env.CHROME_DEVTOOLS_AXI_MCP_PATH || !dry && !existsSync8(env.CHROME_DEVTOOLS_AXI_MCP_PATH)) {
+  if (!env.CHROME_DEVTOOLS_AXI_MCP_PATH || !dry && !existsSync10(env.CHROME_DEVTOOLS_AXI_MCP_PATH)) {
     if (!dry) throw new AxiError("chrome-devtools-mcp is not where npm root -g says; the bridge needs its path", "CANNOT_RUN", ["npm i -g chrome-devtools-mcp"]);
     env.CHROME_DEVTOOLS_AXI_MCP_PATH ??= mcpPath() ?? "<npm root -g>/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js";
   }
   const writes = [
     [envDFile(), envDText(env)],
-    [join6(home(), ".bashrc"), withBashrcBlock(readText(join6(home(), ".bashrc")), bashrcBlock(env))]
+    [join8(home(), ".bashrc"), withBashrcBlock(readText(join8(home(), ".bashrc")), bashrcBlock(env))]
   ];
   for (const [p, text] of writes) {
     if (readText(p) === text) {
@@ -3021,8 +3433,8 @@ function browserCommand(args) {
       would[p] = text;
       continue;
     }
-    mkdirSync2(dirname5(p), { recursive: true });
-    writeFileSync2(p, text);
+    mkdirSync3(dirname6(p), { recursive: true });
+    writeFileSync4(p, text);
     changed.push(p);
   }
   const settingsEnv = JSON.stringify({ env }, null, 2);
@@ -3051,8 +3463,8 @@ var init_browser = __esm({
 });
 
 // src/opsbot-host/commands/sessions.ts
-import { mkdirSync as mkdirSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname6 } from "node:path";
+import { mkdirSync as mkdirSync4, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname7 } from "node:path";
 function withRetention(text) {
   let obj = {};
   if (text && text.trim()) {
@@ -3077,8 +3489,8 @@ function sessionsCommand(args) {
   const { next, current } = withRetention(text);
   if (current === RETENTION_DAYS) return { sessions: `kept: cleanupPeriodDays is already ${RETENTION_DAYS}`, file: p };
   if (flags["dry-run"] === true) return { sessions: `would set cleanupPeriodDays ${String(current ?? "unset (30-day default)")} \u2192 ${RETENTION_DAYS}`, file: p };
-  mkdirSync3(dirname6(p), { recursive: true });
-  writeFileSync3(p, next);
+  mkdirSync4(dirname7(p), { recursive: true });
+  writeFileSync5(p, next);
   return { sessions: `cleanupPeriodDays ${String(current ?? "unset")} \u2192 ${RETENTION_DAYS}: session logs are no longer pruned`, file: p };
 }
 var init_sessions = __esm({
@@ -3092,17 +3504,17 @@ var init_sessions = __esm({
 
 // src/opsbot-host/commands/bootstrap.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync9 } from "node:fs";
-import { dirname as dirname7, join as join7 } from "node:path";
+import { existsSync as existsSync11 } from "node:fs";
+import { dirname as dirname8, join as join9 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function bootstrapScript() {
-  const here = dirname7(fileURLToPath3(import.meta.url));
+  const here = dirname8(fileURLToPath3(import.meta.url));
   const candidates = [
     process.env.OPSBOT_HOST_BOOTSTRAP,
-    join7(here, "bootstrap.sh"),
-    join7(here, "..", "..", "..", "skills", "opsbot-host", "scripts", "bootstrap.sh")
+    join9(here, "bootstrap.sh"),
+    join9(here, "..", "..", "..", "skills", "opsbot-host", "scripts", "bootstrap.sh")
   ].filter((p) => !!p);
-  return candidates.find((p) => existsSync9(p)) ?? null;
+  return candidates.find((p) => existsSync11(p)) ?? null;
 }
 function bootstrapCommand(args) {
   const script = bootstrapScript();
@@ -3118,6 +3530,42 @@ var init_bootstrap = __esm({
     init_dist2();
     init_args();
     RAW_URL = "https://raw.githubusercontent.com/JarvusInnovations/opsbots/main/skills/opsbot-host/scripts/bootstrap.sh";
+  }
+});
+
+// src/opsbot-host/commands/worktrees.ts
+function worktreesCommand(args) {
+  const [sub, ...rest] = args;
+  if (sub !== "install") throw new AxiError(sub ? `unknown worktrees subcommand ${sub}` : "worktrees needs a subcommand", "VALIDATION_ERROR", [`${cliInvocation()} ${USAGE}`]);
+  const { flags } = parseArgs(rest, { bool: ["dry-run"] }, USAGE);
+  const dry = flags["dry-run"] === true;
+  const h = loadHost();
+  const info = hostRoot(h);
+  const { steps, rootOnly } = installSteps(h, dry);
+  const failed = steps.filter((s) => s.state === "failed");
+  setExit(failed.length ? 1 : 0);
+  return {
+    worktrees: `${dry ? "dry run: " : ""}root ${info.root} (${info.source}) \xB7 pool ${info.pool} \xB7 treehouse v${TREEHOUSE_VERSION}${failed.length ? ` \xB7 ${failed.length} step${failed.length === 1 ? "" : "s"} failed` : ""}`,
+    steps: steps.map((s) => ({ piece: s.piece, state: s.state, detail: s.detail })),
+    ...rootOnly.length ? { root_only: rootOnly } : {},
+    help: [
+      ...rootOnly.length ? ["Ask a person with sudo to run the root_only command, then run this again"] : [],
+      `Restart the bot's session with \`opsbot-core start --continue\` so it carries TREEHOUSE_ROOT and the worktree hooks`,
+      `${cliInvocation()} status`
+    ]
+  };
+}
+var USAGE;
+var init_worktrees2 = __esm({
+  "src/opsbot-host/commands/worktrees.ts"() {
+    "use strict";
+    init_dist2();
+    init_args();
+    init_treehouse();
+    init_host();
+    init_invocation();
+    init_worktrees();
+    USAGE = "worktrees install [--dry-run]";
   }
 });
 
@@ -3163,6 +3611,7 @@ var init_cli2 = __esm({
     init_browser();
     init_sessions();
     init_bootstrap();
+    init_worktrees2();
     init_args();
     CLI = cliInvocation();
     TOP_HELP = `usage: ${CLI} <command> [subcommand] [flags]
@@ -3183,6 +3632,7 @@ flags: --help on any command, -v/--version
       desktop: (a) => desktopCommand(a),
       browser: (a) => browserCommand(a),
       sessions: (a) => sessionsCommand(a),
+      worktrees: (a) => worktreesCommand(a),
       update: () => {
         throw new AxiError("opsbot-host ships inside a skill, not on npm", "VALIDATION_ERROR", [
           "Update the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-host"

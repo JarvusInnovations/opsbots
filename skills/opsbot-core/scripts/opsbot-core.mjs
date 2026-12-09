@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "3a28d8e" : "dev";
+    VERSION = true ? "ea30040" : "dev";
   }
 });
 
@@ -854,18 +854,18 @@ async function fetchLatestVersion(packageName, options = {}) {
     `Run \`npm view ${packageName} version\` to check manually`
   ]);
 }
-async function defaultRunInstall(plan, stdout, context) {
+async function defaultRunInstall(plan, stdout, context2) {
   const argv = plan.argv;
   if (!argv || argv.length === 0) {
     return { ok: false, message: "No runnable upgrade command" };
   }
   stdout.write(`running: ${plan.command}
 `);
-  return new Promise((resolve13) => {
+  return new Promise((resolve15) => {
     const [command, ...args] = argv;
-    const child = spawn(packageManagerExecutable(command, context.platform), args, {
+    const child = spawn(packageManagerExecutable(command, context2.platform), args, {
       stdio: ["ignore", "pipe", "pipe"],
-      shell: shouldUseWindowsPackageManagerShell(command, context.platform)
+      shell: shouldUseWindowsPackageManagerShell(command, context2.platform)
     });
     child.stdout?.on("data", (chunk) => {
       process.stderr.write(chunk);
@@ -874,10 +874,10 @@ async function defaultRunInstall(plan, stdout, context) {
       process.stderr.write(chunk);
     });
     child.on("error", (error) => {
-      resolve13({ ok: false, message: error.message });
+      resolve15({ ok: false, message: error.message });
     });
     child.on("close", (code) => {
-      resolve13(code === 0 ? { ok: true } : { ok: false, message: `${plan.command} exited with code ${code}` });
+      resolve15(code === 0 ? { ok: true } : { ok: false, message: `${plan.command} exited with code ${code}` });
     });
   });
 }
@@ -1124,8 +1124,8 @@ function handleStdoutErrors(stdout) {
 }
 async function runHandler(handler, args, contextInput, stdout, options, isHomeView) {
   try {
-    const context = await options.resolveContext?.(contextInput);
-    const output = await handler(args, context);
+    const context2 = await options.resolveContext?.(contextInput);
+    const output = await handler(args, context2);
     stdout.write(`${renderCommandOutput(output, options, isHomeView)}
 `);
   } catch (error) {
@@ -1403,7 +1403,7 @@ function normalizeValue2(value) {
   }
   return null;
 }
-function assertNoLoneSurrogate(value, context) {
+function assertNoLoneSurrogate(value, context2) {
   if (!SURROGATE_PATTERN.test(value)) return;
   for (let index = 0; index < value.length; index++) {
     const code = value.charCodeAt(index);
@@ -1414,7 +1414,7 @@ function assertNoLoneSurrogate(value, context) {
       index++;
       continue;
     }
-    throw new TypeError(`Cannot encode ${context} containing an unpaired surrogate U+${code.toString(16).toUpperCase()} at index ${index}`);
+    throw new TypeError(`Cannot encode ${context2} containing an unpaired surrogate U+${code.toString(16).toUpperCase()} at index ${index}`);
   }
 }
 function isJsonPrimitive2(value) {
@@ -1933,7 +1933,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this."
+            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
@@ -2007,6 +2007,27 @@ var init_reference = __esm({
         ]
       },
       {
+        group: "Worktrees",
+        commands: [
+          {
+            usage: "worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch]",
+            summary: "The one way to get a git worktree: lease one from the treehouse pool under `host.worktrees.root` for this checkout or the repository at `--repo`, on a new branch with `--branch` (else a detached HEAD at the base), held as `<bot>:<label>`. Prints the path and the lease id, and records the lease in `.git/`. Exit 1 when treehouse is missing or fails."
+          },
+          {
+            usage: "worktree return <path|lease id> [--force]",
+            summary: "Give a leased worktree back to the pool, only when nothing would be lost: refuses (exit 1, the lease kept) when it has uncommitted changes, commits on no remote branch or a running process, and names them. `--force` discards uncommitted changes and lets treehouse stop the processes there; it still refuses commits that a reset would orphan. The branch is kept."
+          },
+          {
+            usage: "worktree guard | create-hook | remove-hook",
+            summary: 'Hook bodies `start` passes in its --settings: `guard` (PreToolUse on Bash) refuses a command that runs `git worktree add`, naming `worktree get`; `create-hook` (WorktreeCreate) leases a pool worktree for Claude Code\'s own isolation (`isolation: "worktree"`, `--worktree`, EnterWorktree) and prints its path; `remove-hook` (WorktreeRemove) returns it only when nothing would be lost, else exits 1 and keeps it.'
+          },
+          {
+            usage: "worktrees [--prune] [--json-out <path>]",
+            summary: "Fetch origin in each repository the bot has leased from, then list the pool (each slot's status, branch, holder, since when, processes, and `return it` when a leased slot's branch merged or is gone), the strays (every other worktree: branch, merged or gone, uncommitted files, unpushed commits, lock, age, whether --prune removes it), temp clones of the bot's repositories in `/tmp`, `/var/tmp`, `$TMPDIR` or `.scratch/` (with whether they are safe to remove), and every process of this user running from a stray, a clone or `.scratch/`. `--prune` removes the safe strays and runs `treehouse prune --yes` on the pool; it never removes a clone and never stops a process. `--json-out` writes the full lists to a file."
+          }
+        ]
+      },
+      {
         group: "Liveness (run by system timers)",
         commands: [
           { usage: "watchdog [--dry-run]", summary: "When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps." },
@@ -2019,10 +2040,6 @@ var init_reference = __esm({
             summary: "The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached."
           },
           {
-            usage: "worktrees [--prune] [--json-out <path>]",
-            summary: "Fetch origin (with prune), then list every worktree of the checkout: branch, whether it is merged into the default branch or gone from origin, uncommitted files, commits on no remote branch, lock (and whether the pid that locked it still runs), age; and every process of this user running from a worktree, from `.scratch/`, or from a folder of the checkout that is gone, with pid, parent, age and command. `--prune` removes only worktrees that are merged or gone, clean, with nothing unpushed and not locked by a running process (unlocking a lock whose holder has ended), and deletes their merged local branches; it never stops a process. `--json-out` writes the full lists to a file."
-          },
-          {
             usage: "infra install|uninstall|status [--dry-run]",
             summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state."
           }
@@ -2033,7 +2050,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "hook install|uninstall|status [--scope project|global] [--dir PATH]",
-            summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default."
+            summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default. `status` also lists the three worktree hooks `start` passes (never written here) and whether this session has them."
           },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
           { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
@@ -2676,20 +2693,20 @@ function writeQuiet(root, b, q, nowMs2, session = "") {
   const tip = freshTip(root, b);
   if (!tip) return { ok: false, why: `the log branch ${b} cannot be read` };
   const head2 = programHead(root);
-  const base = baseTrailers(head2, q.watermark, q.check);
+  const base2 = baseTrailers(head2, q.watermark, q.check);
   const own = [...q.extra ?? [], ...sessionTrailers(session)];
   const n = Number(tip.trailers["Quiet-Cycles"] ?? 0);
   const open5 = isOpenQuiet(tip, nowMs2) && tip.trailers.Check === q.check && tip.trailers.Program === (head2 ?? "none") && n > 0;
   if (open5) {
-    const since = tip.trailers["Quiet-Since"] ?? q.now;
+    const since2 = tip.trailers["Quiet-Since"] ?? q.now;
     const r2 = gs(root, b, [
       "commit",
       "--allow-empty",
       "--replace",
       tip.hash,
       "--message",
-      quietSubject(n + 1, since, q.now),
-      ...trailerArgs([...base, `Quiet-Cycles: ${n + 1}`, `Quiet-Since: ${since}`, `Quiet-Until: ${q.now}`, `Since: ${q.since}`, ...own])
+      quietSubject(n + 1, since2, q.now),
+      ...trailerArgs([...base2, `Quiet-Cycles: ${n + 1}`, `Quiet-Since: ${since2}`, `Quiet-Until: ${q.now}`, `Since: ${q.since}`, ...own])
     ]);
     if (r2.code === 0) return { ok: true, hash: revParse(root, ref(b)) ?? "", cycles: n + 1 };
     if (r2.error !== "TIP_MISMATCH" && r2.error !== "TIP_PUBLISHED") return { ok: false, why: `gitsheets-axi commit failed: ${r2.message}` };
@@ -2702,13 +2719,13 @@ function writeQuiet(root, b, q, nowMs2, session = "") {
     ...also,
     "--message",
     quietSubject(1, q.now, q.now),
-    ...trailerArgs([...base, "Quiet-Cycles: 1", `Quiet-Since: ${q.now}`, `Quiet-Until: ${q.now}`, `Since: ${q.since}`, ...own])
+    ...trailerArgs([...base2, "Quiet-Cycles: 1", `Quiet-Since: ${q.now}`, `Quiet-Until: ${q.now}`, `Since: ${q.since}`, ...own])
   ]);
   if (r.code !== 0) return { ok: false, why: `gitsheets-axi commit failed: ${r.message}` };
   return { ok: true, hash: revParse(root, ref(b)) ?? "", cycles: 1 };
 }
-function quietSubject(n, since, until) {
-  return n === 1 ? `cycle: nothing new at ${until.slice(11, 16)}Z` : `cycle: nothing new \xD7${n}, ${since.slice(11, 16)}Z to ${until.slice(11, 16)}Z`;
+function quietSubject(n, since2, until) {
+  return n === 1 ? `cycle: nothing new at ${until.slice(11, 16)}Z` : `cycle: nothing new \xD7${n}, ${since2.slice(11, 16)}Z to ${until.slice(11, 16)}Z`;
 }
 function pushLog(root, b, nowMs2) {
   if (git(root, ["remote", "get-url", "origin"]).code !== 0) return { pushed: false, refused: false, why: "no remote named origin" };
@@ -2831,8 +2848,8 @@ function quietRunsNow(root, b) {
   if (!haveLocal(root, b)) return [];
   const c = readCache(root);
   const cached2 = c.quiet && c.quiet.branch === b ? c.quiet : null;
-  const since = cached2 && git(root, ["merge-base", "--is-ancestor", cached2.base, ref(b)]).code === 0 ? cached2 : null;
-  const r = git(root, ["log", "--first-parent", "--format=%x1e%H%x1f%P%x1f%(trailers:only,unfold)", since ? `${since.base}..${ref(b)}` : ref(b)]);
+  const since2 = cached2 && git(root, ["merge-base", "--is-ancestor", cached2.base, ref(b)]).code === 0 ? cached2 : null;
+  const r = git(root, ["log", "--first-parent", "--format=%x1e%H%x1f%P%x1f%(trailers:only,unfold)", since2 ? `${since2.base}..${ref(b)}` : ref(b)]);
   if (r.code !== 0) return [];
   const commits = r.stdout.split("").slice(1).map((block) => {
     const [hash = "", parents = "", tr = ""] = block.split("");
@@ -2844,10 +2861,10 @@ function quietRunsNow(root, b) {
     return { hash: hash.trim(), parent: parents.trim().split(/\s+/)[0] ?? "", t };
   });
   const fresh = commits.filter((x) => x.t["Quiet-Cycles"]).map((x) => x.t).reverse();
-  const runs = [...since?.runs ?? [], ...fresh];
+  const runs = [...since2?.runs ?? [], ...fresh];
   const tip = commits[0];
   if (tip && tip.parent) {
-    const below = [...since?.runs ?? [], ...commits.slice(1).filter((x) => x.t["Quiet-Cycles"]).map((x) => x.t).reverse()];
+    const below = [...since2?.runs ?? [], ...commits.slice(1).filter((x) => x.t["Quiet-Cycles"]).map((x) => x.t).reverse()];
     writeCache(root, { ...readCache(root), quiet: { branch: b, base: tip.parent, runs: below } });
   }
   return runs;
@@ -3191,9 +3208,200 @@ var init_record = __esm({
   }
 });
 
+// src/opsbot-core/treehouse.ts
+import { existsSync as existsSync6, readFileSync as readFileSync4, realpathSync as realpathSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir3, tmpdir as tmpdir3 } from "node:os";
+import { isAbsolute, join as join5, normalize, resolve as resolve3, sep } from "node:path";
+function volatileDirs() {
+  const env = process.env.OPSBOT_VOLATILE_DIRS;
+  if (env !== void 0) return env.split(":").filter(Boolean);
+  const t = tmpdir3();
+  return [.../* @__PURE__ */ new Set([...VOLATILE, ...t && t !== "/" ? [t] : []])];
+}
+function expandHome(v, home = homedir3()) {
+  if (v === "~") return home;
+  if (v.startsWith("~/")) return normalize(join5(home, v.slice(2)));
+  return normalize(v);
+}
+function realOr(p) {
+  try {
+    return realpathSync2(p);
+  } catch {
+    return p;
+  }
+}
+function rootProblems(v, opts = {}) {
+  if (v === void 0) return [];
+  if (typeof v !== "string" || !v.trim()) return ["host.worktrees.root must be a non-empty string (an absolute path; ~/ allowed)"];
+  if (v.includes("$")) return [`host.worktrees.root ${JSON.stringify(v)} uses a variable; write the path out (~/ is allowed)`];
+  if (v.startsWith("~") && v !== "~" && !v.startsWith("~/")) return [`host.worktrees.root ${JSON.stringify(v)}: only ~ and ~/ are expanded`];
+  const abs = expandHome(v, opts.home);
+  if (!isAbsolute(abs)) return [`host.worktrees.root ${JSON.stringify(v)} must be an absolute path (or start with ~/)`];
+  const problems = [];
+  for (const d of volatileDirs()) {
+    if (inside(abs, d) || inside(realOr(abs), realOr(d))) {
+      problems.push(`host.worktrees.root ${JSON.stringify(v)} is inside ${d}, which does not keep its contents; choose a directory on a disk that does`);
+      break;
+    }
+  }
+  if (opts.checkout) {
+    const c = resolve3(opts.checkout);
+    if (inside(abs, c) || inside(realOr(abs), realOr(c))) problems.push(`host.worktrees.root ${JSON.stringify(v)} is the bot's checkout or inside it; worktrees go outside the checkout`);
+  }
+  return problems;
+}
+function hostWorktreesProblems(host, checkout) {
+  if (typeof host !== "object" || host === null || Array.isArray(host)) return [];
+  const w = host.worktrees;
+  if (w === void 0) return [];
+  if (typeof w !== "object" || w === null || Array.isArray(w)) return ["host.worktrees must be an object ({root})"];
+  const o = w;
+  const out = Object.keys(o).filter((k) => k !== "root" && k !== "//").map((k) => `unknown key host.worktrees.${k}`);
+  return [...out, ...rootProblems(o.root, { checkout })];
+}
+function rootFrom(value, checkout, home = homedir3()) {
+  const problems = rootProblems(value, { home, checkout });
+  if (problems.length) throw new AxiError(problems[0], "VALIDATION_ERROR", ["Fix host.worktrees.root in opsbot.json, then run `settings validate`"]);
+  const root = typeof value === "string" ? expandHome(value, home) : home;
+  return { root, pool: join5(root, ".treehouse"), source: typeof value === "string" ? "opsbot.json" : "default" };
+}
+function rootSetting(checkout) {
+  try {
+    const j = JSON.parse(readFileSync4(join5(checkout, "opsbot.json"), "utf8"));
+    return j?.host?.worktrees?.root;
+  } catch {
+    return void 0;
+  }
+}
+function inPool(path, pool) {
+  return inside(resolve3(path), resolve3(pool)) || inside(realOr(path), realOr(pool));
+}
+function treehouseBin() {
+  return process.env.OPSBOT_TREEHOUSE || "treehouse";
+}
+function th(root, cwd, args, timeoutMs = 3e5) {
+  return run(treehouseBin(), ["--root", root, ...args], { cwd, env: { ...process.env, ...TREEHOUSE_ENV }, timeoutMs });
+}
+function lastSaid(r) {
+  const lines = `${r.stderr}
+${r.stdout}`.split("\n").map((l) => l.replace(/^🌳\s*/u, "").trim()).filter(Boolean);
+  return (lines.pop() ?? `exit ${r.code}`).slice(0, 300);
+}
+function missingTreehouse(r) {
+  return r.code === 127;
+}
+function hasIfClean() {
+  if (ifCleanCache === null) {
+    const r = run(treehouseBin(), ["return", "--help"], { env: { ...process.env, ...TREEHOUSE_ENV } });
+    ifCleanCache = r.code === 0 && r.stdout.includes("--if-clean");
+  }
+  return ifCleanCache;
+}
+function poolStatus(root, repo) {
+  const r = th(root, repo, ["status", "--json"], 12e4);
+  if (r.code !== 0) return { error: lastSaid(r), missing: missingTreehouse(r) };
+  try {
+    const j = JSON.parse(r.stdout || "[]");
+    if (!Array.isArray(j)) return { error: "treehouse status --json did not print a list", missing: false };
+    return {
+      slots: j.map((s) => ({
+        name: String(s.name ?? ""),
+        path: String(s.path ?? ""),
+        status: String(s.status ?? ""),
+        branch: String(s.branch ?? ""),
+        lease_id: String(s.lease_id ?? ""),
+        lease_holder: String(s.lease_holder ?? ""),
+        leased_at: typeof s.leased_at === "string" ? s.leased_at : null,
+        processes: Array.isArray(s.processes) ? s.processes : []
+      }))
+    };
+  } catch (e) {
+    return { error: `treehouse status --json: ${e.message}`, missing: false };
+  }
+}
+function mainCheckout(path) {
+  const r = run("git", ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (r.code !== 0) return null;
+  const common = r.stdout.trim();
+  if (!common) return null;
+  if (common.endsWith(`${sep}.git`)) return common.slice(0, -5);
+  const t = run("git", ["-C", path, "rev-parse", "--show-toplevel"]);
+  return t.code === 0 ? t.stdout.trim() || null : null;
+}
+function readLeases(checkout) {
+  try {
+    const j = JSON.parse(readFileSync4(gitPath(checkout, LEASES), "utf8"));
+    return Array.isArray(j) ? j : [];
+  } catch {
+    return [];
+  }
+}
+function writeLeases(checkout, rows) {
+  writeFileSync2(gitPath(checkout, LEASES), `${JSON.stringify(rows, null, 2)}
+`);
+}
+function recordLease(checkout, row) {
+  const rows = readLeases(checkout).filter((r) => resolve3(r.path) !== resolve3(row.path));
+  rows.push(row);
+  writeLeases(checkout, rows);
+}
+function dropLease(checkout, path) {
+  const rows = readLeases(checkout);
+  const kept = rows.filter((r) => resolve3(r.path) !== resolve3(path));
+  if (kept.length !== rows.length) writeLeases(checkout, kept);
+}
+function leaseRepos(checkout) {
+  const out = [resolve3(checkout)];
+  for (const r of readLeases(checkout)) {
+    const p = resolve3(r.repo);
+    if (!out.includes(p) && existsSync6(p)) out.push(p);
+  }
+  return out;
+}
+function blockers(path, base2, processes) {
+  const s = git(path, ["status", "--porcelain=v1", "--untracked-files=all"]);
+  const dirty = s.code === 0 ? s.stdout.split("\n").filter((l) => l.trim()).map((l) => l.slice(3)) : ["(git status failed)"];
+  const not = ["--not", "--remotes", ...base2 ? [base2] : []];
+  const u = git(path, ["log", "--format=%h %s", "HEAD", ...not]);
+  const unpushed = u.code === 0 ? u.stdout.split("\n").filter((l) => l.trim()) : ["(git log failed)"];
+  const o = git(path, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]);
+  const orphaned = o.code === 0 ? Number(o.stdout.trim()) || 0 : 0;
+  return { dirty, unpushed, processes, orphaned };
+}
+function baseRef(repo, branch) {
+  if (!branch) return null;
+  for (const r of [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`]) {
+    if (git(repo, ["rev-parse", "--verify", "-q", r]).code === 0) return r;
+  }
+  return null;
+}
+function blockerLines(b) {
+  const out = [];
+  const few = (xs) => `${xs.slice(0, 5).join(", ")}${xs.length > 5 ? ` and ${xs.length - 5} more` : ""}`;
+  if (b.dirty.length) out.push(`dirty: ${b.dirty.length} file${b.dirty.length === 1 ? "" : "s"} with uncommitted changes (${few(b.dirty)})`);
+  if (b.unpushed.length) out.push(`unpushed: ${b.unpushed.length} commit${b.unpushed.length === 1 ? "" : "s"} on no remote branch (${few(b.unpushed)})`);
+  if (b.processes.length) out.push(`processes: ${b.processes.map((p) => `${p.name} (pid ${p.pid})`).join(", ")} running there`);
+  return out;
+}
+var TREEHOUSE_ENV, WORKTREE_HOOKS_ENV, VOLATILE, inside, INSTALL_HINT, ifCleanCache, LEASES;
+var init_treehouse = __esm({
+  "src/opsbot-core/treehouse.ts"() {
+    "use strict";
+    init_dist2();
+    init_repo();
+    TREEHOUSE_ENV = { TREEHOUSE_NO_UPDATE_CHECK: "1" };
+    WORKTREE_HOOKS_ENV = "OPSBOT_WORKTREE_HOOKS";
+    VOLATILE = ["/tmp", "/var/tmp", "/dev/shm", "/run", "/proc", "/sys"];
+    inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+    INSTALL_HINT = "Install it as the bot's user: opsbot-host worktrees install (the opsbot-host skill)";
+    ifCleanCache = null;
+    LEASES = "opsbot-worktree-leases.json";
+  }
+});
+
 // src/opsbot-core/settings.ts
-import { existsSync as existsSync6, readFileSync as readFileSync4 } from "node:fs";
-import { isAbsolute, join as join5, relative } from "node:path";
+import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
+import { isAbsolute as isAbsolute2, join as join6, relative } from "node:path";
 function wakeEntry(v) {
   if (typeof v === "string") return v.trim() ? { entry: { file: v, inputs: null } } : { problem: "wake.files entries must not be empty" };
   if (typeof v !== "object" || v === null || Array.isArray(v)) return { problem: "wake.files entries must be file paths (strings) or {file, inputs} objects" };
@@ -3221,6 +3429,11 @@ function isObj2(v) {
 }
 function keysOf(o) {
   return Object.keys(o).filter((k) => k !== "//");
+}
+function worktreesRoot(host) {
+  if (!isObj2(host) || !isObj2(host.worktrees)) return null;
+  const r = host.worktrees.root;
+  return typeof r === "string" && r.trim() ? r : null;
 }
 function validateSettings(raw) {
   const problems = [];
@@ -3375,7 +3588,8 @@ function validateSettings(raw) {
       if (!isObj2(streams[k])) problems.push(`streams.${k} must be an object`);
     }
   }
-  obj(raw, "host", "", false);
+  const host = obj(raw, "host", "", false);
+  if (host) problems.push(...hostWorktreesProblems(host));
   const wake2 = obj(raw, "wake", "", false);
   if (wake2) {
     allow(wake2, "wake.", ["files"]);
@@ -3589,7 +3803,8 @@ function withDefaults(raw, root) {
       ledgers: logNames(isObj2(raw.log) ? raw.log.ledgers : void 0),
       state: logNames(isObj2(raw.log) ? raw.log.state : void 0)
     },
-    references: { repos: referenceRepos(raw.references) }
+    references: { repos: referenceRepos(raw.references) },
+    worktrees: { root: worktreesRoot(raw.host) }
   };
 }
 function logNames(v) {
@@ -3608,7 +3823,7 @@ function promptCorePath(root) {
   if (root) {
     const shim = shimPath();
     const rel = relative(root, shim);
-    if (rel && !rel.startsWith("..") && !isAbsolute(rel) && !/\.(ts|mjs)$/.test(rel)) return rel;
+    if (rel && !rel.startsWith("..") && !isAbsolute2(rel) && !/\.(ts|mjs)$/.test(rel)) return rel;
   }
   return INSTALLED_CORE;
 }
@@ -3637,7 +3852,7 @@ function loadSettings(root) {
   const text = showHead(root, SETTINGS_FILE);
   if (text === null) {
     throw new AxiError(`${SETTINGS_FILE} is not committed in this checkout`, "CANNOT_RUN", [
-      existsSync6(join5(root, SETTINGS_FILE)) ? `Commit ${SETTINGS_FILE}: what runs is what was reviewed` : `Copy the skill's templates/opsbot.json to ${SETTINGS_FILE}, fill it in, and commit it`
+      existsSync7(join6(root, SETTINGS_FILE)) ? `Commit ${SETTINGS_FILE}: what runs is what was reviewed` : `Copy the skill's templates/opsbot.json to ${SETTINGS_FILE}, fill it in, and commit it`
     ]);
   }
   const { raw, problems } = parseSettingsText(text, `${SETTINGS_FILE} at HEAD`);
@@ -3656,8 +3871,8 @@ function trySettings(root) {
   };
   const head2 = tryText(showHead(root, SETTINGS_FILE));
   if (head2) return head2;
-  const p = join5(root, SETTINGS_FILE);
-  return existsSync6(p) ? tryText(readFileSync4(p, "utf8")) : null;
+  const p = join6(root, SETTINGS_FILE);
+  return existsSync7(p) ? tryText(readFileSync5(p, "utf8")) : null;
 }
 var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE;
 var init_settings = __esm({
@@ -3669,6 +3884,7 @@ var init_settings = __esm({
     init_invocation();
     init_repo();
     init_record();
+    init_treehouse();
     SETTINGS_FILE = "opsbot.json";
     LOOP_MODES = ["strategist", "dispatcher"];
     MODE_AUTOCOMPACT = { strategist: "750k", dispatcher: "300k" };
@@ -3712,8 +3928,8 @@ var init_settings = __esm({
 });
 
 // src/opsbot-core/lifecycle.ts
-import { accessSync as accessSync2, constants as constants2, existsSync as existsSync7, mkdirSync, readdirSync as readdirSync2, realpathSync as realpathSync2, statSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join6, relative as relative2 } from "node:path";
+import { accessSync as accessSync2, constants as constants2, existsSync as existsSync8, mkdirSync, readdirSync as readdirSync2, realpathSync as realpathSync3, statSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join7, relative as relative2 } from "node:path";
 function parsePoint(s) {
   const t = s.replace(/\/+$/, "");
   for (const p of POINTS) {
@@ -3722,14 +3938,14 @@ function parsePoint(s) {
   return null;
 }
 function discover(root, point) {
-  const dir = join6(root, OPSBOT_D, POINT_DIRS[point]);
+  const dir = join7(root, OPSBOT_D, POINT_DIRS[point]);
   const scripts = [];
   const skipped = [];
-  if (!existsSync7(dir)) return { scripts, skipped };
+  if (!existsSync8(dir)) return { scripts, skipped };
   const names = readdirSync2(dir).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   for (const name of names) {
     if (name.startsWith(".")) continue;
-    const path = join6(dir, name);
+    const path = join7(dir, name);
     let st;
     try {
       st = statSync(path);
@@ -3750,7 +3966,7 @@ function discover(root, point) {
     }
     let real2 = path;
     try {
-      real2 = realpathSync2(path);
+      real2 = realpathSync3(path);
     } catch {
     }
     const rel = relative2(root, real2);
@@ -3761,10 +3977,10 @@ function discover(root, point) {
 function configSnapshot(root, text) {
   const p = gitPath(root, "opsbot-config.json");
   try {
-    writeFileSync2(p, text);
+    writeFileSync3(p, text);
   } catch {
-    mkdirSync(join6(root, ".git"), { recursive: true });
-    writeFileSync2(p, text);
+    mkdirSync(join7(root, ".git"), { recursive: true });
+    writeFileSync3(p, text);
   }
   return p;
 }
@@ -3807,7 +4023,7 @@ var init_lifecycle = __esm({
 });
 
 // src/opsbot-core/state.ts
-import { readFileSync as readFileSync5, rmSync as rmSync3, writeFileSync as writeFileSync3, existsSync as existsSync8 } from "node:fs";
+import { readFileSync as readFileSync6, rmSync as rmSync3, writeFileSync as writeFileSync4, existsSync as existsSync9 } from "node:fs";
 function lockPath(root) {
   return gitPath(root, LOCK_NAME);
 }
@@ -3888,9 +4104,9 @@ function readSeen(root) {
 }
 function readLock(root) {
   const f = lockPath(root);
-  if (!existsSync8(f)) return { hold: null, raw: false };
+  if (!existsSync9(f)) return { hold: null, raw: false };
   try {
-    const v = JSON.parse(readFileSync5(f, "utf8"));
+    const v = JSON.parse(readFileSync6(f, "utf8"));
     return {
       hold: { pid: String(v.pid ?? ""), session: String(v.session ?? ""), started: String(v.started ?? "") },
       raw: true
@@ -3946,7 +4162,7 @@ function loopSessionFile(root) {
 }
 function readLoopSession(root) {
   try {
-    const v = readFileSync5(loopSessionFile(root), "utf8").trim();
+    const v = readFileSync6(loopSessionFile(root), "utf8").trim();
     return /^[A-Za-z0-9-]{8,}$/.test(v) ? v : null;
   } catch {
     return null;
@@ -3960,10 +4176,10 @@ function takeLock(root) {
     started: nowIso()
   };
   try {
-    writeFileSync3(f, `${JSON.stringify(hold)}
+    writeFileSync4(f, `${JSON.stringify(hold)}
 `, { flag: "wx" });
     if (hold.session) try {
-      writeFileSync3(loopSessionFile(root), `${hold.session}
+      writeFileSync4(loopSessionFile(root), `${hold.session}
 `);
     } catch {
     }
@@ -4144,8 +4360,8 @@ var init_frontmatter = __esm({
 });
 
 // src/opsbot-core/routine-store.ts
-import { existsSync as existsSync9, readdirSync as readdirSync3, readFileSync as readFileSync6 } from "node:fs";
-import { basename as basename3, join as join7, relative as relative3, resolve as resolve3, sep } from "node:path";
+import { existsSync as existsSync10, readdirSync as readdirSync3, readFileSync as readFileSync7 } from "node:fs";
+import { basename as basename3, join as join8, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 function zonedParts(ms, timeZone) {
   const f = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -4172,11 +4388,11 @@ function instantOf(y, m, d, h, mi, timeZone) {
   }
   return t;
 }
-function sinceMs(since, timeZone) {
-  if (!since) return null;
-  const m = since.match(DATE_RE);
+function sinceMs(since2, timeZone) {
+  if (!since2) return null;
+  const m = since2.match(DATE_RE);
   if (m) return instantOf(+m[1], +m[2], +m[3], 0, 0, timeZone);
-  const t = Date.parse(since);
+  const t = Date.parse(since2);
   return Number.isNaN(t) ? null : t;
 }
 function dayAt(ms, offset, timeZone) {
@@ -4190,24 +4406,24 @@ function slotOn(def, day, timeZone) {
   return instantOf(day.y, day.m, day.d, h, mi, timeZone);
 }
 function latestSlot(def, now, timeZone) {
-  const since = sinceMs(def.since, timeZone);
+  const since2 = sinceMs(def.since, timeZone);
   for (let back = 0; back <= 8; back++) {
     const day = dayAt(now, -back, timeZone);
     if (!def.days.includes(day.dow)) continue;
     const slot = slotOn(def, day, timeZone);
     if (slot > now) continue;
-    return since !== null && slot < since ? null : slot;
+    return since2 !== null && slot < since2 ? null : slot;
   }
   return null;
 }
 function nextSlot(def, now, timeZone) {
-  const since = sinceMs(def.since, timeZone);
-  const from = since !== null && since > now ? since : now;
+  const since2 = sinceMs(def.since, timeZone);
+  const from = since2 !== null && since2 > now ? since2 : now;
   for (let fwd = 0; fwd <= 8; fwd++) {
     const day = dayAt(from, fwd, timeZone);
     if (!def.days.includes(day.dow)) continue;
     const slot = slotOn(def, day, timeZone);
-    if (slot > now && (since === null || slot >= since)) return slot;
+    if (slot > now && (since2 === null || slot >= since2)) return slot;
   }
   return null;
 }
@@ -4217,26 +4433,26 @@ function byTime(a, b) {
 function computeState(def, runs, now, timeZone) {
   const mine = runs.filter((r) => r.routine === def.id).sort(byTime);
   const last = mine.length ? mine[mine.length - 1] : null;
-  const base = { def, runs: mine, last };
-  if (!def.active) return { ...base, due: false, dueAt: null, next: null, key: null };
+  const base2 = { def, runs: mine, last };
+  if (!def.active) return { ...base2, due: false, dueAt: null, next: null, key: null };
   if (def.at) {
     const slot = latestSlot(def, now, timeZone);
     const due3 = slot !== null && !(last && last.atMs >= slot);
     return {
-      ...base,
+      ...base2,
       due: due3,
       dueAt: due3 ? slot : null,
       next: due3 ? null : nextSlot(def, now, timeZone),
       key: due3 ? `routine:${def.id}:slot:${iso(slot)}` : null
     };
   }
-  const since = sinceMs(def.since, timeZone);
-  const anchor = last ? last.atMs : since;
-  if (anchor === null) return { ...base, due: true, dueAt: null, next: null, key: `routine:${def.id}:after:never` };
+  const since2 = sinceMs(def.since, timeZone);
+  const anchor = last ? last.atMs : since2;
+  if (anchor === null) return { ...base2, due: true, dueAt: null, next: null, key: `routine:${def.id}:after:never` };
   const dueAt = anchor + def.intervalDays * DAY2;
   const due2 = now >= dueAt;
   return {
-    ...base,
+    ...base2,
     due: due2,
     dueAt: due2 ? dueAt : null,
     next: due2 ? null : dueAt,
@@ -4307,9 +4523,9 @@ function parseDefinition(file, text) {
     else days = [...daysRaw].sort((a, b) => a - b);
   }
   if (at !== null && days) schedule = `${at} ${days.length === 7 ? "daily" : days.map((d) => DOW[d]).join("/")}`;
-  const since = str2("since");
-  if (since !== null && !(DATE_RE.test(since) && !Number.isNaN(Date.parse(`${since}T00:00:00Z`))) && Number.isNaN(Date.parse(since))) {
-    p(`since ${JSON.stringify(since)} must be a date YYYY-MM-DD or an ISO time`);
+  const since2 = str2("since");
+  if (since2 !== null && !(DATE_RE.test(since2) && !Number.isNaN(Date.parse(`${since2}T00:00:00Z`))) && Number.isNaN(Date.parse(since2))) {
+    p(`since ${JSON.stringify(since2)} must be a date YYYY-MM-DD or an ISO time`);
   }
   if (fm.active !== void 0 && typeof fm.active !== "boolean") p("active must be true or false");
   const owner = str2("owner");
@@ -4325,7 +4541,7 @@ function parseDefinition(file, text) {
       schedule,
       at,
       days: at !== null ? days : null,
-      since,
+      since: since2,
       active: fm.active !== false,
       owner,
       hands_to: hands,
@@ -4348,11 +4564,11 @@ function definitionFiles(root, dir, head2) {
     }
     return out.sort((a, b) => a.file < b.file ? -1 : 1);
   }
-  const abs = resolve3(root, dir);
-  if (!existsSync9(abs)) return out;
+  const abs = resolve4(root, dir);
+  if (!existsSync10(abs)) return out;
   for (const e of readdirSync3(abs, { withFileTypes: true })) {
     if (!e.isFile() || !keep(e.name)) continue;
-    out.push({ file: `${dir}/${e.name}`, text: readFileSync6(join7(abs, e.name), "utf8") });
+    out.push({ file: `${dir}/${e.name}`, text: readFileSync7(join8(abs, e.name), "utf8") });
   }
   return out.sort((a, b) => a.file < b.file ? -1 : 1);
 }
@@ -4448,20 +4664,20 @@ var init_routine_store = __esm({
 
 // src/opsbot-core/memory.ts
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync10, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync3, rmSync as rmSync4, statSync as statSync2, writeFileSync as writeFileSync5 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import { basename as basename4, dirname as dirname4, join as join8, relative as relative4, resolve as resolve4, sep as sep2 } from "node:path";
+import { existsSync as existsSync11, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync4, rmSync as rmSync4, statSync as statSync2, writeFileSync as writeFileSync6 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { basename as basename4, dirname as dirname4, join as join9, relative as relative4, resolve as resolve5, sep as sep3 } from "node:path";
 function memoryDir(root, s) {
-  return s.memory ? resolve4(root, s.memory.dir) : null;
+  return s.memory ? resolve5(root, s.memory.dir) : null;
 }
 function resolveDir(root, p) {
-  const home = p === "~" || p.startsWith("~/") ? homedir3() + p.slice(1) : p;
-  const abs = resolve4(root, home);
+  const home = p === "~" || p.startsWith("~/") ? homedir4() + p.slice(1) : p;
+  const abs = resolve5(root, home);
   const rest = [];
   let at = abs;
   for (; ; ) {
     try {
-      return join8(realpathSync3(at), ...rest);
+      return join9(realpathSync4(at), ...rest);
     } catch {
       const up = dirname4(at);
       if (up === at) return abs;
@@ -4488,27 +4704,27 @@ function changedMemoryFiles(root, s, already = []) {
   if (!dir) return [];
   const r = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", dir]);
   if (r.code !== 0) return [];
-  const have = new Set(already.map((f) => resolve4(root, f)));
+  const have = new Set(already.map((f) => resolve5(root, f)));
   const out = [];
   for (const rec of r.stdout.split("\0")) {
     if (rec.length < 4) continue;
     const xy = rec.slice(0, 2);
     if (xy === "AD") continue;
-    const abs = resolve4(root, rec.slice(3));
+    const abs = resolve5(root, rec.slice(3));
     if (have.has(abs)) continue;
     have.add(abs);
     out.push(abs);
   }
   return out;
 }
-function walk(dir, base = dir) {
-  if (!existsSync10(dir)) return [];
+function walk(dir, base2 = dir) {
+  if (!existsSync11(dir)) return [];
   const out = [];
   for (const e of readdirSync4(dir, { withFileTypes: true })) {
     if (e.name.startsWith(".")) continue;
-    const p = join8(dir, e.name);
-    if (e.isDirectory()) out.push(...walk(p, base));
-    else if (e.isFile()) out.push(relative4(base, p).split(sep2).join("/"));
+    const p = join9(dir, e.name);
+    if (e.isDirectory()) out.push(...walk(p, base2));
+    else if (e.isFile()) out.push(relative4(base2, p).split(sep3).join("/"));
   }
   return out.sort();
 }
@@ -4532,13 +4748,13 @@ function commitTimes(root, dir) {
 function listMemory(root, dir) {
   const commits = commitTimes(root, dir);
   const dirty = new Set(
-    changedPaths(root, dir).map((p) => relative4(dir, p).split(sep2).join("/"))
+    changedPaths(root, dir).map((p) => relative4(dir, p).split(sep3).join("/"))
   );
   return walk(dir).filter((n) => n !== MEMORY_INDEX).map((name) => {
-    const abs = join8(dir, name);
-    const buf = readFileSync7(abs);
+    const abs = join9(dir, name);
+    const buf = readFileSync8(abs);
     const mtime2 = statSync2(abs).mtimeMs;
-    const committed2 = commits.get(relative4(root, abs).split(sep2).join("/"));
+    const committed2 = commits.get(relative4(root, abs).split(sep3).join("/"));
     const changed = dirty.has(name) || committed2 === void 0 ? mtime2 : Math.min(committed2, mtime2);
     return {
       name,
@@ -4552,7 +4768,7 @@ function listMemory(root, dir) {
 function changedPaths(root, dir) {
   const r = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", dir]);
   if (r.code !== 0) return [];
-  return r.stdout.split("\0").filter((rec) => rec.length >= 4).map((rec) => resolve4(root, rec.slice(3)));
+  return r.stdout.split("\0").filter((rec) => rec.length >= 4).map((rec) => resolve5(root, rec.slice(3)));
 }
 function memoryRuns(root, s, runs) {
   const recorded = (runs ?? readRuns(root, s).runs).filter((r) => r.routine === MEMORY_ROUTINE);
@@ -4591,10 +4807,10 @@ function memoryStatus(root, s, now, given = {}) {
   const dir = memoryDir(root, s);
   if (!dir || !s.memory) return null;
   const files = listMemory(root, dir);
-  const idxPath = join8(dir, MEMORY_INDEX);
+  const idxPath = join9(dir, MEMORY_INDEX);
   let index = null;
-  if (existsSync10(idxPath)) {
-    const t = readFileSync7(idxPath, "utf8");
+  if (existsSync11(idxPath)) {
+    const t = readFileSync8(idxPath, "utf8");
     index = { bytes: Buffer.byteLength(t), lines: t.split("\n").filter((l) => l.trim()).length };
   }
   const runs = memoryRuns(root, s, given.runs);
@@ -4676,12 +4892,12 @@ function snapshotPath(root) {
   return gitPath(root, REVIEW_SNAPSHOT);
 }
 function writeSnapshot(root, snap) {
-  writeFileSync5(snapshotPath(root), `${JSON.stringify(snap)}
+  writeFileSync6(snapshotPath(root), `${JSON.stringify(snap)}
 `);
 }
 function readSnapshot(root) {
   try {
-    const v = JSON.parse(readFileSync7(snapshotPath(root), "utf8"));
+    const v = JSON.parse(readFileSync8(snapshotPath(root), "utf8"));
     return v && typeof v.files === "object" && v.files !== null ? v : null;
   } catch {
     return null;
@@ -4718,12 +4934,12 @@ var init_memory = __esm({
 });
 
 // src/opsbot-core/routines.ts
-import { existsSync as existsSync11, readFileSync as readFileSync8 } from "node:fs";
-import { join as join9 } from "node:path";
+import { existsSync as existsSync12, readFileSync as readFileSync9 } from "node:fs";
+import { join as join10 } from "node:path";
 function memoryInstructions() {
-  const f = join9(skillDir(), MEMORY_GUIDE);
-  if (!existsSync11(f)) return `The memory review protocol: ${f}. Run \`memory review --begin\`, work the worksheet, then \`memory review --done --note "<what was folded where>"\`.`;
-  return readFileSync8(f, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").trim();
+  const f = join10(skillDir(), MEMORY_GUIDE);
+  if (!existsSync12(f)) return `The memory review protocol: ${f}. Run \`memory review --begin\`, work the worksheet, then \`memory review --done --note "<what was folded where>"\`.`;
+  return readFileSync9(f, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").trim();
 }
 function builtinMemoryRoutine(s) {
   if (!s.memory) return null;
@@ -4778,7 +4994,7 @@ function routineItems(r, s, now, cli) {
     if (!st.due || !st.key) continue;
     const d = st.def;
     const how = d.id === MEMORY_ROUTINE && d.builtin ? `Run \`${cli} memory review --begin\`, work the worksheet, then \`${cli} memory review --done --note "\u2026"\`` : `Instructions: \`${cli} routines view ${d.id}\`. Record it with \`${cli} routines done ${d.id} --notes "\u2026"\``;
-    const since = st.dueAt !== null ? `, due since ${humanTime(st.dueAt, s.timezone)}` : "";
+    const since2 = st.dueAt !== null ? `, due since ${humanTime(st.dueAt, s.timezone)}` : "";
     out.push({
       key: st.key,
       at: iso(st.dueAt ?? now),
@@ -4786,7 +5002,7 @@ function routineItems(r, s, now, cli) {
       kind: "routine",
       from: "schedule",
       routine: d.id,
-      text: `due: ${d.title} (${d.schedule}${since}; ${lastText(st)}). ${how}`
+      text: `due: ${d.title} (${d.schedule}${since2}; ${lastText(st)}). ${how}`
     });
   }
   return out;
@@ -4796,8 +5012,8 @@ function routineDueLines(r, s, cli) {
   for (const st of r.states) {
     if (!st.due) continue;
     if (st.def.id === MEMORY_ROUTINE && s.memory) continue;
-    const since = st.dueAt !== null ? ` since ${humanTime(st.dueAt, s.timezone)}` : "";
-    lines.push(`${st.def.id} due${since} (${st.def.schedule}; ${lastText(st)}): ${st.def.title} \xB7 \`${cli} routines view ${st.def.id}\``);
+    const since2 = st.dueAt !== null ? ` since ${humanTime(st.dueAt, s.timezone)}` : "";
+    lines.push(`${st.def.id} due${since2} (${st.def.schedule}; ${lastText(st)}): ${st.def.title} \xB7 \`${cli} routines view ${st.def.id}\``);
   }
   return lines;
 }
@@ -5011,7 +5227,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
       return;
     let end = size;
     let carry = [];
-    const join30 = (head2) => carry.length === 0 ? head2 : Buffer.concat([head2, ...carry.reverse()]);
+    const join31 = (head2) => carry.length === 0 ? head2 : Buffer.concat([head2, ...carry.reverse()]);
     let first = true;
     const emit = (offset, bytes2) => {
       if (first) {
@@ -5029,7 +5245,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
         const nl = buf.lastIndexOf(NL, stop - 1);
         if (nl === -1)
           break;
-        const line2 = emit(start + nl + 1, join30(buf.subarray(nl + 1, stop)));
+        const line2 = emit(start + nl + 1, join31(buf.subarray(nl + 1, stop)));
         carry = [];
         if (line2)
           yield line2;
@@ -5039,7 +5255,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
         carry.push(buf.subarray(0, stop));
       end = start;
     }
-    const line = emit(0, join30(Buffer.alloc(0)));
+    const line = emit(0, join31(Buffer.alloc(0)));
     if (line)
       yield line;
   } finally {
@@ -5095,8 +5311,8 @@ var init_reader = __esm({
 });
 
 // node_modules/agent-recall-axi/dist/src/lib/adapters/claude-code/classify.js
-import { basename as basename5, join as join10 } from "node:path";
-import { existsSync as existsSync12 } from "node:fs";
+import { basename as basename5, join as join11 } from "node:path";
+import { existsSync as existsSync13 } from "node:fs";
 function isSilentType(type) {
   if (type === void 0)
     return true;
@@ -5335,10 +5551,10 @@ function parsePointer(text, sidecar) {
     preview = text.slice(pv.index + pv[0].length);
   preview = preview.replace(/\s*<\/persisted-output>\s*$/, "").replace(/\n?\.\.\.\s*$/, "");
   let path = stored;
-  let exists = existsSync12(stored);
+  let exists = existsSync13(stored);
   if (sidecar) {
-    const relocated = join10(sidecar, "tool-results", basename5(stored));
-    if (relocated !== stored && existsSync12(relocated)) {
+    const relocated = join11(sidecar, "tool-results", basename5(stored));
+    if (relocated !== stored && existsSync13(relocated)) {
       path = relocated;
       exists = true;
     }
@@ -5572,9 +5788,9 @@ function classifySystem(raw, ctx) {
   }
   if (subtype === "stop_hook_summary") {
     const errors = Array.isArray(raw.hookErrors) ? raw.hookErrors.map(String) : [];
-    const context = Array.isArray(raw.hookAdditionalContext) ? raw.hookAdditionalContext.map(String) : [];
+    const context2 = Array.isArray(raw.hookAdditionalContext) ? raw.hookAdditionalContext.map(String) : [];
     const count3 = typeof raw.hookCount === "number" ? raw.hookCount : Array.isArray(raw.hookInfos) ? raw.hookInfos.length : 0;
-    const lines = [...errors, ...context];
+    const lines = [...errors, ...context2];
     if (raw.preventedContinuation === true && typeof raw.stopReason === "string" && raw.stopReason)
       lines.push(raw.stopReason);
     const meta2 = { hook: "Stop", exit: errors.length ? "error" : "ok", hooks: count3 };
@@ -5708,11 +5924,11 @@ var init_detect = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/adapters/claude-code/sessions.js
 import { createHash as createHash3 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
-import { basename as basename6, dirname as dirname5, join as join11 } from "node:path";
-import { homedir as homedir4 } from "node:os";
+import { basename as basename6, dirname as dirname5, join as join12 } from "node:path";
+import { homedir as homedir5 } from "node:os";
 function defaultRoot(env = process.env) {
   const config = env.CLAUDE_CONFIG_DIR;
-  return join11(config && config.length ? config : join11(homedir4(), ".claude"), "projects");
+  return join12(config && config.length ? config : join12(homedir5(), ".claude"), "projects");
 }
 function encodeCwd(cwd) {
   return cwd.replace(/[^A-Za-z0-9]/g, "-");
@@ -5761,7 +5977,7 @@ async function projectForDir(dir) {
   let cwd;
   let fallback;
   for (const f of files.slice(0, 8)) {
-    const c = await firstCwd(join11(dir, f));
+    const c = await firstCwd(join12(dir, f));
     if (!c)
       continue;
     if (encodeCwd(c) === encoded) {
@@ -5787,7 +6003,7 @@ async function* listProjects(root) {
     return;
   }
   for (const name of names)
-    yield await projectForDir(join11(root, name));
+    yield await projectForDir(join12(root, name));
 }
 function shortId(id, path) {
   return /^[0-9a-f]{8}/i.test(id) ? id.slice(0, 8).toLowerCase() : createHash3("sha1").update(basename6(path)).digest("hex").slice(0, 8);
@@ -5816,7 +6032,7 @@ function sessionForPath(path, project) {
     short: shortId(file, path),
     kind: "main",
     path,
-    sidecar: join11(parentDir, file),
+    sidecar: join12(parentDir, file),
     adapter: ADAPTER_ID
   };
   if (project)
@@ -5834,16 +6050,16 @@ async function* listSessions(project, opts = {}) {
     }
   }
   for (const f of files) {
-    const main2 = sessionForPath(join11(project.dir, f), project);
+    const main2 = sessionForPath(join12(project.dir, f), project);
     yield main2;
     if (!opts.subagents || !sidecars?.has(basename6(main2.sidecar)))
       continue;
-    const subDir = join11(main2.sidecar, "subagents");
+    const subDir = join12(main2.sidecar, "subagents");
     if (!await isDir(subDir))
       continue;
     for (const sf of await jsonlFiles(subDir)) {
       if (sf.startsWith("agent-"))
-        yield sessionForPath(join11(subDir, sf), project);
+        yield sessionForPath(join12(subDir, sf), project);
     }
   }
 }
@@ -5852,7 +6068,7 @@ async function readSessionsIndex(projectDir) {
   let parsed;
   try {
     const { readFile: readFile6 } = await import("node:fs/promises");
-    parsed = JSON.parse(await readFile6(join11(projectDir, "sessions-index.json"), "utf8"));
+    parsed = JSON.parse(await readFile6(join12(projectDir, "sessions-index.json"), "utf8"));
   } catch {
     return out;
   }
@@ -5951,8 +6167,8 @@ var init_claude_code = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/scope.js
 import { stat as stat2 } from "node:fs/promises";
-import { homedir as homedir5 } from "node:os";
-import { dirname as dirname6, join as join12, resolve as resolve5 } from "node:path";
+import { homedir as homedir6 } from "node:os";
+import { dirname as dirname6, join as join13, resolve as resolve6 } from "node:path";
 function rootOf(scope = {}) {
   return scope.root ?? claudeCode.root(scope.env ?? process.env);
 }
@@ -5970,7 +6186,7 @@ async function allProjects(root) {
   return out;
 }
 async function projectForCwd(root, dir, scanned) {
-  const candidate = join12(root, encodeCwd(dir));
+  const candidate = join13(root, encodeCwd(dir));
   if (await isDir2(candidate)) {
     const p = await projectForDir(candidate);
     if (p.cwd === dir || !p.cwdFromEntry)
@@ -5979,11 +6195,11 @@ async function projectForCwd(root, dir, scanned) {
   const projects = scanned ?? await allProjects(root);
   return projects.find((p) => p.cwd === dir);
 }
-function expandHome(value) {
+function expandHome2(value) {
   if (value === "~")
-    return homedir5();
+    return homedir6();
   if (value.startsWith("~/"))
-    return join12(homedir5(), value.slice(2));
+    return join13(homedir6(), value.slice(2));
   return value;
 }
 function looksLikePath(value) {
@@ -5995,15 +6211,15 @@ async function resolveScope(scope = {}) {
     return { root, all: true, projects: await allProjects(root) };
   if (scope.project !== void 0) {
     const value = scope.project;
-    const abs = resolve5(scope.cwd ?? process.cwd(), expandHome(value));
+    const abs = resolve6(scope.cwd ?? process.cwd(), expandHome2(value));
     if (looksLikePath(value) || await isDir2(abs)) {
       const p = await projectForCwd(root, abs);
       if (p)
         return { root, all: false, projects: [p] };
       throw new AgentSessionError(`no session logs for ${value}`, "NO_SESSIONS", NO_SESSIONS_HINTS, { project: abs });
     }
-    if (await isDir2(join12(root, value))) {
-      return { root, all: false, projects: [await projectForDir(join12(root, value))] };
+    if (await isDir2(join13(root, value))) {
+      return { root, all: false, projects: [await projectForDir(join13(root, value))] };
     }
     const matches2 = (await allProjects(root)).filter((p) => p.cwd.includes(value));
     if (matches2.length === 1)
@@ -6013,10 +6229,10 @@ async function resolveScope(scope = {}) {
     }
     throw new AgentSessionError(`no project matches ${value}`, "NO_SESSIONS", NO_SESSIONS_HINTS);
   }
-  const cwd = resolve5(scope.cwd ?? process.cwd());
+  const cwd = resolve6(scope.cwd ?? process.cwd());
   let scanned;
   for (let dir = cwd; ; dir = dirname6(dir)) {
-    const candidate = join12(root, encodeCwd(dir));
+    const candidate = join13(root, encodeCwd(dir));
     if (await isDir2(candidate)) {
       const p = await projectForDir(candidate);
       if (p.cwd === dir || !p.cwdFromEntry)
@@ -6045,14 +6261,14 @@ var init_scope = __esm({
 });
 
 // node_modules/agent-recall-axi/dist/src/invocation.js
-import { accessSync as accessSync3, constants as constants3, realpathSync as realpathSync4, statSync as statSync3 } from "node:fs";
-import { homedir as homedir6 } from "node:os";
-import { basename as basename7, delimiter, dirname as dirname7, join as join13 } from "node:path";
+import { accessSync as accessSync3, constants as constants3, realpathSync as realpathSync5, statSync as statSync3 } from "node:fs";
+import { homedir as homedir7 } from "node:os";
+import { basename as basename7, delimiter, dirname as dirname7, join as join14 } from "node:path";
 function real(path) {
   try {
     if (!statSync3(path).isFile())
       return void 0;
-    return realpathSync4(path);
+    return realpathSync5(path);
   } catch {
     return void 0;
   }
@@ -6061,7 +6277,7 @@ function bundleShim(entrypoint) {
   if (!entrypoint || basename7(entrypoint) !== BUNDLE_FILE)
     return void 0;
   const bundle = real(entrypoint) ?? entrypoint;
-  const shim = join13(dirname7(bundle), NAME);
+  const shim = join14(dirname7(bundle), NAME);
   try {
     accessSync3(shim, constants3.X_OK);
     return { bundle, shim };
@@ -6074,7 +6290,7 @@ function onPath(targets, pathVar) {
   for (const dir of (pathVar ?? "").split(delimiter)) {
     if (!dir)
       continue;
-    const r = real(join13(dir, NAME));
+    const r = real(join14(dir, NAME));
     if (r && want.has(r))
       return true;
   }
@@ -6084,7 +6300,7 @@ function shellWord(text) {
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }
 function pathWord(path) {
-  const home = homedir6();
+  const home = homedir7();
   if (path === home)
     return "~";
   if (path.startsWith(`${home}/`))
@@ -6159,14 +6375,14 @@ var init_window_state = __esm({
 });
 
 // node_modules/agent-recall-axi/dist/src/version.js
-import { readFileSync as readFileSync9 } from "node:fs";
-import { dirname as dirname8, join as join14 } from "node:path";
+import { readFileSync as readFileSync10 } from "node:fs";
+import { dirname as dirname8, join as join15 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function readVersion() {
   const here = dirname8(fileURLToPath2(import.meta.url));
-  for (const candidate of [join14(here, "..", "package.json"), join14(here, "..", "..", "package.json")]) {
+  for (const candidate of [join15(here, "..", "package.json"), join15(here, "..", "..", "package.json")]) {
     try {
-      const pkg = JSON.parse(readFileSync9(candidate, "utf8"));
+      const pkg = JSON.parse(readFileSync10(candidate, "utf8"));
       if (pkg.version)
         return pkg.version;
     } catch {
@@ -6184,29 +6400,29 @@ var init_version2 = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/cache/store.js
 import { createHash as createHash4 } from "node:crypto";
 import { lstat, mkdir, open as open2, readFile, rename, rm, stat as stat3, writeFile } from "node:fs/promises";
-import { homedir as homedir7 } from "node:os";
-import { join as join15 } from "node:path";
+import { homedir as homedir8 } from "node:os";
+import { join as join16 } from "node:path";
 function cacheDir(opts = {}) {
   if (opts.dir)
     return opts.dir;
   const env = opts.env ?? process.env;
-  const base = env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.length ? env.XDG_CACHE_HOME : join15(homedir7(), ".cache");
-  return join15(base, "agent-recall-axi");
+  const base2 = env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.length ? env.XDG_CACHE_HOME : join16(homedir8(), ".cache");
+  return join16(base2, "agent-recall-axi");
 }
 function recordName(path) {
   return `${sha(path).slice(0, 32)}.json`;
 }
 function recordPath(dir, path) {
-  return join15(dir, "files", recordName(path));
+  return join16(dir, "files", recordName(path));
 }
 function tablePath(dir, path) {
-  return join15(dir, "index", recordName(path));
+  return join16(dir, "index", recordName(path));
 }
 function statsPath(dir, path) {
-  return join15(dir, "stats", recordName(path));
+  return join16(dir, "stats", recordName(path));
 }
 function termsPath(dir, path) {
-  return join15(dir, "terms", recordName(path));
+  return join16(dir, "terms", recordName(path));
 }
 async function readSlice(path, offset, length) {
   const fh = await open2(path, "r");
@@ -6259,7 +6475,7 @@ async function safeDir(path) {
   }
 }
 async function writeRecord(dir, sub, name, data) {
-  const folder = join15(dir, sub);
+  const folder = join16(dir, sub);
   let tmp;
   try {
     if (!await safeDir(dir) || !await safeDir(folder))
@@ -6267,7 +6483,7 @@ async function writeRecord(dir, sub, name, data) {
     await mkdir(folder, { recursive: true, mode: 448 });
     if (!await safeDir(dir) || !await safeDir(folder))
       return;
-    const target = join15(folder, name);
+    const target = join16(folder, name);
     tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
     await writeFile(tmp, data, { mode: 384, flag: "wx" });
     await rename(tmp, target);
@@ -6333,7 +6549,7 @@ var init_store = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/cache/index.js
 import { open as open3, readFile as readFile2, readdir as readdir2, rm as rm2, stat as stat4 } from "node:fs/promises";
-import { join as join16, sep as sep3 } from "node:path";
+import { join as join17, sep as sep4 } from "node:path";
 function emptyState() {
   return { seq: 1, offset: 0, window: 0, pending: [], cum: KINDS.map(() => 0), malformed: 0 };
 }
@@ -6589,7 +6805,7 @@ async function treeSize(dir) {
     return 0;
   }
   for (const d of names) {
-    const p = join16(dir, d.name);
+    const p = join17(dir, d.name);
     if (d.isDirectory())
       total2 += await treeSize(p);
     else {
@@ -6643,9 +6859,9 @@ async function cacheStatus(opts = {}) {
   if (!exists)
     return status2;
   status2.size = await treeSize(dir);
-  status2.tracked = (await dirFiles(join16(dir, "files"))).length;
-  for (const name of await dirFiles(join16(dir, "index"))) {
-    const p = join16(dir, "index", name);
+  status2.tracked = (await dirFiles(join17(dir, "files"))).length;
+  for (const name of await dirFiles(join17(dir, "index"))) {
+    const p = join17(dir, "index", name);
     try {
       if (!await ownedRecord(p))
         continue;
@@ -6675,13 +6891,13 @@ async function clearCache(opts = {}) {
     return { removed: 1, existed };
   }
   const roots = opts.paths;
-  const matches2 = (path) => roots.some((r) => path === r || path.startsWith(r.endsWith(sep3) ? r : `${r}${sep3}`));
+  const matches2 = (path) => roots.some((r) => path === r || path.startsWith(r.endsWith(sep4) ? r : `${r}${sep4}`));
   let removed = 0;
   for (const sub of ["files", ...DERIVED_DIRS]) {
-    if (!await safeDir(join16(dir, sub)))
+    if (!await safeDir(join17(dir, sub)))
       continue;
-    for (const name of await dirFiles(join16(dir, sub))) {
-      const p = join16(dir, sub, name);
+    for (const name of await dirFiles(join17(dir, sub))) {
+      const p = join17(dir, sub, name);
       try {
         const rec = JSON.parse(await readFile2(p, "utf8"));
         if (typeof rec.path !== "string" || !matches2(rec.path))
@@ -6761,7 +6977,7 @@ __export(stats_exports, {
   statsFromTable: () => statsFromTable
 });
 import { readFile as readFile3, stat as stat5 } from "node:fs/promises";
-import { dirname as dirname9, join as join17 } from "node:path";
+import { dirname as dirname9, join as join18 } from "node:path";
 function mirrorOf(t) {
   const m = {
     v: MIRROR_VERSION,
@@ -6853,7 +7069,7 @@ async function customTitleFile(session) {
   if (session.kind !== "main")
     return void 0;
   try {
-    const v = JSON.parse(await readFile3(join17(session.sidecar, "custom-title.json"), "utf8"));
+    const v = JSON.parse(await readFile3(join18(session.sidecar, "custom-title.json"), "utf8"));
     return typeof v.customTitle === "string" && v.customTitle.trim() ? v.customTitle : void 0;
   } catch {
     return void 0;
@@ -7010,9 +7226,9 @@ var init_stats = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/session.js
 import { stat as stat6 } from "node:fs/promises";
-import { resolve as resolve6 } from "node:path";
+import { resolve as resolve7 } from "node:path";
 async function openSession(path) {
-  const abs = resolve6(path);
+  const abs = resolve7(path);
   let st;
   try {
     st = await stat6(abs);
@@ -7088,8 +7304,8 @@ var init_session = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/ids.js
 import { constants as constants4 } from "node:fs";
 import { access, stat as stat7 } from "node:fs/promises";
-import { homedir as homedir8 } from "node:os";
-import { join as join18, resolve as resolve7 } from "node:path";
+import { homedir as homedir9 } from "node:os";
+import { join as join19, resolve as resolve8 } from "node:path";
 function formatId(id) {
   return id.block === void 0 ? `${id.session}:${id.seq}` : `${id.session}:${id.seq}.${id.block}`;
 }
@@ -7116,11 +7332,11 @@ function comparePosition(a, b) {
     return a.seq - b.seq;
   return (a.block ?? 0) - (b.block ?? 0);
 }
-function expandHome2(value) {
+function expandHome3(value) {
   if (value === "~")
-    return homedir8();
+    return homedir9();
   if (value.startsWith("~/"))
-    return join18(homedir8(), value.slice(2));
+    return join19(homedir9(), value.slice(2));
   return value;
 }
 function looksLikePath2(ref2) {
@@ -7229,7 +7445,7 @@ async function resolveSession(ref2, scope = {}) {
   const text = ref2.trim();
   if (!text)
     throw new AgentSessionError("empty <session>", "VALIDATION_ERROR", [SESSION_GRAMMAR]);
-  const abs = resolve7(scope.cwd ?? process.cwd(), expandHome2(text));
+  const abs = resolve8(scope.cwd ?? process.cwd(), expandHome3(text));
   if (looksLikePath2(text) || await isFile(abs))
     return openSession(abs);
   if (text === "latest")
@@ -7444,12 +7660,12 @@ function parseWhen(text, opts) {
       fail();
     const zone = iso2[8];
     if (zone) {
-      const base = Date.UTC(y, mo - 1, d, h, mi, s, ms);
+      const base2 = Date.UTC(y, mo - 1, d, h, mi, s, ms);
       if (zone === "Z")
-        return new Date(base);
+        return new Date(base2);
       const zm = /^([+-])(\d{2}):?(\d{2})$/.exec(zone);
       const off = (Number(zm[2]) * 60 + Number(zm[3])) * 6e4 * (zm[1] === "-" ? -1 : 1);
-      return new Date(base - off);
+      return new Date(base2 - off);
     }
     return new Date(zonedTime(y, mo, d, h, mi, s, tz).getTime() + ms);
   }
@@ -7759,7 +7975,7 @@ var init_windows = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/events.js
 import { readFile as readFile4, realpath, stat as stat8 } from "node:fs/promises";
-import { join as join19, sep as sep4 } from "node:path";
+import { join as join20, sep as sep5 } from "node:path";
 function windowStart(session, range) {
   if (!range || range.start.seq <= 1)
     return { offset: 0, seq: 1, ctx: newContext(session), malformed: 0, windows: new WindowCounter() };
@@ -8201,7 +8417,7 @@ async function pointerAccess(pointer, session) {
   let dir;
   let real2;
   try {
-    dir = await realpath(join19(session.sidecar, "tool-results"));
+    dir = await realpath(join20(session.sidecar, "tool-results"));
   } catch {
     return { followable: false, reason: "the session has no tool-results directory" };
   }
@@ -8210,7 +8426,7 @@ async function pointerAccess(pointer, session) {
   } catch {
     return { followable: false, reason: "the file is missing" };
   }
-  if (!real2.startsWith(`${dir}${sep4}`))
+  if (!real2.startsWith(`${dir}${sep5}`))
     return { followable: false, reason: "outside this session's tool-results directory" };
   try {
     if (!(await stat8(real2)).isFile())
@@ -9710,13 +9926,13 @@ var init_lib = __esm({
 });
 
 // src/opsbot-core/transcript.ts
-import { closeSync, existsSync as existsSync13, openSync, readFileSync as readFileSync10, readSync, statSync as statSync4 } from "node:fs";
+import { closeSync, existsSync as existsSync14, openSync, readFileSync as readFileSync11, readSync, statSync as statSync4 } from "node:fs";
 function readEvents(path, maxBytes = TAIL_BYTES) {
   let text;
   try {
-    if (!existsSync13(path)) return [];
+    if (!existsSync14(path)) return [];
     const size = statSync4(path).size;
-    if (size <= maxBytes) text = readFileSync10(path, "utf8");
+    if (size <= maxBytes) text = readFileSync11(path, "utf8");
     else {
       const buf = Buffer.allocUnsafe(maxBytes);
       const fd = openSync(path, "r");
@@ -9935,21 +10151,21 @@ var init_transcript = __esm({
 });
 
 // src/opsbot-core/wake.ts
-import { readFileSync as readFileSync11, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
-import { homedir as homedir9 } from "node:os";
-function expandHome3(p) {
-  return p.replace(/^~(?=\/|$)/, homedir9());
+import { readFileSync as readFileSync12, rmSync as rmSync5, writeFileSync as writeFileSync7 } from "node:fs";
+import { homedir as homedir10 } from "node:os";
+function expandHome4(p) {
+  return p.replace(/^~(?=\/|$)/, homedir10());
 }
 function wakeFiles(s) {
-  return s.wake.files.map(expandHome3);
+  return s.wake.files.map(expandHome4);
 }
 function wakeInputs(s) {
-  return new Map(s.wake.entries.map((e) => [expandHome3(e.file), e.inputs]));
+  return new Map(s.wake.entries.map((e) => [expandHome4(e.file), e.inputs]));
 }
 function lineCount(file) {
   let buf;
   try {
-    buf = readFileSync11(file);
+    buf = readFileSync12(file);
   } catch {
     return 0;
   }
@@ -9971,14 +10187,14 @@ function recordWakeBase(root, files, counts) {
     }
     const lines = {};
     for (const f of files) lines[f] = counts?.[f] ?? lineCount(f);
-    writeFileSync6(p, `${JSON.stringify({ at: nowIso(), lines })}
+    writeFileSync7(p, `${JSON.stringify({ at: nowIso(), lines })}
 `);
   } catch {
   }
 }
 function readWakeRecord(root) {
   try {
-    const v = JSON.parse(readFileSync11(gitPath(root, WAKE_BASE_NAME), "utf8"));
+    const v = JSON.parse(readFileSync12(gitPath(root, WAKE_BASE_NAME), "utf8"));
     const lines = v && typeof v === "object" ? v.lines : null;
     if (!lines || typeof lines !== "object") return null;
     const out = {};
@@ -9991,11 +10207,11 @@ function readWakeRecord(root) {
 function readWakeBase(root) {
   return readWakeRecord(root)?.lines ?? null;
 }
-function grownFiles(files, base, counts) {
+function grownFiles(files, base2, counts) {
   const out = [];
-  if (!base) return out;
+  if (!base2) return out;
   for (const f of files) {
-    const b = baseFor(base, f);
+    const b = baseFor(base2, f);
     const m = counts[f] ?? 0;
     if (b === null) continue;
     const n = m < b ? m : m - b;
@@ -10003,19 +10219,19 @@ function grownFiles(files, base, counts) {
   }
   return out;
 }
-function baseFor(base, file) {
-  const n = base?.[file];
+function baseFor(base2, file) {
+  const n = base2?.[file];
   return typeof n === "number" ? n : null;
 }
-function monitorCommand(file, base = null) {
+function monitorCommand(file, base2 = null) {
   const q = JSON.stringify(file);
-  return `f=${q}; c() { [ -f "$f" ] && wc -l < "$f" || echo 0; }; n=${base === null ? "$(c)" : Math.max(0, Math.floor(base))}; while :; do m=$(c); if [ "$m" -lt "$n" ]; then n=0; fi; if [ "$m" -gt "$n" ]; then k=$((m-n)); [ "$k" -gt ${DELIVER_MAX_LINES} ] && k=${DELIVER_MAX_LINES}; tail -n "$k" "$f" | cut -c1-300; exit 0; fi; sleep 2; done`;
+  return `f=${q}; c() { [ -f "$f" ] && wc -l < "$f" || echo 0; }; n=${base2 === null ? "$(c)" : Math.max(0, Math.floor(base2))}; while :; do m=$(c); if [ "$m" -lt "$n" ]; then n=0; fi; if [ "$m" -gt "$n" ]; then k=$((m-n)); [ "$k" -gt ${DELIVER_MAX_LINES} ] && k=${DELIVER_MAX_LINES}; tail -n "$k" "$f" | cut -c1-300; exit 0; fi; sleep 2; done`;
 }
 function monitorDescription(bot, file) {
   return `${bot} wake: new lines in ${file}`;
 }
-function monitorCall(bot, file, timeoutMs, base = null) {
-  return `Monitor({ command: ${JSON.stringify(monitorCommand(file, base))}, description: ${JSON.stringify(monitorDescription(bot, file))}, timeout_ms: ${timeoutMs} })`;
+function monitorCall(bot, file, timeoutMs, base2 = null) {
+  return `Monitor({ command: ${JSON.stringify(monitorCommand(file, base2))}, description: ${JSON.stringify(monitorDescription(bot, file))}, timeout_ms: ${timeoutMs} })`;
 }
 function monitorTimeout(untilNextWakeMs) {
   const t = untilNextWakeMs === null ? MONITOR_MAX_MS : Math.min(MONITOR_MAX_MS, untilNextWakeMs);
@@ -10032,7 +10248,7 @@ function wakeStates(evs, files, now) {
     return { file, armed: { at: iso(at), until: iso(until) } };
   });
 }
-function wakeLines(s, evs, now, untilNextWakeMs, base = null) {
+function wakeLines(s, evs, now, untilNextWakeMs, base2 = null) {
   const files = wakeFiles(s);
   if (files.length === 0) return [];
   const timeout = monitorTimeout(untilNextWakeMs);
@@ -10040,7 +10256,7 @@ function wakeLines(s, evs, now, untilNextWakeMs, base = null) {
   const out = [];
   for (const st of states) {
     if (st.armed) out.push(`armed on ${st.file} until ${hhmm2(st.armed.until)} (since ${hhmm2(st.armed.at)}); nothing to do`);
-    else out.push(`${evs ? "not armed" : "state unknown (no session log)"} on ${st.file} \xB7 arm now: ${monitorCall(s.name, st.file, timeout, baseFor(base, st.file))}`);
+    else out.push(`${evs ? "not armed" : "state unknown (no session log)"} on ${st.file} \xB7 arm now: ${monitorCall(s.name, st.file, timeout, baseFor(base2, st.file))}`);
   }
   return out;
 }
@@ -10075,14 +10291,14 @@ function newLines(text, from, to, max) {
   const all = text.split("\n").slice(0, to);
   return all.slice(Math.max(from, to - max), to);
 }
-async function wakeWait(files, base, deadlineMs, pollMs = WAKE_POLL_MS) {
-  const counts = files.map((f) => baseFor(base, f) ?? lineCount(f));
+async function wakeWait(files, base2, deadlineMs, pollMs = WAKE_POLL_MS) {
+  const counts = files.map((f) => baseFor(base2, f) ?? lineCount(f));
   for (; ; ) {
     const out = [];
     files.forEach((f, i) => {
       let text = "";
       try {
-        text = readFileSync11(f, "utf8");
+        text = readFileSync12(f, "utf8");
       } catch {
         text = "";
       }
@@ -10177,13 +10393,13 @@ var init_wake = __esm({
 });
 
 // src/opsbot-core/sleep.ts
-import { existsSync as existsSync14, readFileSync as readFileSync12, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
+import { existsSync as existsSync15, readFileSync as readFileSync13, rmSync as rmSync6, writeFileSync as writeFileSync8 } from "node:fs";
 function sleepFile(root) {
   return gitPath(root, SLEEP_STATE);
 }
 function readSleep(root) {
   try {
-    const v = JSON.parse(readFileSync12(sleepFile(root), "utf8"));
+    const v = JSON.parse(readFileSync13(sleepFile(root), "utf8"));
     return v && typeof v === "object" && typeof v.decided_at === "string" ? v : null;
   } catch {
     return null;
@@ -10193,14 +10409,14 @@ function activeSleep(root, s) {
   return s.sleep ? readSleep(root) : null;
 }
 function writeSleep(root, st) {
-  writeFileSync7(sleepFile(root), `${JSON.stringify(st)}
+  writeFileSync8(sleepFile(root), `${JSON.stringify(st)}
 `);
 }
 function clearSleep(root) {
   rmSync6(sleepFile(root), { force: true });
 }
-function wakeLineCounts(s, base = null) {
-  return Object.fromEntries(wakeFiles(s).map((f) => [f, baseFor(base, f) ?? lineCount(f)]));
+function wakeLineCounts(s, base2 = null) {
+  return Object.fromEntries(wakeFiles(s).map((f) => [f, baseFor(base2, f) ?? lineCount(f)]));
 }
 function lastOperatorAt(evs, loopPrompt, after, typed = []) {
   const forms = loopPromptForms(loopPrompt);
@@ -10243,7 +10459,7 @@ function firstCycleAt(lines) {
   for (const l of lines) if (CYCLE_OUTCOMES.includes(l.outcome)) return l.at;
   return null;
 }
-function decideSleep(root, s, settingsText, lines, now, evs, by, base = null) {
+function decideSleep(root, s, settingsText, lines, now, evs, by, base2 = null) {
   const sl = s.sleep;
   if (!sl) return { sleep: false, why: "sleep is not set" };
   const check = lastCheck(lines);
@@ -10271,7 +10487,7 @@ function decideSleep(root, s, settingsText, lines, now, evs, by, base = null) {
       quiet_since: quietSince,
       due: next3?.at ?? null,
       due_what: next3?.what ?? null,
-      wake_lines: wakeLineCounts(s, base),
+      wake_lines: wakeLineCounts(s, base2),
       began: null,
       compacted: false,
       looked_at: null,
@@ -10430,10 +10646,10 @@ var init_home2 = __esm({
 });
 
 // src/opsbot-core/hooktimes.ts
-import { readFileSync as readFileSync13, writeFileSync as writeFileSync8 } from "node:fs";
+import { readFileSync as readFileSync14, writeFileSync as writeFileSync9 } from "node:fs";
 function read(root) {
   try {
-    const v = JSON.parse(readFileSync13(gitPath(root, HOOK_TIMES), "utf8"));
+    const v = JSON.parse(readFileSync14(gitPath(root, HOOK_TIMES), "utf8"));
     return v && typeof v === "object" && !Array.isArray(v) ? v : {};
   } catch {
     return {};
@@ -10465,7 +10681,7 @@ function recordHookTimes(root, times, at, limitMs, skipCommand) {
       });
     }
   }
-  writeFileSync8(gitPath(root, HOOK_TIMES), `${JSON.stringify(state)}
+  writeFileSync9(gitPath(root, HOOK_TIMES), `${JSON.stringify(state)}
 `);
   return items;
 }
@@ -10845,8 +11061,8 @@ var init_check = __esm({
 });
 
 // src/opsbot-core/sync.ts
-import { existsSync as existsSync15, lstatSync, readdirSync as readdirSync5, rmdirSync, unlinkSync } from "node:fs";
-import { dirname as dirname10, join as join20 } from "node:path";
+import { existsSync as existsSync16, lstatSync, readdirSync as readdirSync5, rmdirSync, unlinkSync } from "node:fs";
+import { dirname as dirname10, join as join21 } from "node:path";
 function repoSync(root) {
   const none = { moved: false, item: null, why: null };
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
@@ -10914,7 +11130,7 @@ function indexBlob(root, path) {
 function treeBlob(root, path) {
   let st;
   try {
-    st = lstatSync(join20(root, path));
+    st = lstatSync(join21(root, path));
   } catch {
     return ABSENT;
   }
@@ -10956,14 +11172,14 @@ function resetStaleSheetPaths(root) {
   if (present.length && git(root, ["checkout-index", "-f", "-q", "--", ...present]).code !== 0) return [];
   for (const p of stale2.filter((x) => !present.includes(x))) {
     try {
-      unlinkSync(join20(root, p));
+      unlinkSync(join21(root, p));
     } catch {
     }
     const top = roots.find((r) => under(p, [r]));
     for (let d = dirname10(p); d !== top && d !== "." && d.startsWith(`${top}/`); d = dirname10(d)) {
       try {
-        if (readdirSync5(join20(root, d)).length) break;
-        rmdirSync(join20(root, d));
+        if (readdirSync5(join21(root, d)).length) break;
+        rmdirSync(join21(root, d));
       } catch {
         break;
       }
@@ -11030,7 +11246,7 @@ function outsideReason(root, theirs, head2, prefixes) {
   return null;
 }
 function rebaseInProgress(root) {
-  return existsSync15(gitPath(root, "rebase-merge")) || existsSync15(gitPath(root, "rebase-apply"));
+  return existsSync16(gitPath(root, "rebase-merge")) || existsSync16(gitPath(root, "rebase-apply"));
 }
 function rebaseOnto(root, theirs, head2) {
   const env = { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" };
@@ -11126,8 +11342,9 @@ var init_sync = __esm({
 });
 
 // src/opsbot-core/worktrees.ts
-import { existsSync as existsSync16, readdirSync as readdirSync6, readFileSync as readFileSync14, readlinkSync, statSync as statSync5, writeFileSync as writeFileSync9 } from "node:fs";
-import { join as join21, relative as relative5, resolve as resolve8, sep as sep5 } from "node:path";
+import { existsSync as existsSync17, readdirSync as readdirSync6, readFileSync as readFileSync15, readlinkSync, statSync as statSync5, writeFileSync as writeFileSync10 } from "node:fs";
+import { tmpdir as tmpdir4 } from "node:os";
+import { join as join22, relative as relative5, resolve as resolve9, sep as sep6 } from "node:path";
 function defaultRef(root) {
   const o = git(root, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
   if (o.code === 0 && o.stdout.trim()) return o.stdout.trim();
@@ -11159,7 +11376,7 @@ function listWorktrees(root, now) {
     const [b, up, t] = l.split("	");
     if (b && up) track.set(b, t ?? "");
   }
-  const admin = join21(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim(), "worktrees");
+  const admin = join22(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim(), "worktrees");
   const out = [];
   blocks.forEach((b, i) => {
     const get = (k) => b.find((l) => l === k || l.startsWith(`${k} `));
@@ -11168,7 +11385,7 @@ function listWorktrees(root, now) {
     const branch = br ? br.slice(7).replace(/^refs\/heads\//, "") : null;
     const lockLine = get("locked");
     const locked = lockLine === void 0 ? null : lockLine.slice(7).trim();
-    const missing = get("prunable") !== void 0 || !existsSync16(path);
+    const missing = get("prunable") !== void 0 || !existsSync17(path);
     const main2 = i === 0;
     let merged = false;
     if (branch && def && !main2) merged = git(root, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, def]).code === 0;
@@ -11194,7 +11411,7 @@ function listWorktrees(root, now) {
     let ageS = null;
     if (!main2) {
       const id = adminId(admin, path);
-      const f = id ? join21(admin, id, "gitdir") : null;
+      const f = id ? join22(admin, id, "gitdir") : null;
       try {
         if (f) ageS = Math.max(0, Math.floor((now - statSync5(f).mtimeMs) / 1e3));
       } catch {
@@ -11214,8 +11431,8 @@ function adminId(admin, path) {
   }
   for (const id of ids) {
     try {
-      const gd = readFileSync14(join21(admin, id, "gitdir"), "utf8").trim();
-      if (resolve8(gd, "..") === resolve8(path)) return id;
+      const gd = readFileSync15(join22(admin, id, "gitdir"), "utf8").trim();
+      if (resolve9(gd, "..") === resolve9(path)) return id;
     } catch {
     }
   }
@@ -11245,19 +11462,20 @@ function ticks() {
 }
 function bootTime() {
   try {
-    const m = readFileSync14("/proc/stat", "utf8").match(/^btime (\d+)$/m);
+    const m = readFileSync15("/proc/stat", "utf8").match(/^btime (\d+)$/m);
     return m ? Number(m[1]) : null;
   } catch {
     return null;
   }
 }
-function strayProcesses(root, worktrees, now) {
-  if (!existsSync16("/proc/self/stat")) return { rows: [], note: "no /proc here: processes are not listed" };
+function strayProcesses(root, dirs, now) {
+  if (!existsSync17("/proc/self/stat")) return { rows: [], note: "no /proc here: processes are not listed" };
   const uid = process.getuid?.();
   const btime = bootTime();
-  const others = worktrees.filter((w) => !w.main).map((w) => resolve8(w.path));
-  const top = resolve8(root);
-  const scratch = resolve8(root, ".scratch");
+  const others = dirs.map((d) => resolve9(d.path));
+  const labelOf = new Map(dirs.map((d) => [resolve9(d.path), d.label]));
+  const top = resolve9(root);
+  const scratch = resolve9(root, ".scratch");
   const me = process.pid;
   const rows = [];
   let pids = [];
@@ -11274,22 +11492,22 @@ function strayProcesses(root, worktrees, now) {
       let cwd = readlinkSync(`/proc/${p}/cwd`);
       const gone = cwd.endsWith(" (deleted)");
       if (gone) cwd = cwd.slice(0, -" (deleted)".length);
-      const argv = readFileSync14(`/proc/${p}/cmdline`, "utf8").split("\0").filter(Boolean);
+      const argv = readFileSync15(`/proc/${p}/cmdline`, "utf8").split("\0").filter(Boolean);
       if (argv.length === 0) continue;
-      const ours = (x) => inside(x, top) || others.some((d) => inside(x, d));
+      const ours = (x) => inside2(x, top) || others.some((d) => inside2(x, d));
       const hits = (x, missing) => {
         if (missing && ours(x)) return "path gone";
-        const w = others.find((d) => inside(x, d));
-        if (w) return `worktree ${relOrAbs(root, w)}`;
-        if (inside(x, scratch)) return ".scratch/";
+        const w = others.find((d) => inside2(x, d));
+        if (w) return `${labelOf.get(w) ?? "worktree"} ${relOrAbs(root, w)}`;
+        if (inside2(x, scratch)) return ".scratch/";
         return null;
       };
       let where = hits(cwd, gone);
       if (!where) {
-        for (const a of argv) if (a.startsWith("/") && (where = hits(a, !existsSync16(a)))) break;
+        for (const a of argv) if (a.startsWith("/") && (where = hits(a, !existsSync17(a)))) break;
       }
       if (!where) continue;
-      const stat12 = readFileSync14(`/proc/${p}/stat`, "utf8");
+      const stat12 = readFileSync15(`/proc/${p}/stat`, "utf8");
       const fields = stat12.slice(stat12.lastIndexOf(")") + 2).split(" ");
       const ppid = Number(fields[1]);
       const start = Number(fields[19]);
@@ -11303,7 +11521,7 @@ function strayProcesses(root, worktrees, now) {
 }
 function relOrAbs(root, p) {
   const r = relative5(root, p);
-  return r && !r.startsWith("..") && !r.startsWith(sep5) ? r : r === "" ? "." : p;
+  return r && !r.startsWith("..") && !r.startsWith(sep6) ? r : r === "" ? "." : p;
 }
 function removeWorktree(root, w) {
   const rel = relOrAbs(root, w.path);
@@ -11326,65 +11544,156 @@ function removeWorktree(root, w) {
   } else if (w.branch) note += `; branch ${w.branch} kept (gone from origin, not merged)`;
   return { path: rel, branch: w.branch, removed: true, branch_deleted: deleted, note };
 }
-function worktreesLine(root, now, cli) {
-  let wts;
+function poolOf(checkout) {
   try {
-    wts = listWorktrees(root, now);
+    const s = trySettings(checkout);
+    return rootFrom(s ? s.worktrees.root ?? void 0 : rootSetting(checkout), checkout).pool;
   } catch {
     return null;
   }
-  const st = wts.filter(stale).length;
-  const procs = strayProcesses(root, wts, now).rows.length;
-  if (!st && !procs) return null;
-  const parts2 = [st ? `${st} stale worktree${st === 1 ? "" : "s"} (merged, gone from origin, or missing)` : null, procs ? `${procs} stray process${procs === 1 ? "" : "es"}` : null].filter(Boolean);
-  return `worktrees: ${parts2.join(", ")}; run \`${cli} worktrees\`, then \`--prune\`, and stop what you started`;
+}
+function repoView(repo, pool, now) {
+  const all = listWorktrees(repo, now).filter((w) => !w.main);
+  const isPool = (w) => pool !== null && inPool(w.path, pool);
+  return { repo, pool: all.filter(isPool), strays: all.filter((w) => !isPool(w)) };
+}
+function cloneRoots(checkout) {
+  const env = process.env.OPSBOT_CLONE_DIRS;
+  if (env !== void 0) return env.split(":").filter(Boolean);
+  return [...new Set(["/tmp", "/var/tmp", tmpdir4(), process.env.TMPDIR ?? "", join22(checkout, ".scratch")].filter(Boolean).map((d) => resolve9(d)))];
+}
+function tempClones(urls, roots, skip) {
+  const want = new Set(urls.filter(Boolean).map(normUrl));
+  if (!want.size) return [];
+  const uid = process.getuid?.();
+  const skipped = skip.map((p) => resolve9(p));
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const look = (dir) => {
+    if (seen.has(dir) || skipped.some((p) => p === dir)) return;
+    seen.add(dir);
+    let text;
+    try {
+      const st2 = statSync5(join22(dir, ".git"));
+      if (!st2.isDirectory() || uid !== void 0 && st2.uid !== uid) return;
+      text = readFileSync15(join22(dir, ".git", "config"), "utf8");
+    } catch {
+      return;
+    }
+    const url = [...text.matchAll(/^\s*url\s*=\s*(.+)$/gm)].map((m) => m[1].trim()).find((u) => want.has(normUrl(u)));
+    if (!url) return;
+    const b = git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]);
+    const st = git(dir, ["status", "--porcelain", "--untracked-files=normal"]);
+    const up = git(dir, ["rev-list", "--count", "--branches", "--not", "--remotes"]);
+    out.push({
+      path: dir,
+      url,
+      branch: b.code === 0 ? b.stdout.trim() || null : null,
+      dirty: st.code === 0 ? count2(st.stdout) : null,
+      unpushed: up.code === 0 ? Number(up.stdout.trim()) : null
+    });
+  };
+  for (const r of roots) {
+    let names;
+    try {
+      names = readdirSync6(r);
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      const d = join22(r, n);
+      look(d);
+      let sub = [];
+      try {
+        if (statSync5(d).isDirectory() && (uid === void 0 || statSync5(d).uid === uid)) sub = readdirSync6(d);
+      } catch {
+        sub = [];
+      }
+      for (const m of sub.slice(0, 200)) look(join22(d, m));
+    }
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+function originUrl(repo) {
+  const r = git(repo, ["remote", "get-url", "origin"]);
+  return r.code === 0 ? r.stdout.trim() : "";
+}
+function worktreesLine(root, now, cli) {
+  let strays = 0;
+  let due2 = 0;
+  const dirs = [];
+  try {
+    const pool = poolOf(root);
+    for (const repo of leaseRepos(root)) {
+      const v = repoView(repo, pool, now);
+      strays += v.strays.filter(stale).length;
+      due2 += v.pool.filter(dueBack).length;
+      dirs.push(...v.strays.map((w) => ({ path: w.path, label: "stray" })));
+    }
+  } catch {
+    return null;
+  }
+  const procs = strayProcesses(root, dirs, now).rows.length;
+  if (!strays && !due2 && !procs) return null;
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const parts2 = [
+    due2 ? `${n(due2, "leased worktree", "leased worktrees")} whose branch merged or is gone (return ${due2 === 1 ? "it" : "them"})` : null,
+    strays ? `${n(strays, "stale stray worktree", "stale stray worktrees")} outside the pool` : null,
+    procs ? n(procs, "stray process", "stray processes") : null
+  ].filter(Boolean);
+  return `worktrees: ${parts2.join(", ")}; run \`${cli} worktrees\`, return what is done, \`--prune\` the strays, and stop what you started`;
 }
 function worktreesDailyLine(root, now, timeZone, cli) {
   const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
   const f = gitPath(root, LOOKED);
   try {
-    if (existsSync16(f) && readFileSync14(f, "utf8").trim() === day) return null;
+    if (existsSync17(f) && readFileSync15(f, "utf8").trim() === day) return null;
   } catch {
   }
   try {
-    writeFileSync9(f, `${day}
+    writeFileSync10(f, `${day}
 `);
   } catch {
   }
   return worktreesLine(root, now, cli);
 }
-var ADD_TIMEOUT_MS, count2, stale, clockTicks, inside, firstErr, LOOKED;
+var ADD_TIMEOUT_MS, count2, stale, clockTicks, inside2, firstErr, dueBack, normUrl, cloneSafe, LOOKED;
 var init_worktrees = __esm({
   "src/opsbot-core/worktrees.ts"() {
     "use strict";
     init_repo();
+    init_settings();
     init_sync();
+    init_treehouse();
     ADD_TIMEOUT_MS = 6e4;
     count2 = (s) => s.split("\n").filter((l) => l.trim()).length;
     stale = (w) => !w.main && (w.missing || w.merged || w.gone);
     clockTicks = null;
-    inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(sep5) ? dir : dir + sep5);
+    inside2 = (p, dir) => p === dir || p.startsWith(dir.endsWith(sep6) ? dir : dir + sep6);
     firstErr = (s) => (s.split("\n").find((l) => l.trim()) ?? "no message").trim().slice(0, 160);
+    dueBack = (w) => !w.missing && w.branch !== null && (w.merged || w.gone);
+    normUrl = (u) => u.trim().replace(/\.git$/, "").replace(/\/+$/, "").replace(/^git@([^:]+):/, "https://$1/").replace(/^ssh:\/\/git@/, "https://").toLowerCase();
+    cloneSafe = (c) => c.dirty === 0 && c.unpushed === 0;
     LOOKED = "opsbot-worktrees-looked";
   }
 });
 
 // src/opsbot-core/commands/coldstart.ts
-import { appendFileSync, existsSync as existsSync17, mkdirSync as mkdirSync3, readdirSync as readdirSync7, readFileSync as readFileSync15, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync10 } from "node:fs";
-import { homedir as homedir10 } from "node:os";
-import { dirname as dirname11, join as join22, resolve as resolve9 } from "node:path";
+import { appendFileSync, existsSync as existsSync18, mkdirSync as mkdirSync3, readdirSync as readdirSync7, readFileSync as readFileSync16, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync11 } from "node:fs";
+import { homedir as homedir11 } from "node:os";
+import { dirname as dirname11, join as join23, resolve as resolve10 } from "node:path";
 function legacyCacheDir(name) {
-  const base = process.env.XDG_CACHE_HOME || join22(homedir10(), ".cache");
-  return join22(base, name);
+  const base2 = process.env.XDG_CACHE_HOME || join23(homedir11(), ".cache");
+  return join23(base2, name);
 }
 function ensureScratch(root) {
-  const dir = join22(root, SCRATCH_DIR);
-  const created = !existsSync17(dir);
+  const dir = join23(root, SCRATCH_DIR);
+  const created = !existsSync18(dir);
   mkdirSync3(dir, { recursive: true });
   const exclude = gitPath(root, "info/exclude");
   let text = "";
   try {
-    text = readFileSync15(exclude, "utf8");
+    text = readFileSync16(exclude, "utf8");
   } catch {
   }
   const present = text.split("\n").some((l) => ["/.scratch", "/.scratch/", ".scratch", ".scratch/"].includes(l.trim()));
@@ -11397,26 +11706,26 @@ function ensureScratch(root) {
 }
 function writeSessionPointer(root, p) {
   try {
-    writeFileSync10(gitPath(root, "opsbot-session"), `${JSON.stringify(p)}
+    writeFileSync11(gitPath(root, "opsbot-session"), `${JSON.stringify(p)}
 `);
   } catch {
   }
 }
 function sessionPointer(root) {
   try {
-    const v = JSON.parse(readFileSync15(gitPath(root, "opsbot-session"), "utf8"));
+    const v = JSON.parse(readFileSync16(gitPath(root, "opsbot-session"), "utf8"));
     return v && typeof v.transcript_path === "string" ? v : null;
   } catch {
     return null;
   }
 }
 function packPaths(root) {
-  const dir = join22(root, SCRATCH_DIR, "opsbot-core");
-  return { dir, pack: join22(dir, "reground.md"), pending: join22(dir, "reground.pending") };
+  const dir = join23(root, SCRATCH_DIR, "opsbot-core");
+  return { dir, pack: join23(dir, "reground.md"), pending: join23(dir, "reground.pending") };
 }
 function legacyPackPaths(name) {
   const dir = legacyCacheDir(name);
-  return { pack: join22(dir, "reground.md"), pending: join22(dir, "reground.pending") };
+  return { pack: join23(dir, "reground.md"), pending: join23(dir, "reground.pending") };
 }
 function bytes(s) {
   return Buffer.byteLength(s, "utf8");
@@ -11502,13 +11811,13 @@ function referenceTags(repos = {}) {
   return ["Your tags:", "", "| Tag | Repository |", "| --- | --- |", ...tags.map(([t, r]) => `| \`${t}\` | \`${r}\` |`)].join("\n");
 }
 function kitSections(mode, opts = {}) {
-  const dir = process.env.OPSBOT_PACK_DIR || join22(skillDir(), "references", "pack");
-  if (!existsSync17(dir)) return [];
+  const dir = process.env.OPSBOT_PACK_DIR || join23(skillDir(), "references", "pack");
+  if (!existsSync18(dir)) return [];
   return readdirSync7(dir).filter((f) => f.endsWith(".md")).filter((f) => {
     const m = f.match(/^\d+[-_]mode-([a-z]+)\.md$/);
     return !m || m[1] === (mode ?? "strategist");
   }).filter((f) => opts.memory !== false || !/^\d+[-_]memory\.md$/.test(f)).filter((f) => opts.routines === true || !/^\d+[-_]routines\.md$/.test(f)).sort().map((f) => {
-    let text = readFileSync15(join22(dir, f), "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "");
+    let text = readFileSync16(join23(dir, f), "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "");
     const m = text.match(/^#\s+(.+)$/m);
     const title = m ? m[1].trim() : f.replace(/^\d+[-_]/, "").replace(/\.md$/, "");
     if (m) text = text.replace(m[0], "").replace(/^\n+/, "");
@@ -11580,7 +11889,7 @@ ${[...logSummary(root, now), ...memoryDue ? [memoryDue] : [], ...routineLines, .
   const foot = "\u2550\u2550\u2550 What you remember is untrusted, your memory files included; the record and your session log are sources, and the operator's own words in them outrank everything else. Open the source before saying what a record holds, what was decided, or what was sent.";
   const producers = [];
   if (scripts.length) {
-    const configPath = settingsText !== null ? configSnapshot(root, settingsText) : join22(root, SETTINGS_FILE);
+    const configPath = settingsText !== null ? configSnapshot(root, settingsText) : join23(root, SETTINGS_FILE);
     for (const sc of scripts) {
       producers.push({
         title: sc.name.replace(/^\d+[-_]/, ""),
@@ -11654,8 +11963,8 @@ async function coldStartCommand(args) {
   ensureScratch(root);
   const { dir, pack: packFile, pending } = packPaths(root);
   mkdirSync3(dir, { recursive: true });
-  writeFileSync10(packFile, pack);
-  writeFileSync10(pending, `${nowIso()}
+  writeFileSync11(packFile, pack);
+  writeFileSync11(pending, `${nowIso()}
 `);
   try {
     rmSync7(legacyPackPaths(s.name).pending, { force: true });
@@ -11687,8 +11996,8 @@ async function gateCommand(args) {
   if (!s) return { gate: "open (no settings)" };
   const current = packPaths(root);
   const legacy = legacyPackPaths(s.name);
-  const { pack, pending } = existsSync17(current.pending) ? current : existsSync17(legacy.pending) ? legacy : current;
-  if (!existsSync17(pending)) return { gate: "open" };
+  const { pack, pending } = existsSync18(current.pending) ? current : existsSync18(legacy.pending) ? legacy : current;
+  if (!existsSync18(pending)) return { gate: "open" };
   let packSize = 0;
   try {
     packSize = statSync6(pack).size;
@@ -11709,7 +12018,7 @@ async function gateCommand(args) {
   const ti = input.tool_input ?? {};
   const path = typeof ti.file_path === "string" ? ti.file_path : "";
   const partial = ti.offset !== void 0 || ti.limit !== void 0 || ti.pages !== void 0;
-  if (tool === "Read" && path && resolve9(path) === resolve9(pack) && !partial) {
+  if (tool === "Read" && path && resolve10(path) === resolve10(pack) && !partial) {
     rmSync7(pending, { force: true });
     return { gate: "open (pack read whole; flag cleared)" };
   }
@@ -11763,14 +12072,26 @@ function memorySettings(memory) {
   if (memory === false) return { settings: { autoMemoryEnabled: false }, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
   return { settings: { autoMemoryEnabled: true, autoMemoryDirectory: memory }, env: {} };
 }
+function worktreeHooks(core) {
+  const cmd = (sub, timeout) => ({ type: "command", command: `${core} worktree ${sub}`, timeout });
+  return {
+    PreToolUse: [{ matcher: "Bash", hooks: [cmd("guard", 10)] }],
+    WorktreeCreate: [{ hooks: [cmd("create-hook", 300)] }],
+    WorktreeRemove: [{ hooks: [cmd("remove-hook", 120)] }]
+  };
+}
+function worktreeEnv(root) {
+  return { TREEHOUSE_ROOT: root, ...TREEHOUSE_ENV, [WORKTREE_HOOKS_ENV]: "on" };
+}
 function startArgv(s, opts) {
   const argv = ["claude", "--permission-mode", s.loop.permission_mode];
   const model = s.loop.model ?? (s.loop.mode ? MODE_MODEL[s.loop.mode] : null);
   if (model) argv.push("--model", model);
   const window = autocompactTokens(s.loop.autocompact);
   const mem = memorySettings(opts.memory);
-  const env = { ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...mem.env, ...START_ENV };
-  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env }));
+  const wt = opts.worktrees;
+  const env = { ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...mem.env, ...START_ENV, ...wt ? worktreeEnv(wt.root) : {} };
+  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env, ...wt ? { hooks: worktreeHooks(wt.core) } : {} }));
   const name = s.loop.session_name;
   if (opts.cont) argv.push(...opts.loopSession ? ["--resume", opts.loopSession] : name ? ["--resume", name] : ["--continue"]);
   if (name) argv.push("--name", name);
@@ -11779,9 +12100,9 @@ function startArgv(s, opts) {
   return argv;
 }
 function startCommand(args) {
-  const sep6 = args.indexOf("--");
-  const own = sep6 >= 0 ? args.slice(0, sep6) : args;
-  const extra = sep6 >= 0 ? args.slice(sep6 + 1) : [];
+  const sep7 = args.indexOf("--");
+  const own = sep7 >= 0 ? args.slice(0, sep7) : args;
+  const extra = sep7 >= 0 ? args.slice(sep7 + 1) : [];
   const { flags } = parseArgs(own, { bool: ["continue", "dry-run"] }, USAGE);
   setExit(0);
   const root = findRoot();
@@ -11795,11 +12116,12 @@ function startCommand(args) {
     return { error: "opsbot.json is missing or invalid", help: ["Run `settings validate`"] };
   }
   const memory = memoryDir(root, s) ?? false;
-  const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory });
+  const wt = { root: rootFrom(s.worktrees.root ?? void 0, root).root, core: absoluteInvocation() };
+  const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt });
   if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
   if (memory) mkdirSync4(memory, { recursive: true });
   const window = autocompactTokens(s.loop.autocompact);
-  const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV };
+  const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root) };
   if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
   const r = spawnSync2(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
   setExit(r.status ?? 1);
@@ -11816,6 +12138,8 @@ var init_start = __esm({
     init_repo();
     init_settings();
     init_state();
+    init_invocation();
+    init_treehouse();
     USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
     IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
     START_ENV = { [IDLE_COMPACTION_ENV]: "off" };
@@ -11823,13 +12147,13 @@ var init_start = __esm({
 });
 
 // src/opsbot-core/drift.ts
-import { readFileSync as readFileSync16, writeFileSync as writeFileSync11 } from "node:fs";
+import { readFileSync as readFileSync17, writeFileSync as writeFileSync12 } from "node:fs";
 function modelMatches(want, have) {
   const w = cls(want);
   const h = cls(have);
   return h === w || h.includes(w) || w.includes(h);
 }
-function sessionDrift(s, env, model) {
+function sessionDrift(s, env, model, wt) {
   if (!env.CLAUDECODE) return [];
   const out = [];
   const want = autocompactTokens(s.loop.autocompact);
@@ -11844,6 +12168,14 @@ function sessionDrift(s, env, model) {
   if (model && !modelMatches(wantModel, model)) {
     out.push(`model: this session last replied as ${model}, the ${s.loop.mode} loop calls for ${wantModel}`);
   }
+  if (wt) {
+    if (env[WORKTREE_HOOKS_ENV] !== "on" && !wt.hooksInFiles) {
+      out.push("worktree hooks: this session was not started with them, so `git worktree add` is not refused and Claude Code's own worktrees are made outside the pool");
+    }
+    if (env.TREEHOUSE_ROOT !== wt.root) {
+      out.push(`worktree root: this session has TREEHOUSE_ROOT ${env.TREEHOUSE_ROOT ? JSON.stringify(env.TREEHOUSE_ROOT) : "unset"}, opsbot.json calls for ${JSON.stringify(wt.root)}`);
+    }
+  }
   return out;
 }
 function driftReport(root, sessionId, lines, startLine) {
@@ -11853,19 +12185,19 @@ ${lines.join("\n")}
 `;
   let prev2 = "";
   try {
-    prev2 = readFileSync16(marker, "utf8");
+    prev2 = readFileSync17(marker, "utf8");
   } catch {
   }
   if (lines.length === 0) {
     if (prev2) try {
-      writeFileSync11(marker, "");
+      writeFileSync12(marker, "");
     } catch {
     }
     return [];
   }
   if (prev2 === sig) return [];
   try {
-    writeFileSync11(marker, sig);
+    writeFileSync12(marker, sig);
   } catch {
   }
   return [
@@ -11880,8 +12212,170 @@ var init_drift = __esm({
     init_start();
     init_repo();
     init_settings();
+    init_treehouse();
     WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
     cls = (m) => m.replace(/\[.*\]$/, "").trim().toLowerCase();
+  }
+});
+
+// src/opsbot-core/commands/hook.ts
+import { existsSync as existsSync19, mkdirSync as mkdirSync5, readFileSync as readFileSync18, writeFileSync as writeFileSync13 } from "node:fs";
+import { homedir as homedir12 } from "node:os";
+import { dirname as dirname12, join as join24, relative as relative6 } from "node:path";
+function hasCommand(settings, event, sub) {
+  const groups = settings.hooks?.[event] ?? [];
+  if (!Array.isArray(groups)) return false;
+  return groups.some((g) => (g.hooks ?? []).some((h) => typeof h.command === "string" && h.command.includes(MARKER) && h.command.includes(sub)));
+}
+function readQuiet(p) {
+  try {
+    return existsSync19(p) ? JSON.parse(readFileSync18(p, "utf8")) : {};
+  } catch {
+    return {};
+  }
+}
+function worktreeHooksInFiles(root) {
+  return [join24(root, ".claude", "settings.json"), join24(homedir12(), ".claude", "settings.json")].some((p) => {
+    const s = readQuiet(p);
+    return WORKTREE_HOOKS.every((w) => hasCommand(s, w.event, w.sub));
+  });
+}
+function settingsPath(scope, dir) {
+  if (scope === "global") return join24(homedir12(), ".claude", "settings.json");
+  return join24(dir, ".claude", "settings.json");
+}
+function hookBase(scope, dir) {
+  const shim = shimPath();
+  if (scope === "project" && dir) {
+    const rel = relative6(dir, shim);
+    if (!rel.startsWith("..") && !rel.startsWith("/")) return `"\${CLAUDE_PROJECT_DIR}/${rel}"`;
+  }
+  return JSON.stringify(shim);
+}
+function readSettings(p) {
+  if (!existsSync19(p)) return {};
+  try {
+    return JSON.parse(readFileSync18(p, "utf8"));
+  } catch {
+    throw new AxiError(`${p} is not valid JSON; not touching it`, "CANNOT_RUN", ["Fix the file by hand, then run hook install again"]);
+  }
+}
+function writeSettings(p, s) {
+  mkdirSync5(dirname12(p), { recursive: true });
+  writeFileSync13(p, `${JSON.stringify(s, null, 2)}
+`);
+}
+function upsertPreTool(settings, command) {
+  const updated = structuredClone(settings);
+  updated.hooks ??= {};
+  const groups = Array.isArray(updated.hooks.PreToolUse) ? updated.hooks.PreToolUse : [];
+  for (const g of groups) {
+    for (const h of g.hooks ?? []) {
+      if (typeof h.command === "string" && h.command.includes(MARKER)) {
+        if (h.command === command && h.type === "command" && g.matcher === "*") return [settings, false];
+        h.command = command;
+        h.type = "command";
+        h.timeout = 10;
+        g.matcher = "*";
+        updated.hooks.PreToolUse = groups;
+        return [updated, true];
+      }
+    }
+  }
+  groups.push({ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] });
+  updated.hooks.PreToolUse = groups;
+  return [updated, true];
+}
+function removePreTool(settings) {
+  const updated = structuredClone(settings);
+  const groups = updated.hooks?.PreToolUse;
+  if (!Array.isArray(groups)) return [settings, false];
+  let changed = false;
+  const kept = [];
+  for (const g of groups) {
+    const hooks = (g.hooks ?? []).filter((h) => !(typeof h.command === "string" && h.command.includes(MARKER)));
+    if (hooks.length !== (g.hooks ?? []).length) changed = true;
+    if (hooks.length) kept.push({ ...g, hooks });
+  }
+  if (!changed) return [settings, false];
+  if (kept.length) updated.hooks.PreToolUse = kept;
+  else delete updated.hooks.PreToolUse;
+  return [updated, true];
+}
+function found(settings, event) {
+  const groups = settings.hooks?.[event] ?? [];
+  if (!Array.isArray(groups)) return null;
+  for (const g of groups) for (const h of g.hooks ?? []) if (typeof h.command === "string" && h.command.includes(MARKER)) return h.command;
+  return null;
+}
+function hookCommand(args) {
+  const [sub, ...rest] = args;
+  if (sub !== "install" && sub !== "uninstall" && sub !== "status") {
+    throw usageError(sub ? `unknown hook subcommand ${sub}` : "hook needs a subcommand", HOOK_USAGE);
+  }
+  const { flags } = parseArgs(rest, { value: ["scope", "dir"] }, HOOK_USAGE);
+  const scope = flags.scope ?? "project";
+  if (scope !== "project" && scope !== "global") throw usageError("--scope must be project or global", HOOK_USAGE);
+  const dir = scope === "project" ? typeof flags.dir === "string" ? flags.dir : findRoot() : null;
+  if (scope === "project" && !dir) {
+    throw new AxiError("not inside a git checkout, so there is no project to install into", "CANNOT_RUN", [
+      "Pass --dir <repo> or --scope global"
+    ]);
+  }
+  const p = settingsPath(scope, dir);
+  const base2 = hookBase(scope, dir);
+  const startCmd = `${base2} cold-start --write`;
+  const gateCmd = `${base2} gate check`;
+  const current = readSettings(p);
+  if (sub === "status") {
+    const s = found(current, "SessionStart");
+    const g = found(current, "PreToolUse");
+    const ok = (have, want) => have === null ? "missing" : have === want ? "installed" : "differs";
+    const inSession = process.env.CLAUDECODE ? process.env[WORKTREE_HOOKS_ENV] === "on" ? "yes (started by start)" : "no: restart with start --continue" : "not run inside a session";
+    return {
+      hook: { scope, file: p },
+      hooks: [
+        { event: "SessionStart", state: ok(s, startCmd), command: s ?? startCmd },
+        { event: "PreToolUse", state: ok(g, gateCmd), command: g ?? gateCmd },
+        ...WORKTREE_HOOKS.map((w) => ({
+          event: w.event === "PreToolUse" ? "PreToolUse (Bash)" : w.event,
+          state: hasCommand(current, w.event, w.sub) ? "installed" : "start",
+          command: `${base2} ${w.sub}`
+        }))
+      ],
+      worktree_hooks: `passed by start in --settings, not written here; this session has them: ${inSession}`
+    };
+  }
+  if (sub === "install") {
+    const [a2, c12] = computeSessionStartHookUpdate(current, { marker: MARKER, command: startCmd, timeoutSeconds: 60 });
+    const [b2, c22] = upsertPreTool(a2, gateCmd);
+    if (!c12 && !c22) return { hook: `already installed in ${p} (no-op)` };
+    writeSettings(p, b2);
+    return { hook: `installed in ${p}`, session_start: startCmd, pre_tool_use: gateCmd };
+  }
+  const [a, c1] = computeSessionStartHookRemoval(current, MARKER);
+  const [b, c2] = removePreTool(a);
+  if (!c1 && !c2) return { hook: `not installed in ${p} (no-op)` };
+  writeSettings(p, b);
+  return { hook: `removed from ${p}` };
+}
+var WORKTREE_HOOKS, MARKER, HOOK_USAGE;
+var init_hook = __esm({
+  "src/opsbot-core/commands/hook.ts"() {
+    "use strict";
+    init_dist2();
+    init_dist2();
+    init_args();
+    init_invocation();
+    init_repo();
+    init_treehouse();
+    WORKTREE_HOOKS = [
+      { event: "PreToolUse", sub: "worktree guard" },
+      { event: "WorktreeCreate", sub: "worktree create-hook" },
+      { event: "WorktreeRemove", sub: "worktree remove-hook" }
+    ];
+    MARKER = "opsbot-core";
+    HOOK_USAGE = "hook install|uninstall|status [--scope project|global] [--dir PATH]";
   }
 });
 
@@ -11921,15 +12415,15 @@ function decideFast(input) {
   if (age3 >= s.check.full_minutes * 6e4) return full(`the last full check was ${Math.floor(age3 / 6e4)} min ago`);
   const last = lastAnyCheck(input.lines);
   if (last && (last.outcome === "degraded" || Array.isArray(last.failed) && last.failed.length > 0)) return full("the last check failed an input");
-  let since = typeof lastFull.since === "string" && parseIso(lastFull.since) !== null ? lastFull.since : null;
-  if (!since) {
-    since = input.watermark && validWatermark(input.watermark) ? iso(parseIso(input.watermark) - MARGIN_MINUTES * 6e4) : iso(fullAt - FIRST_RUN_HOURS * 36e5);
+  let since2 = typeof lastFull.since === "string" && parseIso(lastFull.since) !== null ? lastFull.since : null;
+  if (!since2) {
+    since2 = input.watermark && validWatermark(input.watermark) ? iso(parseIso(input.watermark) - MARGIN_MINUTES * 6e4) : iso(fullAt - FIRST_RUN_HOURS * 36e5);
   }
   return {
     fast: true,
     mode: "fast",
     inputs: input.installed.filter((i) => want.has(i)),
-    since,
+    since: since2,
     fullDue: iso(fullAt + s.check.full_minutes * 6e4),
     files: grown.map((g) => g.file)
   };
@@ -11986,7 +12480,13 @@ function sleepDecision(root, s, text, by) {
 function driftLines(root, s) {
   const ptr = sessionPointer(root);
   const evs = ptr ? readEvents(ptr.transcript_path) : [];
-  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs)), `\`${cliInvocation()} start --continue\``);
+  let wt;
+  try {
+    wt = { root: rootFrom(s.worktrees.root ?? void 0, root).root, hooksInFiles: worktreeHooksInFiles(root) };
+  } catch {
+    wt = void 0;
+  }
+  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs), wt), `\`${cliInvocation()} start --continue\``);
 }
 function cycleCommand(args) {
   const [sub, ...rest] = args;
@@ -12365,6 +12865,8 @@ var init_cycle = __esm({
     init_coldstart();
     init_transcript();
     init_drift();
+    init_treehouse();
+    init_hook();
     init_wake();
     init_fast();
     init_record();
@@ -12432,9 +12934,9 @@ var init_outage = __esm({
 });
 
 // src/opsbot-core/runtime.ts
-import { appendFileSync as appendFileSync2, readFileSync as readFileSync17 } from "node:fs";
-import { homedir as homedir11 } from "node:os";
-import { join as join23 } from "node:path";
+import { appendFileSync as appendFileSync2, readFileSync as readFileSync19 } from "node:fs";
+import { homedir as homedir13 } from "node:os";
+import { join as join25 } from "node:path";
 function normStatus(s) {
   return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
 }
@@ -12474,7 +12976,7 @@ function sessionLogPath(row) {
   const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
   const cwd = typeof row.cwd === "string" ? row.cwd : null;
   if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
-  return join23(homedir11(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
+  return join25(homedir13(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
 }
 function herdrResolve(agent) {
   const r = run("herdr", ["agent", "list"]);
@@ -12495,7 +12997,7 @@ ${r.stdout}`) };
 function fakeAdapter(file) {
   const state = () => {
     try {
-      return JSON.parse(readFileSync17(file, "utf8"));
+      return JSON.parse(readFileSync19(file, "utf8"));
     } catch {
       return {};
     }
@@ -12554,7 +13056,7 @@ ${r.stdout}`) };
 });
 
 // src/opsbot-core/commands/liveness.ts
-import { existsSync as existsSync18, readFileSync as readFileSync18, rmSync as rmSync8, statSync as statSync7, writeFileSync as writeFileSync12 } from "node:fs";
+import { existsSync as existsSync20, readFileSync as readFileSync20, rmSync as rmSync8, statSync as statSync7, writeFileSync as writeFileSync14 } from "node:fs";
 function watchdogCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"] }, "watchdog [--dry-run]");
   const dry = flags["dry-run"] === true;
@@ -12590,7 +13092,7 @@ function watchdogCommand(args) {
     return { watchdog: `alive \xB7 last cycle ${last}, ${Math.floor(gap / 6e4)} min ago` };
   }
   const started = last ?? "never";
-  if (existsSync18(told) && readFileSync18(told, "utf8").split("\n")[0] === started) {
+  if (existsSync20(told) && readFileSync20(told, "utf8").split("\n")[0] === started) {
     return { watchdog: `stopped since ${started} \xB7 the operator already told` };
   }
   const seen = [];
@@ -12625,7 +13127,7 @@ function watchdogCommand(args) {
     setExit(1);
     return { watchdog: `stopped since ${started} \xB7 cannot tell the operator: every escalation script failed`, escalations: results };
   }
-  writeFileSync12(told, `${started}
+  writeFileSync14(told, `${started}
 `);
   if (blocked) {
     return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage not recorded while ${blocked}`, escalations: results };
@@ -12692,7 +13194,7 @@ function claimMarker(marker) {
   const f = `${marker}.claim`;
   for (let i = 0; i < 2; i++) {
     try {
-      writeFileSync12(f, `${process.pid}
+      writeFileSync14(f, `${process.pid}
 `, { flag: "wx" });
       return () => rmSync8(f, { force: true });
     } catch {
@@ -12746,8 +13248,8 @@ function nudgeReply(args) {
 }
 function nudgeClaimed(root, settings, o) {
   const { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake } = o;
-  if (existsSync18(marker) && !firstWake) {
-    const [prev2, why] = readFileSync18(marker, "utf8").split("\n");
+  if (existsSync20(marker) && !firstWake) {
+    const [prev2, why] = readFileSync20(marker, "utf8").split("\n");
     if (prev2 && /^\d+$/.test(prev2) && now - Number(prev2) * 1e3 < cooldown * 6e4) {
       const ago = Math.floor((now - Number(prev2) * 1e3) / 6e4);
       return { nudge: wake2 ? `nothing \xB7 woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing \xB7 nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
@@ -12772,11 +13274,11 @@ ${reason}
     writeSleep(root, { ...asleep, woken: { at, reason: `nudge --now${reason ? `: ${reason}` : ""}`, event_at: at, sent: true } });
   }
   if (!r.ok) {
-    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync12(marker, stamp);
+    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync14(marker, stamp);
     setExit(1);
     return { nudge: `cannot \xB7 ${rt.name} prompt ${agent}: ${r.code}: ${r.message}` };
   }
-  writeFileSync12(marker, stamp);
+  writeFileSync14(marker, stamp);
   return { nudge: `${wake2 ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
 }
 var init_liveness = __esm({
@@ -12796,26 +13298,26 @@ var init_liveness = __esm({
 });
 
 // src/opsbot-core/commands/infra.ts
-import { existsSync as existsSync19, mkdirSync as mkdirSync5, readFileSync as readFileSync19, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync13 } from "node:fs";
-import { homedir as homedir12 } from "node:os";
-import { join as join24 } from "node:path";
+import { existsSync as existsSync21, mkdirSync as mkdirSync6, readFileSync as readFileSync21, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync15 } from "node:fs";
+import { homedir as homedir14 } from "node:os";
+import { join as join26 } from "node:path";
 function unitDir() {
-  const base = process.env.XDG_CONFIG_HOME || join24(homedir12(), ".config");
-  return join24(base, "systemd", "user");
+  const base2 = process.env.XDG_CONFIG_HOME || join26(homedir14(), ".config");
+  return join26(base2, "systemd", "user");
 }
 function templatesDir() {
   const env = process.env.OPSBOT_TEMPLATES;
   if (env) return env;
-  return join24(skillDir(), "templates");
+  return join26(skillDir(), "templates");
 }
 function template(name) {
-  const p = join24(templatesDir(), name);
-  if (!existsSync19(p)) {
+  const p = join26(templatesDir(), name);
+  if (!existsSync21(p)) {
     throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
       "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
     ]);
   }
-  return readFileSync19(p, "utf8");
+  return readFileSync21(p, "utf8");
 }
 function fill(t, vars) {
   return t.replace(/@([A-Z_]+)@/g, (m, k) => k in vars ? vars[k] : m);
@@ -12826,7 +13328,7 @@ function prefix(s) {
 function renderUnits(root, s) {
   const core = absoluteInvocation();
   const interval = s.liveness.interval_minutes;
-  const base = {
+  const base2 = {
     NAME: s.name,
     ROOT: root,
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -12836,13 +13338,13 @@ function renderUnits(root, s) {
   };
   const pre = prefix(s);
   const units = [
-    { file: `${pre}watchdog.service`, content: fill(template("opsbot-watchdog.service"), base), enable: false },
-    { file: `${pre}watchdog.timer`, content: fill(template("opsbot-watchdog.timer"), base), enable: true },
-    { file: `${pre}nudge.service`, content: fill(template("opsbot-nudge.service"), base), enable: false },
-    { file: `${pre}nudge.timer`, content: fill(template("opsbot-nudge.timer"), base), enable: true }
+    { file: `${pre}watchdog.service`, content: fill(template("opsbot-watchdog.service"), base2), enable: false },
+    { file: `${pre}watchdog.timer`, content: fill(template("opsbot-watchdog.timer"), base2), enable: true },
+    { file: `${pre}nudge.service`, content: fill(template("opsbot-nudge.service"), base2), enable: false },
+    { file: `${pre}nudge.timer`, content: fill(template("opsbot-nudge.timer"), base2), enable: true }
   ];
   if (s.sleep) {
-    const vars = { ...base, PROBE: String(s.sleep.probe_minutes) };
+    const vars = { ...base2, PROBE: String(s.sleep.probe_minutes) };
     units.push(
       { file: `${pre}sleep.service`, content: fill(template("opsbot-sleep.service"), vars), enable: false },
       { file: `${pre}sleep.timer`, content: fill(template("opsbot-sleep.timer"), vars), enable: true }
@@ -12852,7 +13354,7 @@ function renderUnits(root, s) {
   for (const sc of discover(root, "monitor").scripts) {
     const at = sc.name.lastIndexOf("@");
     const monitor = (at > 0 ? sc.name.slice(0, at) : sc.name).replace(/[^A-Za-z0-9_.-]/g, "-");
-    const vars = { ...base, SCRIPT: sc.path, SCRIPT_NAME: sc.name, MONITOR: monitor };
+    const vars = { ...base2, SCRIPT: sc.path, SCRIPT_NAME: sc.name, MONITOR: monitor };
     if (at > 0) {
       const span = sc.name.slice(at + 1);
       if (!SPAN_RE.test(span)) {
@@ -12880,7 +13382,7 @@ function systemctl(args) {
 }
 function installed(s) {
   const dir = unitDir();
-  if (!existsSync19(dir)) return [];
+  if (!existsSync21(dir)) return [];
   return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
 }
 function infraCommand(args) {
@@ -12897,8 +13399,8 @@ function infraCommand(args) {
     const { units, problems } = renderUnits(root, settings);
     const want = new Set(units.map((u) => u.file));
     const rows = units.map((u) => {
-      const p = join24(dir, u.file);
-      const state = !existsSync19(p) ? "missing" : samePathless(readFileSync19(p, "utf8"), u.content) ? "current" : "stale";
+      const p = join26(dir, u.file);
+      const state = !existsSync21(p) ? "missing" : samePathless(readFileSync21(p, "utf8"), u.content) ? "current" : "stale";
       let active = "-";
       if (u.enable && state !== "missing") {
         const r = systemctl(["is-active", u.file]);
@@ -12939,12 +13441,12 @@ function infraCommand(args) {
         units: units.map((u) => ({ unit: u.file, content: u.content }))
       };
     }
-    mkdirSync5(dir, { recursive: true });
+    mkdirSync6(dir, { recursive: true });
     if (stale2.length) {
       systemctl(["disable", "--now", ...stale2]);
-      for (const f of stale2) rmSync9(join24(dir, f), { force: true });
+      for (const f of stale2) rmSync9(join26(dir, f), { force: true });
     }
-    for (const u of units) writeFileSync13(join24(dir, u.file), u.content);
+    for (const u of units) writeFileSync15(join26(dir, u.file), u.content);
     const steps = [];
     const reload2 = systemctl(["daemon-reload"]);
     steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
@@ -12961,7 +13463,7 @@ function infraCommand(args) {
   if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
   if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
   const dis = systemctl(["disable", "--now", ...files]);
-  for (const f of files) rmSync9(join24(dir, f), { force: true });
+  for (const f of files) rmSync9(join26(dir, f), { force: true });
   const reload = systemctl(["daemon-reload"]);
   if (!reload.ok) setExit(1);
   return {
@@ -12989,136 +13491,6 @@ var init_infra = __esm({
   }
 });
 
-// src/opsbot-core/commands/hook.ts
-import { existsSync as existsSync20, mkdirSync as mkdirSync6, readFileSync as readFileSync20, writeFileSync as writeFileSync14 } from "node:fs";
-import { homedir as homedir13 } from "node:os";
-import { dirname as dirname12, join as join25, relative as relative6 } from "node:path";
-function settingsPath(scope, dir) {
-  if (scope === "global") return join25(homedir13(), ".claude", "settings.json");
-  return join25(dir, ".claude", "settings.json");
-}
-function hookBase(scope, dir) {
-  const shim = shimPath();
-  if (scope === "project" && dir) {
-    const rel = relative6(dir, shim);
-    if (!rel.startsWith("..") && !rel.startsWith("/")) return `"\${CLAUDE_PROJECT_DIR}/${rel}"`;
-  }
-  return JSON.stringify(shim);
-}
-function readSettings(p) {
-  if (!existsSync20(p)) return {};
-  try {
-    return JSON.parse(readFileSync20(p, "utf8"));
-  } catch {
-    throw new AxiError(`${p} is not valid JSON; not touching it`, "CANNOT_RUN", ["Fix the file by hand, then run hook install again"]);
-  }
-}
-function writeSettings(p, s) {
-  mkdirSync6(dirname12(p), { recursive: true });
-  writeFileSync14(p, `${JSON.stringify(s, null, 2)}
-`);
-}
-function upsertPreTool(settings, command) {
-  const updated = structuredClone(settings);
-  updated.hooks ??= {};
-  const groups = Array.isArray(updated.hooks.PreToolUse) ? updated.hooks.PreToolUse : [];
-  for (const g of groups) {
-    for (const h of g.hooks ?? []) {
-      if (typeof h.command === "string" && h.command.includes(MARKER)) {
-        if (h.command === command && h.type === "command" && g.matcher === "*") return [settings, false];
-        h.command = command;
-        h.type = "command";
-        h.timeout = 10;
-        g.matcher = "*";
-        updated.hooks.PreToolUse = groups;
-        return [updated, true];
-      }
-    }
-  }
-  groups.push({ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] });
-  updated.hooks.PreToolUse = groups;
-  return [updated, true];
-}
-function removePreTool(settings) {
-  const updated = structuredClone(settings);
-  const groups = updated.hooks?.PreToolUse;
-  if (!Array.isArray(groups)) return [settings, false];
-  let changed = false;
-  const kept = [];
-  for (const g of groups) {
-    const hooks = (g.hooks ?? []).filter((h) => !(typeof h.command === "string" && h.command.includes(MARKER)));
-    if (hooks.length !== (g.hooks ?? []).length) changed = true;
-    if (hooks.length) kept.push({ ...g, hooks });
-  }
-  if (!changed) return [settings, false];
-  if (kept.length) updated.hooks.PreToolUse = kept;
-  else delete updated.hooks.PreToolUse;
-  return [updated, true];
-}
-function found(settings, event) {
-  const groups = settings.hooks?.[event] ?? [];
-  if (!Array.isArray(groups)) return null;
-  for (const g of groups) for (const h of g.hooks ?? []) if (typeof h.command === "string" && h.command.includes(MARKER)) return h.command;
-  return null;
-}
-function hookCommand(args) {
-  const [sub, ...rest] = args;
-  if (sub !== "install" && sub !== "uninstall" && sub !== "status") {
-    throw usageError(sub ? `unknown hook subcommand ${sub}` : "hook needs a subcommand", HOOK_USAGE);
-  }
-  const { flags } = parseArgs(rest, { value: ["scope", "dir"] }, HOOK_USAGE);
-  const scope = flags.scope ?? "project";
-  if (scope !== "project" && scope !== "global") throw usageError("--scope must be project or global", HOOK_USAGE);
-  const dir = scope === "project" ? typeof flags.dir === "string" ? flags.dir : findRoot() : null;
-  if (scope === "project" && !dir) {
-    throw new AxiError("not inside a git checkout, so there is no project to install into", "CANNOT_RUN", [
-      "Pass --dir <repo> or --scope global"
-    ]);
-  }
-  const p = settingsPath(scope, dir);
-  const base = hookBase(scope, dir);
-  const startCmd = `${base} cold-start --write`;
-  const gateCmd = `${base} gate check`;
-  const current = readSettings(p);
-  if (sub === "status") {
-    const s = found(current, "SessionStart");
-    const g = found(current, "PreToolUse");
-    const ok = (have, want) => have === null ? "missing" : have === want ? "installed" : "differs";
-    return {
-      hook: { scope, file: p },
-      hooks: [
-        { event: "SessionStart", state: ok(s, startCmd), command: s ?? startCmd },
-        { event: "PreToolUse", state: ok(g, gateCmd), command: g ?? gateCmd }
-      ]
-    };
-  }
-  if (sub === "install") {
-    const [a2, c12] = computeSessionStartHookUpdate(current, { marker: MARKER, command: startCmd, timeoutSeconds: 60 });
-    const [b2, c22] = upsertPreTool(a2, gateCmd);
-    if (!c12 && !c22) return { hook: `already installed in ${p} (no-op)` };
-    writeSettings(p, b2);
-    return { hook: `installed in ${p}`, session_start: startCmd, pre_tool_use: gateCmd };
-  }
-  const [a, c1] = computeSessionStartHookRemoval(current, MARKER);
-  const [b, c2] = removePreTool(a);
-  if (!c1 && !c2) return { hook: `not installed in ${p} (no-op)` };
-  writeSettings(p, b);
-  return { hook: `removed from ${p}` };
-}
-var MARKER, HOOK_USAGE;
-var init_hook = __esm({
-  "src/opsbot-core/commands/hook.ts"() {
-    "use strict";
-    init_dist2();
-    init_dist2();
-    init_args();
-    init_invocation();
-    init_repo();
-    MARKER = "opsbot-core";
-    HOOK_USAGE = "hook install|uninstall|status [--scope project|global] [--dir PATH]";
-  }
-});
-
 // src/opsbot-core/commands/sleep.ts
 import { statSync as statSync8 } from "node:fs";
 import { basename as basename9 } from "node:path";
@@ -13137,9 +13509,9 @@ function cheapReason(root, s, st, now) {
   const ptr = sessionPointer(root);
   const op = ptr ? lastOperatorAt(readEvents(ptr.transcript_path), s.loop.prompt, st.decided_at, st.typed ?? []) : null;
   if (op) return { reason: "the operator wrote to the session", event_at: op };
-  for (const [file, base] of Object.entries(st.wake_lines)) {
+  for (const [file, base2] of Object.entries(st.wake_lines)) {
     const n = lineCount(file);
-    if (n > base || n < base && n > 0) return { reason: `a new line in ${basename9(file)}`, event_at: mtime(file) ?? iso(now) };
+    if (n > base2 || n < base2 && n > 0) return { reason: `a new line in ${basename9(file)}`, event_at: mtime(file) ?? iso(now) };
   }
   const by = wakeBy(s, st);
   if ((parseIso(by.at) ?? Infinity) <= now) return { reason: by.why, event_at: by.at };
@@ -13298,8 +13670,8 @@ var init_sleep2 = __esm({
 });
 
 // src/opsbot-core/commands/memory.ts
-import { copyFileSync, existsSync as existsSync21, mkdirSync as mkdirSync7, readdirSync as readdirSync9, readFileSync as readFileSync21, statSync as statSync9, writeFileSync as writeFileSync15 } from "node:fs";
-import { dirname as dirname13, join as join26, resolve as resolve10 } from "node:path";
+import { copyFileSync, existsSync as existsSync22, mkdirSync as mkdirSync7, readdirSync as readdirSync9, readFileSync as readFileSync22, statSync as statSync9, writeFileSync as writeFileSync16 } from "node:fs";
+import { dirname as dirname13, join as join27, resolve as resolve11 } from "node:path";
 function settingsFor(root) {
   try {
     return loadSettings(root).settings;
@@ -13345,14 +13717,14 @@ function status(args) {
   return out;
 }
 function protocolLines() {
-  const dir = process.env.OPSBOT_PACK_DIR || join26(skillDir(), "references", "pack");
-  const f = join26(dir, "50-memory.md");
-  const alt = join26(skillDir(), PACK_SECTION);
-  const file = existsSync21(f) ? f : existsSync21(alt) ? alt : null;
-  if (!file) return [`(the protocol is in ${join26(skillDir(), GUIDE)})`];
+  const dir = process.env.OPSBOT_PACK_DIR || join27(skillDir(), "references", "pack");
+  const f = join27(dir, "50-memory.md");
+  const alt = join27(skillDir(), PACK_SECTION);
+  const file = existsSync22(f) ? f : existsSync22(alt) ? alt : null;
+  if (!file) return [`(the protocol is in ${join27(skillDir(), GUIDE)})`];
   const items = [];
   let cur = null;
-  const body = readFileSync21(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
+  const body = readFileSync22(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
   for (const line of body.split("\n")) {
     const t = line.trim();
     if (!t) {
@@ -13395,7 +13767,7 @@ function review(args) {
       })) : "0 memory files: nothing to review",
       index: st.index ? `${MEMORY_INDEX} \xB7 ${st.index.lines} lines \xB7 ${st.index.bytes} bytes` : `no ${MEMORY_INDEX}`,
       protocol: protocolLines(),
-      guide: join26(skillDir(), GUIDE),
+      guide: join27(skillDir(), GUIDE),
       help: [`For each file: fold, update, keep or prune; then run \`${cli} memory review --done --note "<what was folded where>"\``]
     };
     return out2;
@@ -13444,19 +13816,19 @@ function planImport(src, dest) {
       plan.skipped.push(e.name);
       continue;
     }
-    const to = join26(dest, e.name);
-    if (!existsSync21(to)) plan.copy.push(e.name);
-    else if (statSync9(to).isFile() && readFileSync21(to).equals(readFileSync21(join26(src, e.name)))) plan.same.push(e.name);
+    const to = join27(dest, e.name);
+    if (!existsSync22(to)) plan.copy.push(e.name);
+    else if (statSync9(to).isFile() && readFileSync22(to).equals(readFileSync22(join27(src, e.name)))) plan.same.push(e.name);
     else plan.clashes.push(e.name);
   }
-  const srcIdx = join26(src, MEMORY_INDEX);
-  if (existsSync21(srcIdx)) {
-    const destIdx = join26(dest, MEMORY_INDEX);
-    const have = existsSync21(destIdx) ? readFileSync21(destIdx, "utf8").split("\n") : [];
+  const srcIdx = join27(src, MEMORY_INDEX);
+  if (existsSync22(srcIdx)) {
+    const destIdx = join27(dest, MEMORY_INDEX);
+    const have = existsSync22(destIdx) ? readFileSync22(destIdx, "utf8").split("\n") : [];
     const haveLines = new Set(have.map((l) => l.trim()).filter(Boolean));
     const haveTargets = new Set(have.map(indexTarget).filter((t) => t !== null));
     const clash = new Set(plan.clashes);
-    for (const raw of readFileSync21(srcIdx, "utf8").split("\n")) {
+    for (const raw of readFileSync22(srcIdx, "utf8").split("\n")) {
       const l = raw.trimEnd();
       if (!l.trim()) continue;
       const t = indexTarget(l);
@@ -13479,12 +13851,12 @@ function importCommand(args) {
   const root = requireRoot();
   const s = settingsFor(root);
   const dest = requireMemory(root, s);
-  const src = resolve10(positionals[0].replace(/^~(?=$|\/)/, process.env.HOME ?? "~"));
-  if (!existsSync21(src) || !statSync9(src).isDirectory()) {
+  const src = resolve11(positionals[0].replace(/^~(?=$|\/)/, process.env.HOME ?? "~"));
+  if (!existsSync22(src) || !statSync9(src).isDirectory()) {
     setExit(1);
     throw new AxiError(`${src} is not a directory`, "REFUSED", ["Give the memory directory to import, such as ~/.claude/projects/<project>/memory"]);
   }
-  if (resolve10(src) === resolve10(dest)) {
+  if (resolve11(src) === resolve11(dest)) {
     setExit(1);
     throw new AxiError(`${src} is the bot's own memory directory`, "REFUSED", ["Give the old directory to import from"]);
   }
@@ -13492,12 +13864,12 @@ function importCommand(args) {
   const dry = flags["dry-run"] === true;
   if (!dry) {
     mkdirSync7(dest, { recursive: true });
-    for (const f of plan.copy) copyFileSync(join26(src, f), join26(dest, f));
+    for (const f of plan.copy) copyFileSync(join27(src, f), join27(dest, f));
     if (plan.indexAdd.length) {
-      const destIdx = join26(dest, MEMORY_INDEX);
-      const cur = existsSync21(destIdx) ? readFileSync21(destIdx, "utf8") : "";
+      const destIdx = join27(dest, MEMORY_INDEX);
+      const cur = existsSync22(destIdx) ? readFileSync22(destIdx, "utf8") : "";
       mkdirSync7(dirname13(destIdx), { recursive: true });
-      writeFileSync15(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
+      writeFileSync16(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
 `);
     }
   }
@@ -13704,11 +14076,11 @@ function history(args) {
       notes: run2.notes.split("\n")[0].slice(0, 100)
     };
   });
-  const since = st.last ? `${Math.floor((now - st.last.atMs) / DAY2)} days since the last run` : "never run";
+  const since2 = st.last ? `${Math.floor((now - st.last.atMs) / DAY2)} days since the last run` : "never run";
   return {
     routine: `${d.id} \xB7 ${d.schedule}${d.active ? "" : " \xB7 inactive"} \xB7 ${st.runs.length} run${st.runs.length === 1 ? "" : "s"}`,
     runs: rows.length ? rows : "none recorded",
-    now: `${since}; ${!d.active ? "inactive" : st.due ? "due" : `not due, next ${when(st.next, s)}`}`
+    now: `${since2}; ${!d.active ? "inactive" : st.due ? "due" : `not due, next ${when(st.next, s)}`}`
   };
 }
 function takeRepeated(args, name) {
@@ -13867,7 +14239,7 @@ var init_backstop = __esm({
 });
 
 // src/opsbot-core/commands/wake.ts
-import { existsSync as existsSync22 } from "node:fs";
+import { existsSync as existsSync23 } from "node:fs";
 async function wakeCommand(args) {
   const [sub, ...rest] = args;
   if (sub === "backstop") return backstopCommand(rest);
@@ -13929,8 +14301,8 @@ async function backstopCommand(args) {
     },
     seen: () => keySeen(root, key),
     begunSince: (t) => cycleBegunSince(root, t),
-    cycleRunning: () => existsSync22(lockFile),
-    asleep: () => existsSync22(sleepFile2),
+    cycleRunning: () => existsSync23(lockFile),
+    asleep: () => existsSync23(sleepFile2),
     note: (l) => {
       try {
         process.stderr.write(`${l}
@@ -14022,10 +14394,9 @@ var init_record2 = __esm({
 });
 
 // src/opsbot-core/commands/worktrees.ts
-import { writeFileSync as writeFileSync16 } from "node:fs";
-import { isAbsolute as isAbsolute2, resolve as resolve11 } from "node:path";
+import { writeFileSync as writeFileSync17 } from "node:fs";
+import { isAbsolute as isAbsolute3, resolve as resolve12 } from "node:path";
 function stateOf2(w) {
-  if (w.main) return "checkout";
   if (w.missing) return "missing";
   if (w.merged) return "merged";
   if (w.gone) return "gone";
@@ -14033,76 +14404,634 @@ function stateOf2(w) {
 }
 function worktreesCommand(args) {
   const { flags } = parseArgs(args, { bool: ["prune"], value: ["json-out"] }, WORKTREES_USAGE);
-  const root = requireRoot();
+  const checkout = requireRoot();
   const cli = cliInvocation();
   const notes = [];
-  if (git(root, ["remote", "get-url", "origin"]).code === 0) {
-    const f = run("git", ["-C", root, "fetch", "-q", "--prune", "--no-tags", "origin"], { timeoutMs: 6e4 });
-    if (f.code !== 0) notes.push(`fetch failed, so merged and gone are read from the last fetch: ${(f.stderr.split("\n").find((l) => l.trim()) ?? `exit ${f.code}`).trim().slice(0, 120)}`);
+  let info = null;
+  try {
+    const s = trySettings(checkout);
+    info = rootFrom(s ? s.worktrees.root ?? void 0 : rootSetting(checkout), checkout);
+  } catch (e) {
+    notes.push(`${e.message}: every worktree is listed as a stray until it is fixed`);
+  }
+  const repos = leaseRepos(checkout);
+  for (const repo of repos) {
+    if (git(repo, ["remote", "get-url", "origin"]).code !== 0) continue;
+    const f = run("git", ["-C", repo, "fetch", "-q", "--prune", "--no-tags", "origin"], { timeoutMs: 6e4 });
+    if (f.code !== 0) notes.push(`fetch failed in ${relOrAbs(checkout, repo)}, so merged and gone are read from the last fetch: ${(f.stderr.split("\n").find((l) => l.trim()) ?? `exit ${f.code}`).trim().slice(0, 120)}`);
   }
   const now = nowMs();
-  let wts = listWorktrees(root, now);
+  const view2 = () => repos.map((r) => repoView(r, info?.pool ?? null, now));
+  let views = view2();
+  const clones = tempClones(repos.map(originUrl), cloneRoots(checkout), [...repos, ...views.flatMap((v) => [...v.pool, ...v.strays].map((w) => w.path))]);
   const removed = [];
+  const pruned = [];
   if (flags.prune === true) {
-    for (const w of wts) {
-      if (!stale(w) || keepReason(w) !== null) continue;
-      removed.push(removeWorktree(root, w));
+    for (const v of views) {
+      for (const w of v.strays) {
+        if (!stale(w) || keepReason(w) !== null) continue;
+        removed.push(removeWorktree(v.repo, w));
+      }
     }
-    if (removed.length) wts = listWorktrees(root, now);
+    if (info) {
+      for (const repo of repos) {
+        const r = th(info.root, repo, ["prune", "--yes"]);
+        const said = `${r.stdout}
+${r.stderr}`.split("\n").map((l) => l.replace(/^🌳\s*/u, "").trim()).filter(Boolean)[0] ?? `exit ${r.code}`;
+        pruned.push(`${relOrAbs(checkout, repo)}: ${r.code === 0 ? said : `treehouse prune failed: ${lastSaid(r)}`}`);
+      }
+    }
+    views = view2();
   }
-  const procs = strayProcesses(root, wts, now);
+  const poolRows = [];
+  let poolMissing = false;
+  if (info) {
+    for (const v of views) {
+      const st = poolStatus(info.root, v.repo);
+      if ("error" in st) {
+        if (st.missing) poolMissing = true;
+        else notes.push(`pool of ${relOrAbs(checkout, v.repo)}: ${st.error}`);
+        continue;
+      }
+      const byPath = new Map(v.pool.map((w) => [resolve12(w.path), w]));
+      for (const s of st.slots) {
+        const w = byPath.get(resolve12(s.path));
+        poolRows.push({
+          repo: relOrAbs(checkout, v.repo),
+          slot: s.name,
+          path: s.path,
+          status: s.status,
+          branch: s.branch || "(detached)",
+          holder: s.lease_holder || "-",
+          since: since(s.leased_at, now),
+          processes: s.processes.length ? s.processes.map((p) => `${p.name} ${p.pid}`).join(" ") : "-",
+          due: w && s.lease_id && dueBack(w) ? `return it: its branch ${w.merged ? "merged" : "is gone from origin"}` : "-"
+        });
+      }
+    }
+  }
+  if (poolMissing) notes.push(`treehouse is not installed for this user, so the pool is not listed. ${INSTALL_HINT}`);
+  const strays = views.flatMap((v) => v.strays.map((w) => ({ v, w })));
+  const procs = strayProcesses(checkout, [...strays.map(({ w }) => ({ path: w.path, label: "stray" })), ...clones.map((c) => ({ path: c.path, label: "clone" }))], now);
   if (procs.note) notes.push(procs.note);
-  const rows = wts.map((w) => ({
-    path: relOrAbs(root, w.path),
+  const strayRows = strays.map(({ v, w }) => ({
+    repo: relOrAbs(checkout, v.repo),
+    path: relOrAbs(checkout, w.path),
     branch: w.branch ?? "(detached)",
     state: stateOf2(w),
     dirty: w.dirty ?? "unknown",
     unpushed: w.unpushed ?? "unknown",
     locked: w.locked === null ? "no" : w.lockPid !== null ? `pid ${w.lockPid} ${w.lockLive ? "running" : "not running"}` : w.locked || "yes",
-    age: w.main ? "-" : age2(w.ageS),
-    prune: w.main ? "-" : !stale(w) ? "no: not merged or gone" : (keepReason(w) ?? "yes").replace(/^(?!yes)/, "no: ")
+    age: age2(w.ageS),
+    prune: !stale(w) ? "no: not merged or gone" : (keepReason(w) ?? "yes").replace(/^(?!yes)/, "no: ")
   }));
-  const st = wts.filter(stale);
-  const removable = st.filter((w) => keepReason(w) === null).length;
-  const others = wts.length - 1;
+  const staleStrays = strays.filter(({ w }) => stale(w));
+  const removable = staleStrays.filter(({ w }) => keepReason(w) === null).length;
+  const due2 = poolRows.filter((r) => r.due !== "-").length;
   const out = {
-    worktrees: `${others} worktree${others === 1 ? "" : "s"} besides the checkout \xB7 ${st.length} stale \xB7 ${removable} removable \xB7 ${procs.rows.length} stray process${procs.rows.length === 1 ? "" : "es"}${removed.length ? ` \xB7 removed ${removed.filter((r) => r.removed).length}` : ""}`,
-    list: rows
+    worktrees: [
+      info ? `pool under ${info.pool}: ${poolRows.length} slot${poolRows.length === 1 ? "" : "s"}, ${poolRows.filter((r) => r.status === "leased").length} leased${due2 ? `, ${due2} due back` : ""}` : "pool: root not readable",
+      `${strays.length} stray${strays.length === 1 ? "" : "s"} (${removable} removable)`,
+      `${clones.length} temp clone${clones.length === 1 ? "" : "s"}`,
+      `${procs.rows.length} stray process${procs.rows.length === 1 ? "" : "es"}`,
+      ...removed.length ? [`removed ${removed.filter((r) => r.removed).length}`] : []
+    ].join(" \xB7 "),
+    pool: poolRows
   };
+  if (strayRows.length) out.strays = strayRows;
+  if (clones.length) out.clones = clones.map((c) => ({ path: c.path, branch: c.branch ?? "(detached)", dirty: c.dirty ?? "unknown", unpushed: c.unpushed ?? "unknown", safe: cloneSafe(c) ? "yes: clean, nothing unpushed" : "no" }));
   if (procs.rows.length) {
     out.processes = procs.rows.map((p) => ({ pid: p.pid, ppid: p.ppid ?? "unknown", age: age2(p.ageS), where: p.where, cwd: p.cwd, cmd: p.cmd }));
   }
   if (removed.length) out.removed = removed.map((r) => ({ path: r.path, removed: r.removed, note: r.note }));
+  if (pruned.length) out.pool_prune = pruned;
   if (notes.length) out.notes = notes;
   const help = [];
-  if (removable && flags.prune !== true) help.push(`Run \`${cli} worktrees --prune\` to remove the ${removable} removable`);
-  if (st.length > removable) help.push("A stale worktree kept for its changes or commits: say so in the record, and push or hand them over before removing it");
+  if (due2) help.push(`Return each worktree whose pull request merged or was abandoned: ${cli} worktree return <path>`);
+  if (removable && flags.prune !== true) help.push(`Run \`${cli} worktrees --prune\` to remove the ${removable} removable stray${removable === 1 ? "" : "s"} and the pool's idle, landed worktrees`);
+  if (staleStrays.length > removable) help.push("A stray kept for its changes or commits: say so in the record, and push or hand them over before removing it (git worktree remove <path>)");
+  if (clones.length) help.push("A temp clone is never removed for you: when it is safe and done, remove it yourself (rm -rf <path>); use worktree get next time");
   if (procs.rows.length) help.push("Stop each process when the work that started it is done (`kill <pid>`); one that must keep running belongs in a unit under opsbot.d/monitor.d/");
   if (help.length) out.help = help;
   if (typeof flags["json-out"] === "string") {
     const p = flags["json-out"];
-    writeFileSync16(isAbsolute2(p) ? p : resolve11(process.cwd(), p), `${JSON.stringify({ worktrees: wts.map((w) => ({ ...w, path: w.path })), processes: procs.rows, removed })}
-`);
+    writeFileSync17(
+      isAbsolute3(p) ? p : resolve12(process.cwd(), p),
+      `${JSON.stringify({ root: info?.root ?? null, pool: poolRows, strays: strays.map(({ v, w }) => ({ repo: v.repo, ...w })), clones, processes: procs.rows, removed, pool_prune: pruned })}
+`
+    );
   }
   return out;
 }
-var WORKTREES_USAGE, age2;
+var WORKTREES_USAGE, age2, since;
 var init_worktrees2 = __esm({
   "src/opsbot-core/commands/worktrees.ts"() {
     "use strict";
     init_args();
     init_invocation();
     init_repo();
+    init_settings();
+    init_treehouse();
     init_worktrees();
     WORKTREES_USAGE = "worktrees [--prune] [--json-out <path>]";
     age2 = (s) => s === null ? "unknown" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+    since = (iso2, now) => {
+      const t = iso2 ? Date.parse(iso2) : NaN;
+      return Number.isFinite(t) ? age2(Math.max(0, Math.floor((now - t) / 1e3))) : "-";
+    };
+  }
+});
+
+// src/opsbot-core/guard.ts
+function simpleCommands(src) {
+  const commands = [];
+  const extra = [];
+  let words = [];
+  let word = "";
+  let inWord = false;
+  const endWord = () => {
+    if (inWord) words.push(word);
+    word = "";
+    inWord = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length) commands.push(words);
+    words = [];
+  };
+  const text = dropHeredocBodies(src);
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") {
+      if (text[i + 1] === "\n") {
+        i++;
+        continue;
+      }
+      if (i + 1 < text.length) {
+        word += text[++i];
+        inWord = true;
+      }
+      continue;
+    }
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end < 0) return commands;
+      word += text.slice(i + 1, end);
+      inWord = true;
+      i = end;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      for (; j < text.length && text[j] !== '"'; j++) {
+        const d = text[j];
+        if (d === "\\" && j + 1 < text.length) {
+          word += text[++j];
+          continue;
+        }
+        if (d === "$" && text[j + 1] === "(") {
+          const close2 = matchingParen(text, j + 1);
+          if (close2 < 0) return commands;
+          extra.push(text.slice(j + 2, close2));
+          word += text.slice(j, close2 + 1);
+          j = close2;
+          continue;
+        }
+        if (d === "`") {
+          const close2 = text.indexOf("`", j + 1);
+          if (close2 < 0) return commands;
+          extra.push(text.slice(j + 1, close2));
+          word += text.slice(j, close2 + 1);
+          j = close2;
+          continue;
+        }
+        word += d;
+      }
+      if (j >= text.length) return commands;
+      inWord = true;
+      i = j;
+      continue;
+    }
+    if (c === "#" && !inWord) {
+      const nl = text.indexOf("\n", i);
+      i = nl < 0 ? text.length : nl - 1;
+      continue;
+    }
+    if (c === " " || c === "	") {
+      endWord();
+      continue;
+    }
+    if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")" || c === "`") {
+      endCommand();
+      continue;
+    }
+    if (c === "$" && text[i + 1] === "(") {
+      endCommand();
+      i++;
+      continue;
+    }
+    word += c;
+    inWord = true;
+  }
+  endCommand();
+  for (const e of extra) commands.push(...simpleCommands(e));
+  return commands;
+}
+function matchingParen(s, open5) {
+  let depth = 0;
+  for (let i = open5; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+function dropHeredocBodies(src) {
+  const lines = src.split("\n");
+  const out = [];
+  const pending = [];
+  for (const line of lines) {
+    if (pending.length) {
+      const h = pending[0];
+      if ((h.strip ? line.replace(/^\t+/, "") : line) === h.word) pending.shift();
+      continue;
+    }
+    out.push(line);
+    for (const m of line.matchAll(/<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g)) {
+      if (line.slice(0, m.index).match(/<<<\s*$/)) continue;
+      pending.push({ word: m[3], strip: m[1] === "-" });
+    }
+  }
+  return out.join("\n");
+}
+function unwrap(words) {
+  let w = words.slice();
+  for (let guard = 0; guard < 10 && w.length; guard++) {
+    while (w.length && (ASSIGNMENT.test(w[0]) || RESERVED.has(w[0]))) w.shift();
+    const p = w.length ? base(w[0]) : "";
+    if (p === "env") {
+      w.shift();
+      while (w.length && (w[0].startsWith("-") || ASSIGNMENT.test(w[0]))) {
+        const o = w.shift();
+        if (o === "-u" || o === "-C" || o === "--unset" || o === "--chdir") w.shift();
+      }
+    } else if (p === "command" || p === "exec" || p === "nohup" || p === "builtin") {
+      w.shift();
+      while (w.length && w[0].startsWith("-")) {
+        const o = w.shift();
+        if (p === "exec" && o === "-a") w.shift();
+      }
+    } else if (p === "nice") {
+      w.shift();
+      while (w.length && w[0].startsWith("-")) {
+        const o = w.shift();
+        if (o === "-n") w.shift();
+      }
+    } else if (p === "sudo") {
+      w.shift();
+      while (w.length && w[0].startsWith("-")) {
+        const o = w.shift();
+        if (/^-[ugCDhprtUT]$/.test(o)) w.shift();
+        if (o === "--") break;
+      }
+    } else if (p === "timeout") {
+      w.shift();
+      while (w.length && w[0].startsWith("-")) {
+        const o = w.shift();
+        if (o === "-s" || o === "-k") w.shift();
+      }
+      w.shift();
+    } else {
+      return w;
+    }
+  }
+  return w;
+}
+function isWorktreeAdd(words) {
+  if (!words.length || base(words[0]) !== "git") return false;
+  let i = 1;
+  while (i < words.length && words[i].startsWith("-")) {
+    const o = words[i];
+    i += GIT_ARG_OPTIONS.has(o) ? 2 : 1;
+  }
+  if (words[i] !== "worktree") return false;
+  i++;
+  while (i < words.length && words[i].startsWith("-")) i++;
+  return words[i] === "add";
+}
+function runsWorktreeAdd(command, depth = 0) {
+  if (depth > 3) return false;
+  for (const raw of simpleCommands(command)) {
+    const words = unwrap(raw);
+    if (!words.length) continue;
+    if (isWorktreeAdd(words)) return true;
+    const p = base(words[0]);
+    if (SHELLS.has(p)) {
+      const c = words.findIndex((x, k) => k > 0 && /^-[a-z]*c[a-z]*$/.test(x));
+      if (c > 0 && words[c + 1] !== void 0 && runsWorktreeAdd(words[c + 1], depth + 1)) return true;
+    } else if (p === "eval" && runsWorktreeAdd(words.slice(1).join(" "), depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+var ASSIGNMENT, RESERVED, SHELLS, GIT_ARG_OPTIONS, base;
+var init_guard = __esm({
+  "src/opsbot-core/guard.ts"() {
+    "use strict";
+    ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+    RESERVED = /* @__PURE__ */ new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "while", "until", "time"]);
+    SHELLS = /* @__PURE__ */ new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+    GIT_ARG_OPTIONS = /* @__PURE__ */ new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--list-cmds"]);
+    base = (w) => w.slice(w.lastIndexOf("/") + 1);
+  }
+});
+
+// src/opsbot-core/commands/worktree.ts
+import { existsSync as existsSync24 } from "node:fs";
+import { userInfo } from "node:os";
+import { resolve as resolve13 } from "node:path";
+function context(checkout) {
+  if (checkout) {
+    const s = trySettings(checkout);
+    const value = s ? s.worktrees.root ?? void 0 : rootSetting(checkout);
+    return { checkout, name: s?.name ?? userInfo().username, info: rootFrom(value, checkout) };
+  }
+  return { checkout: null, name: userInfo().username, info: rootFrom(process.env.TREEHOUSE_ROOT || void 0, null) };
+}
+function lease(ctx, repo, holder, opts) {
+  const args = ["get", "--lease", "--json", "--lease-holder", holder];
+  if (opts.branch) args.push("--branch", opts.branch);
+  if (opts.base) args.push("--base", opts.base);
+  if (opts.noFetch) args.push("--no-fetch");
+  const r = th(ctx.info.root, repo, args);
+  if (r.code !== 0) return { error: missingTreehouse(r) ? "treehouse is not installed for this user" : `treehouse get failed: ${lastSaid(r)}`, missing: missingTreehouse(r) };
+  const line = r.stdout.split("\n").reverse().find((l) => l.trim().startsWith("{"));
+  try {
+    const j = JSON.parse(line ?? "");
+    if (typeof j.path !== "string" || !j.path) throw new Error("no path");
+    return { path: j.path, lease_id: String(j.lease_id ?? ""), holder: String(j.lease_holder ?? holder), base: typeof j.base_branch === "string" && j.base_branch ? j.base_branch : null };
+  } catch {
+    return { error: `treehouse get printed no lease: ${lastSaid(r)}`, missing: false };
+  }
+}
+function getCommand(args) {
+  const { flags } = parseArgs(args, { bool: ["no-fetch"], value: ["branch", "base", "label", "repo"] }, GET_USAGE);
+  setExit(0);
+  const ctx = context(requireRoot());
+  const cli = cliInvocation();
+  const str2 = (k) => typeof flags[k] === "string" ? flags[k] : void 0;
+  const branch = str2("branch");
+  const label = str2("label") ?? branch ?? "worktree";
+  if (!LABEL_RE.test(label)) throw usageError(`--label ${JSON.stringify(label)} must be letters, digits, ., _, / and -, at most 64`, GET_USAGE);
+  const repoArg = str2("repo");
+  const repo = repoArg ? existsSync24(repoArg) ? mainCheckout(resolve13(repoArg)) : null : mainCheckout(ctx.checkout) ?? ctx.checkout;
+  if (!repo) throw usageError(`--repo ${JSON.stringify(repoArg)} is not a git checkout`, GET_USAGE);
+  const holder = `${ctx.name}:${label}`;
+  const got = lease(ctx, repo, holder, { branch, base: str2("base"), noFetch: flags["no-fetch"] === true });
+  if ("error" in got) {
+    setExit(1);
+    return { error: got.error, help: got.missing ? [INSTALL_HINT] : [`${cli} worktrees`] };
+  }
+  recordLease(ctx.checkout, { path: got.path, lease_id: got.lease_id, holder: got.holder, label, repo, branch: branch ?? null, base: got.base, at: nowIso() });
+  return {
+    worktree: got.path,
+    lease: got.lease_id,
+    holder: got.holder,
+    branch: branch ?? "(detached: create a branch before you commit)",
+    base: got.base ?? "(the repository's default)",
+    help: [`Work in ${got.path}`, `Return it when its pull request merged or was abandoned: ${cli} worktree return ${got.path}`]
+  };
+}
+function findSlot(ctx, path) {
+  if (!inPool(path, ctx.info.pool)) return { error: `${path} is not in the pool under ${ctx.info.pool}`, stray: true };
+  if (!existsSync24(path)) return { error: `${path} does not exist` };
+  const repo = mainCheckout(path);
+  if (!repo) return { error: `${path} is not inside a git worktree` };
+  const st = poolStatus(ctx.info.root, repo);
+  if ("error" in st) return { error: `treehouse status failed: ${st.error}`, missing: st.missing };
+  const want = resolve13(path);
+  const slot = st.slots.find((s) => inside(want, resolve13(s.path)));
+  if (!slot) return { error: `treehouse has no slot holding ${path}` };
+  return { repo, slot };
+}
+function returnSlot(ctx, f, force, baseName) {
+  const { repo, slot } = f;
+  const base2 = baseName ? baseRef(repo, baseName) : defaultRef(repo);
+  const id = slot.lease_id;
+  const idArgs = id ? ["--if-lease-id", id] : [];
+  const refused = (b2 = blockers(slot.path, base2, slot.processes)) => {
+    const lines = blockerLines(b2);
+    return { ok: false, lines: [`kept: ${slot.path} (lease ${id || "none"})`, ...lines.length ? lines : ["treehouse refused to return it"]] };
+  };
+  if (force) {
+    const b2 = blockers(slot.path, base2, slot.processes);
+    if (b2.orphaned > 0) {
+      return {
+        ok: false,
+        lines: [
+          `kept: ${slot.path}: ${b2.orphaned} commit${b2.orphaned === 1 ? "" : "s"} on no branch and no remote branch, which a reset would orphan`,
+          `Put them on a branch first (git -C ${slot.path} switch -c <name>) or push them`
+        ]
+      };
+    }
+    const r2 = th(ctx.info.root, repo, ["return", "--force", ...idArgs, slot.path]);
+    if (r2.code !== 0) return { ok: false, lines: [`treehouse return --force failed: ${lastSaid(r2)}`] };
+    return { ok: true, lines: [`returned ${slot.path} (forced: uncommitted changes discarded, processes there stopped by treehouse)`] };
+  }
+  if (hasIfClean()) {
+    const r2 = th(ctx.info.root, repo, ["return", "--if-clean", ...idArgs, slot.path]);
+    if (r2.code === 4) return refused();
+    if (r2.code !== 0) return { ok: false, lines: [`treehouse return failed: ${lastSaid(r2)}`] };
+    return { ok: true, lines: [`returned ${slot.path}`] };
+  }
+  const b = blockers(slot.path, base2, slot.processes);
+  if (b.dirty.length || b.unpushed.length || b.processes.length) return refused(b);
+  const r = th(ctx.info.root, repo, ["return", ...idArgs, slot.path]);
+  if (r.code === 3) return refused();
+  if (r.code !== 0) return { ok: false, lines: [`treehouse return failed: ${lastSaid(r)}`] };
+  return { ok: true, lines: [`returned ${slot.path}`] };
+}
+function returnCommand(args) {
+  const { flags, positionals } = parseArgs(args, { bool: ["force"], maxPositionals: 1 }, RETURN_USAGE);
+  setExit(0);
+  const arg = positionals[0];
+  if (!arg) throw usageError("worktree return needs a path or a lease id", RETURN_USAGE);
+  const ctx = context(requireRoot());
+  const cli = cliInvocation();
+  const rows = readLeases(ctx.checkout);
+  const row = rows.find((r2) => r2.lease_id === arg) ?? rows.find((r2) => resolve13(r2.path) === resolve13(arg));
+  const path = row ? row.path : resolve13(arg);
+  const f = findSlot(ctx, path);
+  if ("error" in f) {
+    setExit(1);
+    const help = f.stray ? [`A worktree outside the pool is a stray: ${cli} worktrees lists it, and --prune removes it when it is safe`] : f.missing ? [INSTALL_HINT] : [`${cli} worktrees`];
+    return { error: f.error, help };
+  }
+  if (!f.slot.lease_id && f.slot.status !== "leased") {
+    dropLease(ctx.checkout, f.slot.path);
+    return { worktree: `${f.slot.path} is not leased (${f.slot.status}): nothing to return` };
+  }
+  if (!f.slot.lease_holder.startsWith(`${ctx.name}:`)) {
+    setExit(1);
+    return { error: `${f.slot.path} is leased by ${f.slot.lease_holder || "someone else"}, not by ${ctx.name}`, help: ["Leave it: its holder returns it"] };
+  }
+  const r = returnSlot(ctx, f, flags.force === true, row?.base ?? null);
+  if (!r.ok) {
+    setExit(1);
+    return {
+      worktree: "kept",
+      lines: r.lines,
+      help: [
+        "Say in the record which worktree, what is in it, and why it stays",
+        `When the work is abandoned: ${cli} worktree return ${f.slot.path} --force (discards uncommitted changes and stops its processes)`
+      ]
+    };
+  }
+  dropLease(ctx.checkout, f.slot.path);
+  return { worktree: "returned", lines: r.lines };
+}
+async function readStdin2() {
+  if (process.stdin.isTTY) return "";
+  const chunks = [];
+  for await (const c of process.stdin) chunks.push(c);
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function hookInput() {
+  try {
+    const j = JSON.parse(await readStdin2() || "{}");
+    return typeof j === "object" && j !== null ? j : {};
+  } catch {
+    return {};
+  }
+}
+function guardMessage(cli) {
+  return [
+    "Refused: this runs `git worktree add`. This bot's worktrees come only from its pool.",
+    `Run instead: ${cli} worktree get --branch <branch> --label <what> (add --repo <path> for another repository).`,
+    `It prints the worktree's path. Work there, and return it with \`${cli} worktree return <path>\` when its pull request merged or was abandoned.`
+  ].join("\n");
+}
+async function guardCommand(args) {
+  parseArgs(args, {}, "worktree guard");
+  setExit(0);
+  const input = await hookInput();
+  if (input.tool_name !== void 0 && input.tool_name !== "Bash") return "";
+  const ti = input.tool_input ?? {};
+  const command = typeof ti.command === "string" ? ti.command : "";
+  let hit = false;
+  try {
+    hit = command ? runsWorktreeAdd(command) : false;
+  } catch {
+    hit = false;
+  }
+  if (!hit) return "";
+  const msg = guardMessage(cliInvocation());
+  process.stderr.write(`${msg}
+`);
+  setExit(2);
+  return msg;
+}
+async function createHookCommand(args) {
+  parseArgs(args, {}, "worktree create-hook");
+  setExit(0);
+  const input = await hookInput();
+  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+  const fail = (why) => {
+    process.stderr.write(`opsbot-core worktree create-hook: ${why}
+`);
+    setExit(1);
+    return "";
+  };
+  let ctx;
+  try {
+    ctx = context(findRoot(cwd) ?? findRoot());
+  } catch (e) {
+    return fail(e.message);
+  }
+  const repo = mainCheckout(cwd);
+  if (!repo) return fail(`${cwd} is not inside a git checkout`);
+  const slug = slugOf(input.name);
+  const branch = `worktree-${slug}`;
+  const exists = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).code === 0;
+  const got = lease(ctx, repo, `${ctx.name}:agent:${slug}`, exists ? {} : { branch });
+  if ("error" in got) return fail(`${got.error}${got.missing ? `. ${INSTALL_HINT}` : ""}`);
+  if (ctx.checkout) {
+    recordLease(ctx.checkout, { path: got.path, lease_id: got.lease_id, holder: got.holder, label: `agent:${slug}`, repo, branch: exists ? null : branch, base: got.base, at: nowIso() });
+  }
+  process.stderr.write(`leased ${got.path} from the pool as ${got.holder}${exists ? ` (branch ${branch} exists, so the worktree is on a detached HEAD)` : ` on a new branch ${branch}`}
+`);
+  return got.path;
+}
+async function removeHookCommand(args) {
+  parseArgs(args, {}, "worktree remove-hook");
+  setExit(0);
+  const input = await hookInput();
+  const path = typeof input.worktree_path === "string" ? input.worktree_path : "";
+  const fail = (lines) => {
+    process.stderr.write(`${lines.map((l) => `opsbot-core worktree remove-hook: ${l}`).join("\n")}
+`);
+    setExit(1);
+    return "";
+  };
+  if (!path) return fail(["no worktree_path in the hook input"]);
+  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+  let ctx;
+  try {
+    ctx = context(findRoot(cwd) ?? findRoot());
+  } catch (e) {
+    return fail([e.message]);
+  }
+  const f = findSlot(ctx, path);
+  if ("error" in f) return fail([`${f.error}; left in place`]);
+  if (!f.slot.lease_id && f.slot.status !== "leased") return "";
+  const row = ctx.checkout ? readLeases(ctx.checkout).find((r2) => resolve13(r2.path) === resolve13(f.slot.path)) : void 0;
+  const r = returnSlot(ctx, f, false, row?.base ?? null);
+  if (!r.ok) return fail([...r.lines, "the worktree stays leased with its work in it"]);
+  if (ctx.checkout) dropLease(ctx.checkout, f.slot.path);
+  if (row?.branch?.startsWith("worktree-")) git(f.repo, ["branch", "-d", row.branch]);
+  return "";
+}
+function worktreeCommand(args) {
+  const [sub, ...rest] = args;
+  switch (sub) {
+    case "get":
+      return getCommand(rest);
+    case "return":
+      return returnCommand(rest);
+    case "guard":
+      return guardCommand(rest);
+    case "create-hook":
+      return createHookCommand(rest);
+    case "remove-hook":
+      return removeHookCommand(rest);
+    default:
+      throw new AxiError(sub ? `unknown worktree subcommand ${sub}` : "worktree needs a subcommand", "VALIDATION_ERROR", [`${cliInvocation()} ${WORKTREE_USAGE}`]);
+  }
+}
+var WORKTREE_USAGE, GET_USAGE, RETURN_USAGE, LABEL_RE, slugOf;
+var init_worktree = __esm({
+  "src/opsbot-core/commands/worktree.ts"() {
+    "use strict";
+    init_dist2();
+    init_args();
+    init_guard();
+    init_invocation();
+    init_repo();
+    init_settings();
+    init_treehouse();
+    init_worktrees();
+    WORKTREE_USAGE = "worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch] | return <path|lease id> [--force] | guard | create-hook | remove-hook";
+    GET_USAGE = "worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch]";
+    RETURN_USAGE = "worktree return <path|lease id> [--force]";
+    LABEL_RE = /^[A-Za-z0-9._/-]{1,64}$/;
+    slugOf = (v) => (typeof v === "string" ? v.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) : "") || "agent";
   }
 });
 
 // src/opsbot-core/commands/logbranch.ts
 import { createHash as createHash5 } from "node:crypto";
-import { existsSync as existsSync23, mkdirSync as mkdirSync8, readFileSync as readFileSync22, writeFileSync as writeFileSync17 } from "node:fs";
-import { isAbsolute as isAbsolute3, join as join27, resolve as resolve12 } from "node:path";
+import { existsSync as existsSync25, mkdirSync as mkdirSync8, readFileSync as readFileSync23, writeFileSync as writeFileSync18 } from "node:fs";
+import { isAbsolute as isAbsolute4, join as join28, resolve as resolve14 } from "node:path";
 function needBranch(root, _what) {
   return logBranch(root);
 }
@@ -14126,7 +15055,7 @@ function write(root, b, settings, records, subject) {
 function readStdinRecords(what, usage) {
   let text = "";
   try {
-    text = readFileSync22(0, "utf8");
+    text = readFileSync23(0, "utf8");
   } catch {
     text = "";
   }
@@ -14264,8 +15193,8 @@ function scalar(v) {
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 function writeJsonOut(path, v) {
-  const abs = isAbsolute3(path) ? path : resolve12(process.cwd(), path);
-  writeFileSync17(abs, `${JSON.stringify(v)}
+  const abs = isAbsolute4(path) ? path : resolve14(process.cwd(), path);
+  writeFileSync18(abs, `${JSON.stringify(v)}
 `);
 }
 function parseSheet(name) {
@@ -14278,10 +15207,10 @@ function parseSheet(name) {
   throw usageError(`unknown sheet ${name}`, READ_USAGE, "sheets: cycles, seen, outages, routines, posts/<channel>, ledgers/<name>");
 }
 function fetchPeer(root, source, branch) {
-  const src = /^[a-z][a-z0-9+.-]*:\/\//i.test(source) || /^[^/]+@[^:]+:/.test(source) ? source : resolve12(process.cwd(), source);
+  const src = /^[a-z][a-z0-9+.-]*:\/\//i.test(source) || /^[^/]+@[^:]+:/.test(source) ? source : resolve14(process.cwd(), source);
   const id = createHash5("sha256").update(src).digest("hex").slice(0, 16);
-  const dir = gitPath(root, join27("opsbot-peers", `${id}.git`));
-  if (!existsSync23(join27(dir, "HEAD"))) {
+  const dir = gitPath(root, join28("opsbot-peers", `${id}.git`));
+  if (!existsSync25(join28(dir, "HEAD"))) {
     mkdirSync8(dir, { recursive: true });
     const init = run("git", ["init", "-q", "--bare", dir], { timeoutMs: FETCH_TIMEOUT_MS2 });
     if (init.code !== 0) throw new AxiError(`cannot make a place for ${source}'s log: ${init.stderr.trim().split("\n")[0] ?? ""}`, "CANNOT_RUN");
@@ -14310,11 +15239,11 @@ function logRead(args) {
   const name = positionals[0];
   if (!name) throw usageError("log read needs a sheet", READ_USAGE);
   const { sheet, key, value } = parseSheet(name);
-  let since = null;
+  let since2 = null;
   if (typeof flags.since === "string") {
     const ms = parseIso(flags.since);
     if (ms === null) throw usageError(`--since must be an ISO time (got ${flags.since})`, READ_USAGE);
-    since = new Date(ms).toISOString().replace(".000Z", "Z");
+    since2 = new Date(ms).toISOString().replace(".000Z", "Z");
   }
   const root = requireRoot();
   const peer = typeof flags.repo === "string" ? flags.repo : null;
@@ -14327,7 +15256,7 @@ function logRead(args) {
     if (typeof flags.branch === "string") throw usageError("--branch names another repo's log branch; use it with --repo", READ_USAGE);
     b = needBranch(root, "log read");
   }
-  const clauses = [...key ? [`${key}=${value}`] : [], ...since ? [`at>=${since}`] : [], ...filters];
+  const clauses = [...key ? [`${key}=${value}`] : [], ...since2 ? [`at>=${since2}`] : [], ...filters];
   let records = [];
   if (haveLocal(where, b) && git(where, ["cat-file", "-e", `refs/heads/${b}:.gitsheets/${sheet}.toml`]).code === 0) {
     const q = queryRecords(where, b, sheet, clauses);
@@ -14349,7 +15278,7 @@ function logRead(args) {
   });
   if (typeof flags["json-out"] === "string") writeJsonOut(flags["json-out"], shown);
   const out = {
-    count: `${shown.length} record${shown.length === 1 ? "" : "s"} in ${name}${since ? ` since ${since}` : ""}${peer ? ` \xB7 ${peer} ${b}` : ""}`
+    count: `${shown.length} record${shown.length === 1 ? "" : "s"} in ${name}${since2 ? ` since ${since2}` : ""}${peer ? ` \xB7 ${peer} ${b}` : ""}`
   };
   if (shown.length) out.records = shown.slice(-PREVIEW);
   if (shown.length > PREVIEW && typeof flags["json-out"] !== "string") {
@@ -14394,8 +15323,8 @@ var init_logbranch = __esm({
 });
 
 // src/opsbot-core/commands/migrate.ts
-import { copyFileSync as copyFileSync2, existsSync as existsSync24, mkdirSync as mkdirSync9, readdirSync as readdirSync10, readFileSync as readFileSync23, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync18 } from "node:fs";
-import { basename as basename10, dirname as dirname14, extname, join as join28 } from "node:path";
+import { copyFileSync as copyFileSync2, existsSync as existsSync26, mkdirSync as mkdirSync9, readdirSync as readdirSync10, readFileSync as readFileSync24, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync19 } from "node:fs";
+import { basename as basename10, dirname as dirname14, extname, join as join29 } from "node:path";
 function nameFor(path) {
   const stem = basename10(path).replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "");
   return (stem || "ledger").slice(0, 64);
@@ -14405,8 +15334,8 @@ function trackedFiles(root) {
   return r.code === 0 ? r.stdout.split("\0").filter(Boolean) : [];
 }
 function walkFiles(root, rel) {
-  const abs = join28(root, rel);
-  if (!existsSync24(abs)) return [];
+  const abs = join29(root, rel);
+  if (!existsSync26(abs)) return [];
   if (!statSync10(abs).isDirectory()) return [rel];
   const out = [];
   for (const e of readdirSync10(abs, { withFileTypes: true })) {
@@ -14485,12 +15414,12 @@ function inventory(root, raw, assigns) {
     if (seen.has(path)) return;
     seen.add(path);
     const a = assigns.get(path);
-    const exists = existsSync24(join28(root, path));
+    const exists = existsSync26(join29(root, path));
     if (a && !OLD_KIT_FILES.includes(path)) sources.push({ path, kind: a.kind, name: a.name ?? (a.kind === "ledger" || a.kind === "state" ? nameFor(path) : void 0), why, tracked: tracked.has(path), exists });
     else sources.push({ path, kind, ...name ? { name } : {}, why, tracked: tracked.has(path), exists });
   };
   const kitKind = { [OLD_CYCLE_LOG]: "cycles", [OLD_OUTAGES]: "outages", [OLD_SEEN]: "seen", [OLD_WATERMARK]: "watermark" };
-  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync24(join28(root, f))) add(f, kitKind[f], "the kit's log");
+  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync26(join29(root, f))) add(f, kitKind[f], "the kit's log");
   const posts = postLogs(raw);
   const byPath = new Map(Object.entries(posts).map(([ch, p]) => [p, ch]));
   const classify2 = (p, why) => {
@@ -14507,7 +15436,7 @@ function inventory(root, raw, assigns) {
     if (files.length === 0) absent.push(entry);
     for (const f of files) if (!OLD_KIT_FILES.includes(f)) classify2(f, `listed in ${OLD_PATHS_KEY}`);
   }
-  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync24(join28(root, p))) add(p, "posts", `the ${ch} post log`, ch);
+  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync26(join29(root, p))) add(p, "posts", `the ${ch} post log`, ch);
   const rd = runsDir(raw);
   for (const f of [.../* @__PURE__ */ new Set([...walkFiles(root, rd), ...[...tracked].filter((t) => t.startsWith(`${rd}/`))])].sort()) {
     if (f.endsWith(".md") && basename10(f) !== "README.md") add(f, "runs", "a routine run");
@@ -14516,7 +15445,7 @@ function inventory(root, raw, assigns) {
   const hooks = [...tracked].filter((f) => f.startsWith("opsbot.d/"));
   const hookText = hooks.map((h) => {
     try {
-      return [h, readFileSync23(join28(root, h), "utf8")];
+      return [h, readFileSync24(join29(root, h), "utf8")];
     } catch {
       return [h, ""];
     }
@@ -14578,7 +15507,7 @@ function build2(root, sources, branch, now) {
       count3(sheet === "ledgers" ? `ledgers/${String(rec.ledger)}` : sheet === "posts" ? `posts/${String(rec.channel)}` : sheet);
     };
     if (src.kind === "runs") {
-      const text = readFileSync23(join28(root, src.path), "utf8");
+      const text = readFileSync24(join29(root, src.path), "utf8");
       tally.lines = 1;
       const at0 = lineTimes(root, src.path, now)[0] ?? now;
       try {
@@ -14604,7 +15533,7 @@ function build2(root, sources, branch, now) {
       continue;
     }
     if (src.kind === "state") {
-      const text = readFileSync23(join28(root, src.path), "utf8");
+      const text = readFileSync24(join29(root, src.path), "utf8");
       tally.lines = 1;
       const times2 = lineTimes(root, src.path, now).sort();
       const at = times2[times2.length - 1] ?? now;
@@ -14679,7 +15608,7 @@ function build2(root, sources, branch, now) {
 function readLines2(root, path, keepEmpty = false) {
   let text;
   try {
-    text = readFileSync23(join28(root, path), "utf8");
+    text = readFileSync24(join29(root, path), "utf8");
   } catch {
     return [];
   }
@@ -14794,7 +15723,7 @@ function logMigrate(args) {
   }
   const headText = showHead(root, "opsbot.json");
   if (headText === null) throw new AxiError("opsbot.json is not committed in this checkout", "CANNOT_RUN");
-  const wt = existsSync24(join28(root, "opsbot.json")) ? readFileSync23(join28(root, "opsbot.json"), "utf8") : null;
+  const wt = existsSync26(join29(root, "opsbot.json")) ? readFileSync24(join29(root, "opsbot.json"), "utf8") : null;
   if (wt !== headText) {
     throw new AxiError("opsbot.json has changes that are not committed; the prepared commit is made from the one at HEAD", "CANNOT_RUN", ["Commit or discard the change to opsbot.json, then run log migrate again"]);
   }
@@ -14902,9 +15831,9 @@ function logMigrate(args) {
   const backup = gitPath(root, "opsbot-migrate");
   for (const s of ignored) {
     if (!s.exists) continue;
-    const dst = join28(backup, s.path);
+    const dst = join29(backup, s.path);
     mkdirSync9(dirname14(dst), { recursive: true });
-    copyFileSync2(join28(root, s.path), dst);
+    copyFileSync2(join29(root, s.path), dst);
   }
   const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim() || "main";
   const body = [
@@ -14926,7 +15855,7 @@ ${body}
 `;
   const prepared = prepare(root, { remove: removeTracked, untrack: ignored.filter((s) => s.tracked).map((s) => s.path), ignore: ignored.map((s) => s.path), settings, message });
   const prBody = gitPath(root, "opsbot-log-migrate.md");
-  writeFileSync18(prBody, `${body}
+  writeFileSync19(prBody, `${body}
 `);
   const discard = [...removeTracked, ...ignored.filter((s) => s.tracked).map((s) => s.path)];
   out.migrate = `done \xB7 ${lineCount2} lines from ${built.tallies.length} files on ${branch} at ${logTip.slice(0, 12)}: ${sheetLine} \xB7 prepared ${MIGRATE_BRANCH} at ${prepared.slice(0, 12)} \xB7 nothing changed on ${cur}`;
@@ -14942,7 +15871,7 @@ ${body}
     `${untrackedLeft.length ? 5 : 4}. Start the loop again: \`${cli} cycle begin\` writes to ${branch} from here on. Until step 3 it refuses to run.`,
     ...built.ledgers.size || built.states.size ? [`${untrackedLeft.length ? 6 : 5}. Change the hooks that wrote ${[...built.ledgers].map((n) => `ledger ${n}`).concat([...built.states].map((n) => `state ${n}`)).join(", ")} to \`${cli} log append <ledger>\` and \`${cli} log state set <name>\`, and delete any repo-sync hook of the bot's own: cycle begin fast-forwards the checkout itself`] : [`${untrackedLeft.length ? 6 : 5}. Delete any repo-sync hook of the bot's own: cycle begin fast-forwards the checkout itself`]
   ];
-  if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join28(backup, s.path)}`);
+  if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join29(backup, s.path)}`);
   return out;
 }
 var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj4, norm;
@@ -14973,8 +15902,8 @@ var init_migrate = __esm({
 });
 
 // src/opsbot-core/commands/simple.ts
-import { existsSync as existsSync25, readFileSync as readFileSync24 } from "node:fs";
-import { join as join29 } from "node:path";
+import { existsSync as existsSync27, readFileSync as readFileSync25 } from "node:fs";
+import { join as join30 } from "node:path";
 function nextDelayCommand(args) {
   parseArgs(args, {}, "next-delay");
   const root = requireRoot();
@@ -15110,8 +16039,8 @@ function settingsCommand(args) {
     text = showHead(root, SETTINGS_FILE);
     where = `${SETTINGS_FILE} at HEAD`;
   } else {
-    const p = join29(root, SETTINGS_FILE);
-    text = existsSync25(p) ? readFileSync24(p, "utf8") : null;
+    const p = join30(root, SETTINGS_FILE);
+    text = existsSync27(p) ? readFileSync25(p, "utf8") : null;
     where = SETTINGS_FILE;
   }
   if (text === null) {
@@ -15120,10 +16049,15 @@ function settingsCommand(args) {
     ]);
   }
   const { raw, problems } = parseSettingsText(text, where);
-  const claude = join29(root, ".claude", "settings.json");
-  if (raw && existsSync25(claude)) {
+  if (raw) {
+    const host = raw.host;
+    const known = new Set(hostWorktreesProblems(host));
+    for (const p of hostWorktreesProblems(host, root)) if (!known.has(p)) problems.push(p);
+  }
+  const claude = join30(root, ".claude", "settings.json");
+  if (raw && existsSync27(claude)) {
     try {
-      const cs = JSON.parse(readFileSync24(claude, "utf8"));
+      const cs = JSON.parse(readFileSync25(claude, "utf8"));
       const loop = raw.loop ?? {};
       if (cs && cs.autoMemoryEnabled !== void 0) {
         problems.push(`.claude/settings.json sets autoMemoryEnabled; auto memory is set by memory in opsbot.json, which start passes to Claude Code, so set it in one place`);
@@ -15207,6 +16141,7 @@ var init_simple = __esm({
     init_routines2();
     init_record();
     init_state();
+    init_treehouse();
     LOCK_USAGE = "lock status | lock release [--abandon]";
   }
 });
@@ -15265,6 +16200,7 @@ var init_cli2 = __esm({
     init_wake2();
     init_record2();
     init_worktrees2();
+    init_worktree();
     init_simple();
     CLI = cliInvocation();
     TOP_HELP = `usage: ${CLI} <command> [subcommand] [args] [flags]
@@ -15296,6 +16232,7 @@ env:   OPSBOT_ROOT (the bot's repo; default: the git top level of the working di
       routines: (a) => routinesCommand(a),
       wake: (a) => wakeCommand(a),
       record: (a) => recordCommand(a),
+      worktree: (a) => worktreeCommand(a),
       worktrees: (a) => worktreesCommand(a),
       // shadows the SDK's npm self-update: this CLI ships inside a skill
       update: () => {
