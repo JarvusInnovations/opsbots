@@ -179,9 +179,12 @@ describe("ask-check in a bot", () => {
     const repeat = transcript(b, prompt(LOOP), reply("Should I restart it?", "x"), prompt(LOOP), reply("Still idle. Should I restart it?", "y"));
     expect(hook(b, { session_id: "s", transcript_path: repeat }).out).toBe("");
     const recs = letThroughs(b);
-    expect(recs.map((r) => r.let_through)).toEqual(["stop_hook_active", "flagged the turn before"]);
-    expect(recs[1]!.sentences).toEqual(["Should I restart it?"]);
-    expect(recs[0]!.session_id).toBe("s");
+    // Two records written within the same millisecond come back in no fixed order: find each by its reason.
+    expect(recs.map((r) => r.let_through).sort()).toEqual(["flagged the turn before", "stop_hook_active"]);
+    const held = recs.find((r) => r.let_through === "stop_hook_active")!;
+    const repeated = recs.find((r) => r.let_through === "flagged the turn before")!;
+    expect(repeated.sentences).toEqual(["Should I restart it?"]);
+    expect(held.session_id).toBe("s");
     expect(git(b.root, "status", "--porcelain").trim()).toBe("");
   });
 

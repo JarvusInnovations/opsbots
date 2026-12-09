@@ -115,11 +115,18 @@ Commit the change.
 
 For Chat, `20-chat` above stands for the bot's own chat reader: name the script that already
 reads its Google Chat. A wake then runs that reader at once. `"spaces": "all"` covers every space,
-group chat and direct message the account is in, and a new direct message is picked up within
-ten minutes (its first message reaches the bot at the next check). Instead, you can list the
-space ids. A message wakes the bot when it is a direct message to the account or mentions it;
+group chat and direct message the account is in. When someone messages the bot for the first
+time, that opens a new direct message; the listener hears the account join it and wakes the bot
+within seconds (this asks for one more permission, to see the account's memberships; set
+`"new_space_events": false` to go without it, and a first message then wakes the bot within two
+minutes). Instead, you can list the space ids. A message wakes the bot when it is a direct message to the account or mentions it;
 other messages in a space do not, unless `wake_on_every_message` says so. If people type the
 bot's name instead of picking the mention, list the names in `mention_names`.
+
+To show people the bot heard them, as the Slack listener does, set `"receipt_emoji": "👀"` (a
+reaction as the message wakes the bot) and `"ack_emoji": "⚙️"` (a second one once the bot's check
+has read it). Give the emoji character itself. Either one asks for one more permission at sign-in,
+to add reactions; with neither set, the Chat permissions stay read-only.
 
 The readers (`10-gmail-inbox`, `11-gmail-sent`) never change a mailbox. By default they show a
 sender as a name and a domain and never a message's text (`"privacy": "full"` shows addresses and
@@ -165,8 +172,10 @@ It is the listeners' own, separate from any other tool's sign-in, even one the b
 already holds. All sources share the file by default, so sign in for every source you use at once
 (`--source both`, or a list such as `gmail,chat`); `login` refuses a sign-in that would drop
 another enabled source's permissions, and names the list to use. For Chat it asks to read
-messages and spaces: it reads a message's sender and mentions to decide whether to wake the bot,
-and writes neither.
+messages and spaces (and memberships, unless `new_space_events` is off): it reads a message's
+sender and mentions to decide whether to wake the bot, and writes neither. With a reaction set it
+also asks to add reactions, and nothing more. If you turn reactions or `new_space_events` on later,
+sign in again; `status --source chat` says when the saved permissions are short.
 
 ## 6. Start it
 
@@ -186,9 +195,11 @@ The listeners' logs are `journalctl --user -u opsbot-<bot>-monitor-30-gmail-push
 `…-35-meet-transcripts` and `…-32-chat-push`. When something fails for more than five minutes, the listener writes one
 `problem` line and the bot's check reports the `15-gmail-push` or `25-meet-transcripts` input as
 failed until it recovers, so a dead push never looks like a quiet inbox or a quiet calendar.
-For Chat, `status --source chat` shows one row per space: if Google refuses a space (a kind of
-direct message it does not allow, for example), that row and the `16-chat-push` input say so, and
-messages there reach the bot at its regular checks. A
+For Chat, `status --source chat` shows one row per space. Google refuses some spaces (seen for a
+direct message with a person in another organization); the listener then checks that space for
+new messages every 20 seconds instead, and the row says `polled`. That is not a fault. A space it
+can neither subscribe nor poll fails the row and the `16-chat-push` input, and messages there reach
+the bot at its regular checks. A
 `sign-in` problem is reported at once: run `login` again.
 
 No Meet event for a meeting? Check first that the bot's account organized it.

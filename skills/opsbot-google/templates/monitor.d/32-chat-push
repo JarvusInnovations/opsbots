@@ -7,7 +7,13 @@
 //      with spaces: "all", listed again every relist_minutes; or the spaces named) and ensures a
 //      subscription to new messages in each (finds its own by target and topic, then creates,
 //      reactivates or extends it): new or unhealthy spaces at each listing, every space every
-//      renew_hours, and again after any lifecycle event;
+//      renew_hours, and again after any lifecycle event. A space whose subscription Google
+//      refuses (403) is polled instead, every poll_seconds (at most max_polled spaces), for
+//      messages newer than the last it saw (name, time and sender only), and its subscription is
+//      retried every retry_refused_minutes. With spaces "all" and new_space_events, one more
+//      subscription, on the account's user resource, hears the account join a space: the space is
+//      subscribed at once and a `new-space` line wakes the bot, since the message that opened a
+//      DM came before any subscription. A DM found new at a listing wakes it the same way;
 //   2. per message event, looks the message up for its sender and mentions only (the text too,
 //      in memory, when mention_names are set) and decides: a direct message, a mention of
 //      user_id (or a mention name), or wake_on_every_message wakes the bot; anything else, and the
@@ -16,8 +22,12 @@
 //      {key: "gchat:<message name>", type: "message", reason: "dm"|"mention"|"space"|"unchecked",
 //       account, space, message, recorded_at}: never a word of the text, never the sender;
 //   4. then writes its state (temporary file, rename), then acknowledges the batch;
-//   5. then runs `$OPSBOT_CORE wake backstop`, detached, one at a time.
-// A failure is a problem by kind (sign-in, spaces, watch, lookup, payload, pull, write), raised
+//   5. then runs `$OPSBOT_CORE wake backstop`, detached, one at a time;
+//   6. with receipt_emoji set, reacts with it on a DM or a mention it woke for (never awaited by
+//      the wake); with ack_emoji set, reacts with that once `$OPSBOT_CORE log seen <key>` says the
+//      check that ran the bot's chat reader has seen the line's key (16-chat-push hands it over).
+// A failure is a problem by kind (sign-in, spaces, watch, members, lookup, payload, poll,
+// reaction, pull, write), raised
 // once in the wake file after problem_after_minutes (sign-in at once) and kept in the state file
 // until a success. The logic is the skill's scripts/google-push.mjs (OPSBOT_GOOGLE_PUSH names
 // another copy). No model is called here, and no message is read for the bot: the wake runs the

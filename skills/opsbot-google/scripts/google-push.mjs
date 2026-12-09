@@ -23,13 +23,18 @@
 // transcript entries, and nothing here asks for them. Never a Chat message's text or sender: the
 // Chat grant (chat.messages.readonly) can read messages, and the listener asks Google only for a
 // message's sender and mentions (and its text, in memory, when mention_names are set) to decide
-// whether it wakes the bot; the line names the message, never what it says or who sent it.
+// whether it wakes the bot; the line names the message, never what it says or who sent it. A
+// space polled because Google refused its subscription is read for each new message's name, time
+// and sender (and mentions outside a DM), never its text. The Chat grant's one write is optional:
+// with receipt_emoji or ack_emoji set it adds chat.messages.reactions.create, which can add a
+// reaction and nothing else.
 //
 // Test-only environment (never set on a running bot): OPSBOT_GOOGLE_AUTH_URL, OPSBOT_GOOGLE_TOKEN_URL,
 // OPSBOT_GOOGLE_GMAIL_URL, OPSBOT_GOOGLE_PUBSUB_URL, OPSBOT_GOOGLE_EVENTS_URL,
 // OPSBOT_GOOGLE_MEET_URL and OPSBOT_GOOGLE_CHAT_URL point the endpoints at a stand-in; OPSBOT_GOOGLE_BACKOFF_MS (5000) is the
 // first retry delay (doubling to 60 times it); OPSBOT_GOOGLE_SIGNIN_RETRY_MS (1 800 000) the wait
-// between tries while the sign-in problem stands.
+// between tries while the sign-in problem stands; OPSBOT_GOOGLE_ACK_TICK_MS (2000) how often the
+// Chat listener asks the core whether a key waiting for its ack is seen.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
@@ -67,6 +72,21 @@ export const SCOPES = {
   // chat.spaces.readonly lists the account's spaces and reads a named space's type.
   chat: [`${G}chat.messages.readonly`, `${G}chat.spaces.readonly`, `${G}pubsub`],
 };
+/**
+ * The Chat grant's two optional scopes, each asked for only when its setting is on, and never
+ * needed to listen: a token without them still pulls, looks up and wakes. chat.memberships.readonly
+ * is the scope Workspace Events requires for the membership event (new_space_events);
+ * chat.messages.reactions.create is the narrowest scope spaces.messages.reactions.create takes
+ * (receipt_emoji, ack_emoji): it can add a reaction and nothing else.
+ */
+export const CHAT_MEMBERSHIPS_SCOPE = `${G}chat.memberships.readonly`;
+export const CHAT_REACTIONS_SCOPE = `${G}chat.messages.reactions.create`;
+/** What a sign-in for `source` asks for, given the settings: the base grant and, for Chat, the optional scopes its settings turn on. */
+export function scopesFor(source, cfg) {
+  if (source !== "chat") return SCOPES[source];
+  const s = chatSettings(cfg);
+  return [...SCOPES.chat, ...(s.newSpaceEvents ? [CHAT_MEMBERSHIPS_SCOPE] : []), ...(s.reactions ? [CHAT_REACTIONS_SCOPE] : [])];
+}
 /** The sources this build can run. */
 export const SOURCES = ["gmail", "meet", "chat"];
 const short = (s) => s.replace(G, "");
@@ -195,6 +215,17 @@ export function chatSettings(cfg) {
     return false;
   };
   const maxSpaces = raw.max_spaces === undefined ? 100 : Number.isInteger(raw.max_spaces) && raw.max_spaces > 0 ? raw.max_spaces : (bad.push(`max_spaces ${JSON.stringify(raw.max_spaces)} is not a whole number above 0`), 100);
+  const maxPolled = raw.max_polled === undefined ? 5 : Number.isInteger(raw.max_polled) && raw.max_polled >= 0 ? raw.max_polled : (bad.push(`max_polled ${JSON.stringify(raw.max_polled)} is not a whole number, 0 or more`), 5);
+  const emoji = (k) => {
+    if (raw[k] === undefined || raw[k] === null || raw[k] === "") return "";
+    if (typeof raw[k] === "string" && raw[k].trim() && raw[k].trim().length <= 32 && !/[A-Za-z0-9_:\s]/.test(raw[k].trim())) return raw[k].trim();
+    bad.push(`${k} ${JSON.stringify(raw[k])} is not a Unicode emoji (Chat takes the character itself, such as "\u{1F440}", not a name)`);
+    return "";
+  };
+  const pollS = num("poll_seconds", 20);
+  if (raw.poll_seconds !== undefined && pollS === 0) bad.push("poll_seconds 0 would poll without a pause");
+  const receiptEmoji = emoji("receipt_emoji");
+  const ackEmoji = emoji("ack_emoji");
   return {
     ...s,
     missing,
@@ -207,7 +238,15 @@ export function chatSettings(cfg) {
     wakeOnEvery: every,
     maxSpaces,
     renewMs: num("renew_hours", 6) * 3_600_000,
-    relistMs: num("relist_minutes", 10) * 60_000,
+    relistMs: num("relist_minutes", 2) * 60_000,
+    newSpaceEvents: spaces === "all" && (raw.new_space_events === undefined ? true : bool("new_space_events")),
+    pollMs: pollS * 1000,
+    maxPolled,
+    retryRefusedMs: num("retry_refused_minutes", 60) * 60_000,
+    receiptEmoji,
+    ackEmoji,
+    reactions: !!(receiptEmoji || ackEmoji),
+    ackTimeoutMs: num("ack_timeout_minutes", 30) * 60_000,
     bad,
   };
 }
@@ -285,9 +324,13 @@ export async function call(method, url, token, body, timeoutMs = 60_000) {
   let j = {};
   try { j = text ? JSON.parse(text) : {}; } catch { j = {}; }
   const status = j && j.error && typeof j.error === "object" && typeof j.error.status === "string" ? ` ${j.error.status}` : "";
+  // the error's reason codes (ErrorInfo.reason, such as TARGET_RESOURCE_ACCESS_DENIED): codes, never
+  // the error's message, which can quote a resource
+  const reasons = j && j.error && Array.isArray(j.error.details) ? j.error.details.map((d) => d && d.reason).filter((x) => typeof x === "string" && /^[A-Z0-9_]+$/.test(x)) : [];
+  const why = reasons.length ? ` (${reasons.join(", ")})` : "";
   if (r.status === 401) throw signIn(`HTTP 401${status}: the grant was refused`);
   if (r.status === 403 && /scope/i.test(text)) throw signIn(`HTTP 403${status}: the grant lacks a scope`);
-  if (!r.ok) throw new GoogleError("http", `HTTP ${r.status}${status}`, r.status);
+  if (!r.ok) { const e = new GoogleError("http", `HTTP ${r.status}${status}${why}`, r.status); e.reasons = reasons; throw e; }
   return j;
 }
 
@@ -305,6 +348,11 @@ export function readToken(file, scopes) {
   const lack = scopes.filter((s) => !have.includes(s));
   if (lack.length) throw signIn(`the grant lacks ${lack.map(short).join(", ")}`);
   return t;
+}
+
+/** The scopes the token file holds, or [] when it cannot be read. Reads only. */
+export function tokenScopes(file) {
+  try { return String(JSON.parse(readFileSync(file, "utf8")).scope || "").split(/\s+/).filter(Boolean); } catch { return []; }
 }
 
 /**
@@ -438,9 +486,18 @@ async function operationResult(token, op) {
  * {action, subscription: {name, state, expire_time}, others}.
  */
 export async function meetEnsure(token, s) {
+  return ensureUserSubscription(token, s.topic, meetTarget(s.userId), TRANSCRIPT_EVENT);
+}
+
+/**
+ * One subscription for one event type on a user target, delivering to `topic`: found by event
+ * type and target, then by endpoint; created, reactivated or extended as meetEnsure says. The Meet
+ * transcript subscription and the Chat membership subscription both use it.
+ */
+async function ensureUserSubscription(token, topic, target, eventType) {
   const ev = endpoints().events;
-  const target = meetTarget(s.userId);
-  const filter = `event_types:"${TRANSCRIPT_EVENT}" AND target_resource="${target}"`;
+  const s = { topic };
+  const filter = `event_types:"${eventType}" AND target_resource="${target}"`;
   let found = null;
   let others = 0;
   let page = "";
@@ -461,7 +518,7 @@ export async function meetEnsure(token, s) {
     action = "created";
     sub = await operationResult(token, await call("POST", `${ev}/v1/subscriptions`, token, {
       targetResource: target,
-      eventTypes: [TRANSCRIPT_EVENT],
+      eventTypes: [eventType],
       notificationEndpoint: { pubsubTopic: s.topic },
       payloadOptions: { includeResource: false },
     }));
@@ -512,6 +569,21 @@ export const CHAT_UPDATED = "google.workspace.chat.message.v1.updated";
 const CHAT_MESSAGE_EVENT = /^google\.workspace\.chat\.message\.v1\.(created|updated|batchCreated|batchUpdated)$/;
 const MESSAGE_NAME = /^spaces\/[A-Za-z0-9_-]+\/messages\/[A-Za-z0-9_.-]+$/;
 export const chatTarget = (space) => `//chat.googleapis.com/${space}`;
+/** The membership event, on the account's user resource: the account became a member of a space. */
+export const CHAT_MEMBERSHIP_CREATED = "google.workspace.chat.membership.v1.created";
+const CHAT_MEMBERSHIP_EVENT = /^google\.workspace\.chat\.membership\.v1\.(created|batchCreated)$/;
+const MEMBER_NAME = /^spaces\/[A-Za-z0-9_-]+\/members\/[A-Za-z0-9_-]+$/;
+export const chatMembersTarget = (userId) => `//cloudidentity.googleapis.com/users/${String(userId).replace(/^users\//, "")}`;
+/** The one subscription that hears the account join a space (a first direct message, or being added). */
+export const chatMembersEnsure = (token, s) => ensureUserSubscription(token, s.topic, chatMembersTarget(s.userId), CHAT_MEMBERSHIP_CREATED);
+/**
+ * Whether a space's messages wake the bot without a mention: a direct message, a group chat under
+ * group_chat_is_dm, or a space wake_on_every_message covers. A new such space wakes the bot at once
+ * (its first message came before any subscription could). Pure.
+ */
+export const wakesUnmentioned = (type, space, s) => type === "DIRECT_MESSAGE" || (type === "GROUP_CHAT" && s.groupChatIsDm) || s.wakeOnEvery === true || (Array.isArray(s.wakeOnEvery) && s.wakeOnEvery.includes(space));
+/** A refusal that polling stands in for: Google denies the subscription on this target (403), while the account can read the space. */
+const refused = (e) => e && e.kind !== "sign-in" && e.status === 403;
 const chatEventTypes = (s) => (s.includeEdits ? [CHAT_CREATED, CHAT_UPDATED] : [CHAT_CREATED]);
 /**
  * The fields the listener asks for when it looks a message up (the `fields` system parameter):
@@ -607,7 +679,8 @@ export async function chatEnsure(token, s, spaces) {
       result[sp.name] = { action, subscription: { name: typeof sub.name === "string" ? sub.name : found ? found.name : null, state: sub.state || (found && found.state) || null, expire_time: sub.expireTime || (found && found.expireTime) || null } };
     } catch (e) {
       if (e.kind === "sign-in") throw e;
-      result[sp.name] = { action: "failed", error: e.message, subscription: found ? { name: found.name, state: found.state || null, expire_time: found.expireTime || null } : null };
+      if (refused(e)) result[sp.name] = { action: "refused", error: e.message };
+      else result[sp.name] = { action: "failed", error: e.message, subscription: found ? { name: found.name, state: found.state || null, expire_time: found.expireTime || null } : null };
     }
   }
   return { spaces: result, others };
@@ -633,6 +706,13 @@ export function decodeChatEvent(m) {
     const names = list.map((x) => x && x.name).filter((n) => MESSAGE_NAME.test(String(n)));
     if (!names.length) return { type: "undecodable", ceType: type };
     return { type: "messages", event: cm[1].replace(/^batch/, "").toLowerCase(), messages: names, id: String(a["ce-id"] || msg.messageId || ""), subscription };
+  }
+  const mm = CHAT_MEMBERSHIP_EVENT.exec(type);
+  if (mm) {
+    const list = Array.isArray(d.memberships) ? d.memberships.map((x) => x && (x.membership || x)) : [d.membership];
+    const names = list.map((x) => x && x.name).filter((n) => MEMBER_NAME.test(String(n)));
+    if (!names.length) return { type: "undecodable", ceType: type };
+    return { type: "memberships", memberships: names, id: String(a["ce-id"] || msg.messageId || "") };
   }
   const lm = LIFECYCLE.exec(type);
   if (lm) {
@@ -748,13 +828,14 @@ function makeRecord({ source, s, log }) {
     try { writePrivate(s.stateFile, JSON.stringify(state, null, 2) + "\n"); rec.clear("write"); return true; }
     catch (e) { rec.fail("write", `state file: ${e.code || "error"}`); return false; }
   };
-  rec.fail = (kind, detail) => {
+  /** `atOnce`: raise now, whatever the kind (a missing optional scope, reactions failing in a row). */
+  rec.fail = (kind, detail, { atOnce = false } = {}) => {
     const now = Date.now();
     const box = store(kind);
     const p = box[kind] || (box[kind] = { since: iso(now), raised: false });
     p.detail = detail;
     p.last = iso(now);
-    if (!p.raised && (AT_ONCE.has(kind) || now - Date.parse(p.since) >= s.problemAfterMs)) {
+    if (!p.raised && (atOnce || AT_ONCE.has(kind) || now - Date.parse(p.since) >= s.problemAfterMs)) {
       try {
         wake({ key: `${source}:problem:${kind}:${p.since}`, type: "problem", kind, recorded_at: iso(now) });
         p.raised = true;
@@ -985,48 +1066,111 @@ export async function runMeet({ cfg, root, log = logger }) {
 
 /**
  * Bring state.spaces in line with a listing and an ensure: each wanted space keeps its type and
- * its subscription (or the error that kept it from one). Spaces no longer wanted are dropped.
- * Returns the spaces that failed.
+ * its subscription, or is polled (Google refused its subscription), or keeps the error that kept
+ * it from either. Spaces no longer wanted are dropped. At most max_polled spaces are polled, the
+ * longest-polled first; one past the cap is an error. Returns the spaces that failed.
  */
-function recordChatSpaces(state, listed, ensured, now = iso()) {
+function recordChatSpaces(state, listed, ensured, s, now = iso()) {
   const prev = state.spaces && typeof state.spaces === "object" ? state.spaces : {};
   const next = {};
-  const failed = [];
   for (const sp of listed) {
     const old = prev[sp.name] || {};
     const r = ensured[sp.name];
     const entry = { type: sp.type || old.type || null };
-    if (r) {
+    if (r && r.action === "refused") {
+      entry.polled = old.polled ? { ...old.polled, reason: r.error, retried_at: now } : { since: now, reason: r.error, retried_at: now };
+    } else if (r) {
       if (r.subscription) entry.subscription = { ...r.subscription, ...(r.action !== "failed" ? { renewed_at: now } : { renewed_at: old.subscription && old.subscription.renewed_at }) };
-      if (r.error) { entry.error = r.error; failed.push([sp.name, r.error]); }
-    } else if (old.subscription) entry.subscription = old.subscription;
-    if (!r && old.error) entry.error = old.error;
+      if (r.error) entry.error = r.error;
+    } else {
+      if (old.subscription) entry.subscription = old.subscription;
+      if (old.error) entry.error = old.error;
+      if (old.polled) entry.polled = old.polled;
+    }
     next[sp.name] = entry;
   }
+  const polled = Object.entries(next).filter(([, e]) => e.polled).sort((x, y) => String(x[1].polled.since).localeCompare(String(y[1].polled.since)));
+  for (const [, e] of polled.slice(s.maxPolled)) {
+    e.error = `Google refused its subscription (${e.polled.reason}), and it is past max_polled (${s.maxPolled}): neither pushed nor polled`;
+    delete e.polled;
+  }
   state.spaces = next;
-  return failed;
+  return Object.entries(next).filter(([, e]) => e.error).map(([name, e]) => [name, e.error]);
 }
 
 const chatSubOk = (sub, now = Date.now()) => !!(sub && sub.name && (!sub.state || sub.state === "ACTIVE") && Date.parse(sub.expire_time) > now);
 
+/** The reasons a line may carry a receipt and an ack: a message for the bot, pushed or polled. */
+const REACTED = new Set(["dm", "mention", "dm-polled", "mention-polled"]);
+/** The fields a poll asks for: who sent each message and when; the mentions too where a mention is needed. Never the text. */
+export const chatPollFields = (type) => `messages(name,createTime,sender(name,type)${type === "DIRECT_MESSAGE" ? "" : ",annotations(type,userMention)"}),nextPageToken`;
+
+/**
+ * The reactions, when receipt_emoji or ack_emoji is set: one spaces.messages.reactions.create
+ * each, with the Unicode emoji. Never awaited by the wake. A grant without
+ * chat.messages.reactions.create is the `reaction` problem at once (no call is made); a failure
+ * is logged with the message's name and the status only, and three in a row raise the problem.
+ * A 409 (already there) is a success.
+ */
+function makeReactor({ s, rec, log, fix }) {
+  let inRow = 0;
+  return async function react(message, emoji, what) {
+    if (!tokenScopes(s.tokenFile).includes(CHAT_REACTIONS_SCOPE)) {
+      rec.fail("reaction", `the grant lacks ${short(CHAT_REACTIONS_SCOPE)}, so no reaction lands (${fix})`, { atOnce: true });
+      return false;
+    }
+    try {
+      const t = await accessToken(s.tokenFile, SCOPES.chat);
+      await call("POST", `${endpoints().chat}/v1/${message}/reactions`, t, { emoji: { unicode: emoji } }, 30_000);
+    } catch (e) {
+      if (e.status !== 409) {
+        inRow++;
+        log("!", `${what} reaction on ${message} failed: ${e.message}`);
+        if (inRow >= 3) rec.fail("reaction", `${inRow} reactions failed in a row; the last: ${e.message}${e.kind === "sign-in" ? ` (${fix})` : ""}`, { atOnce: true });
+        return false;
+      }
+    }
+    inRow = 0;
+    rec.clear("reaction");
+    return true;
+  };
+}
+
+/** The core's `log seen <key>`: exit 0 seen; anything else, an error included, is not yet. */
+const isSeen = (core, root, key) => new Promise((done) => {
+  try {
+    const child = spawn(core, ["log", "seen", key], { cwd: root, env: { ...process.env, OPSBOT_ROOT: root }, stdio: "ignore" });
+    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 60_000);
+    child.on("error", () => { clearTimeout(timer); done(false); });
+    child.on("close", (code) => { clearTimeout(timer); done(code === 0); });
+  } catch { done(false); }
+});
+
 /**
  * The listener. Lists the spaces (at start, every relist_minutes) and ensures one Workspace
  * Events subscription per space: new spaces and ones without a healthy subscription at each
- * listing, every space every renew_hours, and again after a lifecycle event. Pulls; per message
- * event looks the message up (sender, mentions; the text only with mention_names, in memory)
- * and writes one line when it is for the bot: {key: "gchat:<message name>", type: "message",
- * reason, account, space, message, recorded_at}. Never a sender, a word of the text or a name.
- * Then the state, then the acknowledgement, then the backstop.
+ * listing, every space every renew_hours, and again after a lifecycle event. A space whose
+ * subscription Google refuses (403) is polled every poll_seconds instead, and its subscription
+ * retried every retry_refused_minutes. With spaces "all" and new_space_events, one more
+ * subscription, on the account's user resource, hears it join a space. Pulls; per message event
+ * looks the message up (sender, mentions; the text only with mention_names, in memory) and writes
+ * one line when it is for the bot: {key: "gchat:<message name>", type: "message", reason,
+ * account, space, message, recorded_at}. Never a sender, a word of the text or a name. Then the
+ * state, then the acknowledgement, then the backstop, then (when set) the receipt reaction.
  */
 export async function runChat({ cfg, root, log = logger }) {
   const s = chatSettings(cfg);
   await startGate(s, "Chat");
   const scopes = SCOPES.chat;
-  const backstop = makeBackstop({ core: coreOf(root), root, graceS: s.graceS, log });
+  const core = coreOf(root);
+  const backstop = makeBackstop({ core, root, graceS: s.graceS, log });
   const account = s.account;
   const rec = makeRecord({ source: "chat", s, log });
   const state = rec.state;
-  log(`chat push for ${cfg.name}: ${account} (${s.userId}) in ${s.spaces === "all" ? "every space it is a member of" : `${s.spaces.length} space(s)`} to ${s.topic}, pulled from ${s.subscription}; wake file ${s.wakeFile}`);
+  const fix = loginFix("chat", cfg);
+  const react = makeReactor({ s, rec, log, fix });
+  log(`chat push for ${cfg.name}: ${account} (${s.userId}) in ${s.spaces === "all" ? "every space it is a member of" : `${s.spaces.length} space(s)`} to ${s.topic}, pulled from ${s.subscription}; wake file ${s.wakeFile}${s.newSpaceEvents ? "; new spaces heard as they are joined" : ""}${s.reactions ? `; reactions: receipt ${s.receiptEmoji || "off"}, ack ${s.ackEmoji || "off"}` : ""}`);
+  if (s.reactions && !tokenScopes(s.tokenFile).includes(CHAT_REACTIONS_SCOPE)) rec.fail("reaction", `receipt_emoji or ack_emoji is set, but the grant lacks ${short(CHAT_REACTIONS_SCOPE)}, so no reaction lands (${fix})`, { atOnce: true });
 
   const token = (kind) => op(kind, () => accessToken(s.tokenFile, scopes));
   let ensureNow = true; // at start: every space
@@ -1037,28 +1181,68 @@ export async function runChat({ cfg, root, log = logger }) {
     if (now - Date.parse(state.renewed_at) >= s.renewMs) { renewAll = true; return true; }
     return now - Date.parse(state.listed_at) >= s.relistMs;
   };
+  const retryDue = (e) => Date.now() - Date.parse(e.polled.retried_at || e.polled.since) >= s.retryRefusedMs;
+
+  /** One line for a space that is new to the bot, so the message that opened it is read now. */
+  const newSpaceLine = (space) => ({ key: `gchat:new-space:${space}`, type: "space", reason: "new-space", account, space, recorded_at: iso() });
+
+  /** The membership subscription: kept beside the spaces; its own failures are the `members` problem. */
+  async function ensureMembers(t) {
+    if (!s.newSpaceEvents) { delete state.members; return; }
+    if (!tokenScopes(s.tokenFile).includes(CHAT_MEMBERSHIPS_SCOPE)) {
+      const detail = `the grant lacks ${short(CHAT_MEMBERSHIPS_SCOPE)}, so a new space is heard only at the next listing (${fix})`;
+      state.members = { error: detail };
+      rec.fail("members", detail, { atOnce: true });
+      return;
+    }
+    try {
+      const r = await chatMembersEnsure(t, s);
+      state.members = { ...r.subscription, renewed_at: iso() };
+      rec.clear("members");
+      if (r.action !== "extended") log(`new-space subscription ${r.action}: ${r.subscription.name || "unnamed"} ${r.subscription.state || ""}`);
+    } catch (e) {
+      if (e.kind === "sign-in") throw e;
+      state.members = { ...(state.members && state.members.name ? state.members : {}), error: e.message };
+      rec.fail("members", `the new-space subscription on ${chatMembersTarget(s.userId)}: ${e.message}`);
+    }
+  }
+
   async function renew() {
     const t = await token("spaces");
+    const before = state.listed_at && state.spaces && typeof state.spaces === "object" ? new Set(Object.keys(state.spaces)) : null;
     const listing = await op("spaces", () => chatSpaces(t, s, state.spaces || {}));
     state.listed_at = iso();
     state.over = listing.over;
     if (listing.over) rec.fail("spaces", `${listing.over} space(s) past max_spaces (${s.maxSpaces}) have no subscription`);
     else rec.clear("spaces");
     const known = state.spaces || {};
-    const todo = renewAll ? listing.spaces : listing.spaces.filter((sp) => !known[sp.name] || known[sp.name].error || !chatSubOk(known[sp.name].subscription));
+    const todo = listing.spaces.filter((sp) => {
+      const e = known[sp.name];
+      if (!e) return true;
+      if (e.polled) return retryDue(e); // retried slowly, never at every listing
+      return renewAll || e.error || !chatSubOk(e.subscription);
+    });
     let ensured = { spaces: {}, others: 0 };
     if (todo.length) ensured = await op("watch", () => chatEnsure(t, s, todo));
-    const failed = recordChatSpaces(state, listing.spaces, ensured.spaces);
+    const failed = recordChatSpaces(state, listing.spaces, ensured.spaces, s);
+    if (renewAll || !state.members || state.members.error || !chatSubOk(state.members)) await ensureMembers(t);
     if (renewAll) state.renewed_at = iso();
     ensureNow = false;
     renewAll = false;
+    // the floor: a direct message opened since the last listing wakes the bot once, since the
+    // message that opened it came before its subscription and will never be pushed
+    const lines = [];
+    if (before && s.spaces === "all") for (const sp of listing.spaces) if (!before.has(sp.name) && wakesUnmentioned(sp.type, sp.name, s)) lines.push(newSpaceLine(sp.name));
+    for (const l of lines) rec.wakeOrFail(l);
     rec.save();
-    if (failed.length) rec.fail("watch", `${failed.length} space(s) without a subscription; the first, ${failed[0][0]}: ${failed[0][1]}`);
+    if (failed.length) rec.fail("watch", `${failed.length} space(s) neither pushed nor polled; the first, ${failed[0][0]}: ${failed[0][1]}`);
     else rec.clear("watch");
     rec.clear("sign-in");
     const counts = {};
-    for (const r of Object.values(ensured.spaces)) counts[r.action] = (counts[r.action] || 0) + 1;
+    for (const r of Object.values(ensured.spaces)) counts[r.action === "refused" ? "polled" : r.action] = (counts[r.action === "refused" ? "polled" : r.action] || 0) + 1;
+    for (const [name, r] of Object.entries(ensured.spaces)) if (r.action === "refused" && !(known[name] && known[name].polled)) log(`${name}: Google refused its subscription (${r.error}); polled every ${s.pollMs / 1000} s, retried every ${s.retryRefusedMs / 60000} min`);
     log(`spaces: ${listing.spaces.length} listed; ${Object.entries(counts).map(([a, n]) => `${n} ${a}`).join(", ") || "none to ensure"}${ensured.others ? ` (${ensured.others} other subscription(s), not ours, left alone)` : ""}`);
+    for (const l of lines) { log(`recorded new-space ${l.key} (listing)`); backstop.add(l.key, "chat"); }
   }
 
   /** A space's type: from the listing, else read once (chat.spaces.readonly) and kept. */
@@ -1068,6 +1252,24 @@ export async function runChat({ cfg, root, log = logger }) {
     const sp = await op("lookup", () => call("GET", `${endpoints().chat}/v1/${space}`, t));
     e.type = typeof sp.spaceType === "string" ? sp.spaceType : null;
     return e.type;
+  }
+
+  /**
+   * The account joined a space (the membership event): read its type, subscribe it now (or poll
+   * it, when refused), and wake: the message that opened a direct message came before any
+   * subscription. A failure to subscribe still wakes, and is kept on the space.
+   */
+  async function joined(t, space) {
+    let type = null;
+    try { const sp = await call("GET", `${endpoints().chat}/v1/${space}`, t); type = typeof sp.spaceType === "string" ? sp.spaceType : null; }
+    catch (e) { if (e.kind === "sign-in") throw e; log("!", `new space ${space}: its type could not be read: ${e.message}`); }
+    let r;
+    try { r = (await chatEnsure(t, s, [{ name: space, type }])).spaces[space]; }
+    catch (e) { if (e.kind === "sign-in") throw e; r = { action: "failed", error: e.message }; }
+    const listed = [...Object.entries(state.spaces || {}).map(([name, e]) => ({ name, type: e.type })), { name: space, type }];
+    const failed = recordChatSpaces(state, listed, { [space]: r }, s);
+    if (failed.some(([n]) => n === space)) rec.fail("watch", `${space}: ${r.error}`);
+    log(`new space ${space} (${type || "type unknown"}): subscription ${r.action === "refused" ? `refused (${r.error}); polled` : r.action}`);
   }
 
   async function handle(t, msgs) {
@@ -1095,14 +1297,25 @@ export async function runChat({ cfg, root, log = logger }) {
           const key = e.event === "updated" ? `gchat:${name}:edit:${e.id}` : `gchat:${name}`;
           lines.push({ key, type: "message", reason, account, space, message: name, recorded_at: iso() });
         }
+      } else if (e.type === "memberships") {
+        rec.clear("payload");
+        for (const name of e.memberships) {
+          const [, sid, , member] = name.split("/");
+          const space = `spaces/${sid}`;
+          if (`users/${member}` !== s.userId) { log("a membership event about another member, not recorded"); continue; }
+          if (s.spaces !== "all" || (state.spaces && state.spaces[space])) continue; // not wanted, or already known
+          await joined(t, space);
+          lines.push(newSpaceLine(space));
+        }
       } else if (e.type === "undecodable") {
         // the event did not name its message: wake rather than drop it, and say so
         lines.push({ key: `gchat:unchecked:${String(m.message && m.message.messageId || m.ackId)}`, type: "message", reason: "unchecked", account, recorded_at: iso() });
-        rec.fail("payload", `a ${e.ceType} event named no message`);
+        rec.fail("payload", `a ${e.ceType} event named no ${/membership/.test(e.ceType) ? "membership" : "message"}`);
       } else if (e.type === "lifecycle") {
         for (const [, entry] of Object.entries(state.spaces || {})) {
           if (entry.subscription && entry.subscription.name === e.subscription) entry.subscription.state = e.event === "expired" ? "EXPIRED" : e.event === "suspended" ? "SUSPENDED" : entry.subscription.state;
         }
+        if (state.members && state.members.name === e.subscription && e.event !== "expirationReminder") state.members.state = e.event === "expired" ? "EXPIRED" : "SUSPENDED";
         log(`subscription ${e.subscription || "unnamed"} ${e.event}${e.reason ? `: ${e.reason}` : ""}`);
         ensureNow = true; // a reminder, a suspension or an expiry: ensure every space again
         renewAll = true;
@@ -1115,10 +1328,115 @@ export async function runChat({ cfg, root, log = logger }) {
     if (ackIds.length) await op("pull", () => acknowledge(t, s.subscription, ackIds));
     rec.clear("lookup");
     for (const l of lines) { log(`recorded ${l.reason} ${l.key}`); backstop.add(l.key, "chat"); }
+    afterWake(lines);
     if (quiet) log(`${quiet} message(s) not for the bot`);
   }
 
-  await pullLoop({ s, rec, token, due, renew, handle, signinFix: loginFix("chat", cfg), log });
+  /** After a wake is recorded: the receipt now (never awaited), and the ack queued until the key is seen. */
+  function afterWake(lines) {
+    let queued = false;
+    for (const l of lines) {
+      if (!REACTED.has(l.reason) || !l.message) continue;
+      if (s.receiptEmoji) react(l.message, s.receiptEmoji, "receipt").catch(() => {});
+      if (s.ackEmoji) {
+        if (!state.acks || typeof state.acks !== "object") state.acks = {};
+        if (!state.acks[l.key]) { state.acks[l.key] = { message: l.message, until: iso(Date.now() + s.ackTimeoutMs) }; queued = true; }
+      }
+    }
+    if (queued) rec.save();
+  }
+
+  // ---- the ack: once the core says the line's key is seen (16-chat-push hands it to the check
+  // that runs the bot's reader), react ack_emoji, once. The queue is in the state file, so a
+  // restart keeps it.
+  const ACK_TICK = envMs("OPSBOT_GOOGLE_ACK_TICK_MS", 2000);
+  async function ackLoop() {
+    for (;;) {
+      await sleep(ACK_TICK);
+      for (const [key, a] of Object.entries(state.acks || {})) {
+        if (!a || Date.parse(a.until) < Date.now()) { delete state.acks[key]; rec.save(); log("!", "never seen within the timeout:", key); continue; }
+        if (!(await isSeen(core, root, key))) continue;
+        delete state.acks[key]; // once: taken off before the call, so a failed reaction is not retried
+        rec.save();
+        await react(a.message, s.ackEmoji, "ack");
+        log("read:", key);
+      }
+    }
+  }
+
+  // ---- the poll, for spaces whose subscription Google refused: messages newer than the last
+  // seen, with their sender (and mentions outside a DM), never their text
+  async function pollOnce() {
+    const polled = Object.entries(state.spaces || {}).filter(([, e]) => e && e.polled);
+    if (!polled.length) return;
+    let t;
+    try { t = await accessToken(s.tokenFile, scopes); } catch (e) { if (e.kind !== "sign-in") rec.fail("poll", `token: ${e.message}`); return; }
+    const lines = [];
+    let bad = null;
+    for (const [space, e] of polled) {
+      const p = e.polled;
+      const cursor = p.cursor || p.since;
+      const q = new URLSearchParams({ pageSize: "25", filter: `createTime > "${cursor}"`, fields: chatPollFields(e.type) });
+      let j;
+      try { j = await call("GET", `${endpoints().chat}/v1/${space}/messages?${q}`, t, undefined, 30_000); }
+      catch (err) { bad = `${space}: ${err.message}`; continue; }
+      let newest = cursor;
+      for (const m of Array.isArray(j.messages) ? j.messages : []) {
+        if (!m || typeof m.name !== "string" || !MESSAGE_NAME.test(m.name)) continue;
+        if (typeof m.createTime === "string" && m.createTime > newest) newest = m.createTime;
+        const reason = chatWakeReason(m, e.type, { ...s, mentionNames: [] });
+        if (!reason) continue;
+        lines.push({ key: `gchat:${m.name}`, type: "message", reason: reason === "unchecked" ? "unchecked" : `${reason}-polled`, account, space, message: m.name, recorded_at: iso() });
+      }
+      p.cursor = newest;
+      p.last_poll = iso();
+    }
+    for (const l of lines) if (!rec.wakeOrFail(l)) return;
+    if (!rec.save()) return;
+    if (bad) rec.fail("poll", bad); else rec.clear("poll");
+    for (const l of lines) { log(`recorded ${l.reason} ${l.key}`); backstop.add(l.key, "chat"); }
+    afterWake(lines);
+  }
+  async function pollLoop() {
+    for (;;) {
+      await sleep(s.pollMs);
+      try { await pollOnce(); } catch (e) { rec.fail("poll", e.message || String(e)); }
+    }
+  }
+
+  if (s.ackEmoji) ackLoop().catch((e) => log("!", "the ack loop stopped:", e.message || String(e)));
+  pollLoop().catch((e) => log("!", "the poll loop stopped:", e.message || String(e)));
+  await pullLoop({ s, rec, token, due, renew, handle, signinFix: fix, log });
+}
+
+/**
+ * heartbeat.d/16-chat-push's items, when ack_emoji is set: one `report: false` item per wake line
+ * for a message (since OPSBOT_SINCE), keyed as the line. The check records the key as seen when
+ * it ends, after every input in it ran, the bot's chat reader among them (a fast check runs the
+ * inputs the wake file's entry names, a full check runs them all); the listener reacts ack_emoji
+ * once `opsbot-core log seen` says so. None under a peek, and none when the entry names no reader
+ * (the ack would then mean nothing was read). Reads only. Returns {items, why}.
+ */
+export function chatAckItems(cfg, env = process.env) {
+  const s = chatSettings(cfg);
+  if (!s.enabled || !s.ackEmoji || env.OPSBOT_PEEK === "1") return { items: [], why: [] };
+  const entry = (cfg.wake && Array.isArray(cfg.wake.files) ? cfg.wake.files : []).find((e) => e && typeof e === "object" && typeof e.file === "string" && home(e.file) === s.wakeFile);
+  const inputs = entry && Array.isArray(entry.inputs) ? entry.inputs : [];
+  if (!inputs.some((i) => i !== "16-chat-push")) return { items: [], why: [`ack_emoji is set, but wake.files names no chat reader beside 16-chat-push for ${s.wakeFileSetting}: no ack is given, since nothing would have read the message`] };
+  let text = "";
+  try { text = readFileSync(s.wakeFile, "utf8"); } catch { return { items: [], why: [] }; }
+  const since = Date.parse(env.OPSBOT_SINCE || "");
+  const items = [];
+  const keys = new Set();
+  for (const raw of text.split("\n")) {
+    let l;
+    try { l = raw ? JSON.parse(raw) : null; } catch { continue; }
+    if (!l || l.type !== "message" || !REACTED.has(l.reason) || typeof l.key !== "string" || keys.has(l.key)) continue;
+    if (Number.isFinite(since) && !(Date.parse(l.recorded_at) >= since)) continue;
+    keys.add(l.key);
+    items.push({ key: l.key, at: l.recorded_at, report: false });
+  }
+  return { items, why: [] };
 }
 
 // ------------------------------------------------------------------ the heartbeats
@@ -1185,8 +1503,15 @@ export function chatHealth(cfg, now = Date.now()) {
   const spaces = Object.entries(st.spaces || {});
   if (!spaces.length) why.push("no Chat space on record: the listener has listed none (opsbot-google ensure --source chat)");
   const bad = [];
+  const pollStale = Math.max(s.staleMs, 3 * s.pollMs);
   for (const [name, e] of spaces) {
     const sub = e && e.subscription;
+    if (e && e.polled) {
+      // refused by Google and polled instead: healthy while the polls keep coming
+      const lp = Date.parse(e.polled.last_poll || "");
+      if (!(now - lp <= pollStale)) bad.push(`${name}: polled (its subscription refused), but not polled since ${e.polled.last_poll || "the listener began"}`);
+      continue;
+    }
     if (e && e.error) bad.push(`${name}: ${e.error}`);
     else if (!sub || !sub.name) bad.push(`${name}: no subscription`);
     else if (sub.state && sub.state !== "ACTIVE") bad.push(`${name}: ${sub.state}`);
@@ -1194,6 +1519,12 @@ export function chatHealth(cfg, now = Date.now()) {
   }
   if (bad.length) why.push(`${bad.length} of ${spaces.length} Chat space subscription(s) not healthy, so a message there wakes the bot only at its next check (opsbot-google status --source chat): ${bad.slice(0, 5).join("; ")}${bad.length > 5 ? "; …" : ""}`);
   if (st.over) why.push(`${st.over} space(s) past max_spaces (${s.maxSpaces}) have no subscription`);
+  if (s.newSpaceEvents) {
+    const m = st.members;
+    if (!m) why.push("no new-space subscription on record: a first direct message waits for the next listing (opsbot-google ensure --source chat)");
+    else if (m.error) why.push(`the new-space subscription could not be made, so a first direct message waits for the next listing: ${m.error}`);
+    else if ((m.state && m.state !== "ACTIVE") || !(Date.parse(m.expire_time) > now)) why.push(`the new-space subscription is ${m.state && m.state !== "ACTIVE" ? m.state : `lapsed at ${m.expire_time || "an unknown time"}`} (opsbot-google ensure --source chat)`);
+  }
   const last = st.last_pull && Date.parse(st.last_pull);
   if (!last) why.push("no pull on record");
   else if (now - last > s.staleMs) why.push(`no pull since ${st.last_pull}, more than ${s.staleMs / 60000} min`);
@@ -1382,7 +1713,7 @@ async function login(args) {
   if (client.error) { console.error(`error: ${client.error}`); return 1; }
   const account = (settings.find((s) => s.account) || {}).account || "";
   const files = [...new Set(settings.map((s) => s.tokenFile))];
-  const scopes = [...new Set(src.run.flatMap((x) => SCOPES[x]))];
+  const scopes = [...new Set(src.run.flatMap((x) => scopesFor(x, cfg)))];
   const verifier = b64url(randomBytes(48));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
   const state = randomBytes(16).toString("hex");
@@ -1473,22 +1804,34 @@ async function ensure(args) {
         code = 1;
       }
     } else if (source === "chat") {
-      if (p.flags["dry-run"]) { console.log(`would ensure one message subscription per space (${s.spaces === "all" ? "every space the account is a member of" : s.spaces.join(", ")}) delivering to ${s.topic}`); continue; }
+      if (p.flags["dry-run"]) { console.log(`would ensure one message subscription per space (${s.spaces === "all" ? "every space the account is a member of" : s.spaces.join(", ")}) delivering to ${s.topic}${s.newSpaceEvents ? `, and the new-space subscription on ${chatMembersTarget(s.userId)}` : ""}`); continue; }
       try {
         const t = await accessToken(s.tokenFile, SCOPES.chat);
         const st = readState(s.stateFile) || {};
         const listing = await chatSpaces(t, s, st.spaces || {});
         const r = await chatEnsure(t, s, listing.spaces);
-        const failed = recordChatSpaces(st, listing.spaces, r.spaces);
+        const failed = recordChatSpaces(st, listing.spaces, r.spaces, s);
         st.listed_at = iso();
         st.renewed_at = iso();
         st.over = listing.over;
+        let members = null;
+        if (s.newSpaceEvents) {
+          if (!tokenScopes(s.tokenFile).includes(CHAT_MEMBERSHIPS_SCOPE)) st.members = { error: `the grant lacks ${short(CHAT_MEMBERSHIPS_SCOPE)} (${loginFix("chat", cfg)})` };
+          else {
+            try { members = await chatMembersEnsure(t, s); st.members = { ...members.subscription, renewed_at: iso() }; }
+            catch (e) { if (e.kind === "sign-in") throw e; st.members = { error: e.message }; }
+          }
+        } else delete st.members;
         writePrivate(s.stateFile, JSON.stringify(st, null, 2) + "\n");
         for (const [name, x] of Object.entries(r.spaces)) {
-          const type = (st.spaces[name] && st.spaces[name].type) || "type unknown";
-          if (x.error) console.error(`error: chat: ${name} (${type}): ${x.error}`);
+          const e = st.spaces[name] || {};
+          const type = e.type || "type unknown";
+          if (e.error) console.error(`error: chat: ${name} (${type}): ${e.error}`);
+          else if (e.polled) console.log(`chat: ${name} (${type}): Google refused its subscription (${e.polled.reason}); the listener polls it every ${s.pollMs / 1000} s and retries the subscription every ${s.retryRefusedMs / 60000} min`);
           else console.log(`chat: ${name} (${type}): subscription ${x.action}: ${x.subscription.name} ${x.subscription.state || ""}; expires ${x.subscription.expire_time || "unknown"}`);
         }
+        if (st.members && st.members.error) { console.error(`error: chat: new spaces (${chatMembersTarget(s.userId)}): ${st.members.error}`); code = 1; }
+        else if (members) console.log(`chat: new spaces (${chatMembersTarget(s.userId)}): subscription ${members.action}: ${members.subscription.name} ${members.subscription.state || ""}; expires ${members.subscription.expire_time || "unknown"}`);
         if (!listing.spaces.length) console.log("chat: no space to subscribe: the account is a member of none, or none is named");
         if (listing.over) { console.error(`error: chat: ${listing.over} space(s) past max_spaces (${s.maxSpaces}) were not subscribed`); code = 1; }
         if (r.others) console.log(`chat: ${r.others} other subscription(s) for this account deliver elsewhere and were left alone`);
@@ -1585,11 +1928,26 @@ async function statusRows(args) {
         const sub = e && e.subscription;
         const piece = `chat space ${name}`;
         const what = e && e.type ? e.type : "type unknown";
-        if (e && e.error) row("differs", piece, `${what}: ${e.error}`, `${ensureCmd}; if Google refuses this space for the account (a direct message it does not allow), the bot hears it only at its checks`);
+        if (e && e.polled) row("ok", piece, `${what}: polled every ${s.pollMs / 1000} s, since Google refused its subscription (${e.polled.reason}); last poll ${e.polled.last_poll || "not yet"}; the subscription is retried every ${s.retryRefusedMs / 60000} min`);
+        else if (e && e.error) row("differs", piece, `${what}: ${e.error}`, /max_polled/.test(e.error) ? "raise max_polled, or name the spaces in streams.chat_push.spaces" : ensureCmd);
         else if (!sub || !sub.name) row("missing", piece, `${what}: no subscription`, ensureCmd);
         else if (sub.state && sub.state !== "ACTIVE") row("differs", piece, `${what}: ${sub.name} is ${sub.state}`, `${ensureCmd}; a suspension's cause is in the listener's journal`);
         else if (!(Date.parse(sub.expire_time) > now)) row("differs", piece, `${what}: ${sub.name} lapsed at ${sub.expire_time}`, ensureCmd);
         else row("ok", piece, `${what}: ${sub.name} ACTIVE; expires ${sub.expire_time}`);
+      }
+      if (s.newSpaceEvents) {
+        const m = st && st.members;
+        const lacks = !tokenScopes(s.tokenFile).includes(CHAT_MEMBERSHIPS_SCOPE);
+        if (lacks) row("differs", "chat new spaces", `new_space_events is on, but the token lacks ${short(CHAT_MEMBERSHIPS_SCOPE)}: a first direct message waits for the next listing (relist_minutes ${s.relistMs / 60000})`, fixLogin);
+        else if (!m) row("missing", "chat new spaces", `no subscription on ${chatMembersTarget(s.userId)} on record`, ensureCmd);
+        else if (m.error) row("differs", "chat new spaces", m.error, `${ensureCmd}; journalctl --user -u ${unit}`);
+        else if ((m.state && m.state !== "ACTIVE") || !(Date.parse(m.expire_time) > now)) row("differs", "chat new spaces", `${m.name} is ${m.state && m.state !== "ACTIVE" ? m.state : `lapsed at ${m.expire_time}`}`, ensureCmd);
+        else row("ok", "chat new spaces", `${m.name} ACTIVE on ${chatMembersTarget(s.userId)}; expires ${m.expire_time}`);
+      }
+      if (s.reactions) {
+        const what = `receipt ${s.receiptEmoji || "off"}, ack ${s.ackEmoji || "off"}`;
+        if (!tokenScopes(s.tokenFile).includes(CHAT_REACTIONS_SCOPE)) row("differs", "chat reactions", `${what} configured, but the token lacks ${short(CHAT_REACTIONS_SCOPE)}: no reaction lands`, fixLogin);
+        else row("ok", "chat reactions", `${what}; the token holds ${short(CHAT_REACTIONS_SCOPE)}`);
       }
     } else {
       const sub = st && st.subscription;
@@ -1604,7 +1962,7 @@ async function statusRows(args) {
     else if (now - last > s.staleMs) row("differs", `${pre}last pull`, `${st.last_pull}, more than ${s.staleMs / 60000} min ago`, `journalctl --user -u ${unit}`);
     else row("ok", `${pre}last pull`, st.last_pull);
     const standing = Object.entries((st && st.problems) || {}).filter(([, q]) => q && q.raised);
-    if (standing.length) for (const [kind, q] of standing) row("differs", `${pre}problem`, `${kind} since ${q.since}: ${q.detail || ""}`, kind === "sign-in" ? fixLogin : `journalctl --user -u ${unit}`);
+    if (standing.length) for (const [kind, q] of standing) row("differs", `${pre}problem`, `${kind} since ${q.since}: ${q.detail || ""}`, kind === "sign-in" || /the grant lacks/.test(q.detail || "") ? fixLogin : `journalctl --user -u ${unit}`);
     else row("ok", `${pre}problems`, "none standing");
 
     const input = { gmail: "15-gmail-push", meet: "25-meet-transcripts", chat: "16-chat-push" }[source];
@@ -1641,7 +1999,12 @@ export async function main(argv) {
       if (!SOURCES.includes(rest[0])) { console.error("error: heartbeat gmail|meet|chat"); return 2; }
       const { cfg, root } = loadConfig();
       if (rest[0] === "gmail" || rest[0] === "chat") {
-        const why = rest[0] === "gmail" ? gmailHealth(cfg) : chatHealth(cfg);
+        let why;
+        if (rest[0] === "chat") {
+          const acks = chatAckItems(cfg);
+          for (const it of acks.items) console.log(JSON.stringify(it));
+          why = [...chatHealth(cfg), ...acks.why];
+        } else why = gmailHealth(cfg);
         if (why.length) { console.error(why.join("\n")); return 1; }
         return 0;
       }
