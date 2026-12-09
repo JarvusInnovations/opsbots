@@ -7,6 +7,7 @@ import { homeCommand } from "./commands/home.js";
 import { checkCommand } from "./commands/check.js";
 import { cycleCommand } from "./commands/cycle.js";
 import { coldStartCommand, gateCommand } from "./commands/coldstart.js";
+import { askCheckCommand } from "./commands/askcheck.js";
 import { outageCommand } from "./commands/outage.js";
 import { watchdogCommand, nudgeCommand } from "./commands/liveness.js";
 import { infraCommand } from "./commands/infra.js";
@@ -38,6 +39,7 @@ const COMMANDS: Record<string, AxiCliCommand<undefined>> = {
   "next-delay": (a) => nextDelayCommand(a),
   "cold-start": (a) => coldStartCommand(a),
   gate: (a) => gateCommand(a),
+  "ask-check": (a) => askCheckCommand(a),
   lock: (a) => lockCommand(a),
   outage: (a) => outageCommand(a),
   watchdog: (a) => watchdogCommand(a),
@@ -76,8 +78,19 @@ function formatError(error: unknown): { output: string; exitCode: number } {
   return { output: `${renderError(message, "UNKNOWN")}\n`, exitCode: 1 };
 }
 
+/**
+ * stdout for the SDK, which ends every command's output with a newline: an output that is empty
+ * (`log read --ndjson` with no records, `start` after the session ends) prints nothing at all, so
+ * a shell caller reading lines gets none.
+ */
+const stdout = {
+  write: (chunk: string) => (chunk === "\n" ? true : process.stdout.write(chunk)),
+  on: (event: string, fn: (...a: unknown[]) => void) => process.stdout.on(event, fn),
+};
+
 export async function main(argv?: string[]): Promise<void> {
   await runAxiCli<undefined>({
+    stdout,
     description: DESCRIPTION,
     version: VERSION,
     ...(argv ? { argv } : {}),

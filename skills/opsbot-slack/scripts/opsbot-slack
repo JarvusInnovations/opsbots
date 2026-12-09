@@ -53,6 +53,16 @@ CONFIG="$ROOT/opsbot.json"
 need_bot_repo() {
   [ -f "$CONFIG" ] || { echo "error: no opsbot.json at $ROOT; run this from the bot's repo checkout" >&2; exit 2; }
   command -v node >/dev/null || { echo "error: node is not on PATH (the Slack scripts need Node 22)" >&2; exit 2; }
+  use_bot_store
+}
+
+# streams.slack.config_dir: the bot's own slack-axi store. When it is set, every slack-axi call
+# here (and in the post script and the escalation sink it runs) uses that store, whatever
+# SLACK_AXI_CONFIG_DIR the caller's shell had: on a Unix user shared with a person, the person's
+# own login must never be the one that posts.
+use_bot_store() {
+  local d; d=$(cfg streams.slack.config_dir)
+  if [ -n "$d" ]; then export SLACK_AXI_CONFIG_DIR; SLACK_AXI_CONFIG_DIR=$(expand "$d"); fi
 }
 
 # A value from opsbot.json by dotted path; empty when absent. Arrays print one entry per line.
@@ -221,6 +231,13 @@ cmd_status() {
     if [ ${#absent[@]} -gt 0 ]; then row differs streams.slack "missing ${absent[*]}" "set streams.slack.${absent[0]} in opsbot.json"
     else row ok streams.slack "bot_user and escalate_dm set"; fi
   fi
+
+  # the bot's own slack-axi store, only when it is set (the identity row below checks whose it is)
+  local cd_cfg; cd_cfg=$(cfg streams.slack.config_dir)
+  if [ -n "$cd_cfg" ]; then
+    if [ ! -d "$SLACK_AXI_CONFIG_DIR" ]; then row missing config_dir "$cd_cfg does not exist" "SLACK_AXI_CONFIG_DIR=$cd_cfg slack-axi auth login --token xoxb-...   (the bot's own token)"
+    else row ok config_dir "slack-axi uses $cd_cfg (start and the units export it as SLACK_AXI_CONFIG_DIR)"; fi
+  fi
   local ef_cfg ef; ef_cfg=$(cfg streams.slack.events_file); ef_cfg=${ef_cfg:-"~/.cache/$name/slack-events.jsonl"}
   ef=$(expand "$ef_cfg")
   local found=0 f ins named=""
@@ -241,13 +258,32 @@ cmd_status() {
     esac
   fi
 
+  # the screen's API key file, only when it is set: present, mode 600, an Anthropic key. Never
+  # printed: only its first five characters are read.
+  local kf_cfg; kf_cfg=$(cfg streams.slack.screen.key_file)
+  if [ -n "$kf_cfg" ]; then
+    local kf; kf=$(expand "$kf_cfg")
+    local fix_key="install -d -m 700 $(dirname "$kf_cfg") && (umask 077; cat > $kf_cfg)   # paste the API key (sk-ant-...), then Ctrl-D"
+    case "$kf" in "$ROOT"/*) row differs screen-key "$kf_cfg is inside the repo; a key never goes in the repo" "move it outside the checkout and set streams.slack.screen.key_file to the new path" ;; *)
+    if [ ! -f "$kf" ]; then row missing screen-key "$kf_cfg" "$fix_key"
+    else
+      local kmode; kmode=$(stat -c %a "$kf" 2>/dev/null || stat -f %Lp "$kf")
+      if [ "$kmode" != 600 ]; then row differs screen-key "$kf_cfg is mode $kmode, not 600" "chmod 600 $kf_cfg"
+      elif [ "$(head -c 5 "$kf")" != "sk-an" ]; then row differs screen-key "$kf_cfg does not hold an Anthropic API key (sk-an...)" "$fix_key"
+      else row ok screen-key "$kf_cfg (600, sk-an...)"; fi
+    fi ;;
+    esac
+  fi
+
   # the posting identity: the token slack-axi would post with must be bot_user's (auth.test)
   if [ -n "$(cfg streams.slack.bot_user)" ]; then
     local id; id=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$SKILL/scripts/slack-post.mjs" identity-check 2>&1)
+    local id_fix="slack-axi auth login --token xoxb-..." id_more=", or set streams.slack.team to the bot's workspace, or streams.slack.config_dir to its own slack-axi store"
+    if [ -n "$cd_cfg" ]; then id_fix="SLACK_AXI_CONFIG_DIR=$cd_cfg $id_fix"; id_more=""; fi
     case "$id" in
       "ok "*) row ok identity "${id#ok }" ;;
-      "differs "*) row differs identity "${id#differs }" "slack-axi auth login --token xoxb-...   (the bot's own token), or set streams.slack.team to the bot's workspace" ;;
-      "missing "*) row missing identity "${id#missing }" "slack-axi auth login --token xoxb-...   (the Bot User OAuth Token)" ;;
+      "differs "*) row differs identity "${id#differs }" "$id_fix   (the bot's own token)$id_more" ;;
+      "missing "*) row missing identity "${id#missing }" "$id_fix   (the Bot User OAuth Token)" ;;
       *) row missing identity "could not check: $(printf '%s\n' "$id" | head -1)" ;;
     esac
   fi

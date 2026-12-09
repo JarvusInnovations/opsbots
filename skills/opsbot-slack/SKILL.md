@@ -264,7 +264,10 @@ Bots of the workspace count as full members.
 The class is cached for `cache_seconds` beside the events file (`slack-classes.json`); an
 `unknown` is not.
 
-**The screen** is optional and is the bot's own command: the kit holds no model credential.
+**The screen** is optional and is the bot's own command: the kit makes no model call. It calls
+the Anthropic API with an API key of the bot's own (`ANTHROPIC_API_KEY`), kept in a file of mode
+600 outside the repo and named by `screen.key_file`; never in the repo, `opsbot.json`, the
+session's environment or a log. Never screen through the interactive Claude Code login.
 `streams.slack.screen`:
 
 ```json
@@ -276,7 +279,8 @@ The class is cached for `cache_seconds` beside the events file (`slack-classes.j
   },
   "timeout_seconds": 30,
   "cache_seconds": 300,
-  "max_members": 100
+  "max_members": 100,
+  "key_file": "~/.config/<bot>/anthropic-api-key"
 }
 ```
 
@@ -288,9 +292,12 @@ The class is cached for `cache_seconds` beside the events file (`slack-classes.j
 - A timeout, a non-zero exit, output that is not JSON or another verdict: nothing is posted
   (exit 4). The operator hears once per outage through `opsbot.d/escalate.d/`; the marker is
   `.git/opsbot-slack-screen`, cleared by the next verdict.
-- `templates/screen/screen` is a reference command: one Anthropic Messages API call with the
-  key in `ANTHROPIC_API_KEY` (model `OPSBOT_SCREEN_MODEL`, default `claude-opus-5-5`). Copy it
-  into the repo with the two `policy-*.md` files and make each policy specific to the bot.
+- `templates/screen/screen` is the reference command: one Anthropic Messages API call with the
+  key from `ANTHROPIC_API_KEY_FILE` (the post command sets it from `key_file`; a file others can
+  read is refused), else `ANTHROPIC_API_KEY` (model `OPSBOT_SCREEN_MODEL`, default
+  `claude-opus-5-5`). Copy it into the repo with the two `policy-*.md` files and make each policy
+  specific to the bot. `opsbot-slack status` checks the key file: outside the repo, present, mode
+  600, starting `sk-an` (it reads five characters and prints no more).
 - Every attempt is a record of `posts/slack` on the log branch (`opsbot-core log read
   posts/slack`): class, why, verdict, reason, a SHA-256 of the draft. Never the draft.
 
@@ -316,7 +323,11 @@ through an incoming webhook: every post through that webhook is the peer's, so i
 shared, tell the senders apart by the text.
 
 - In a thread a person tagged this bot into, or one it started, a peer is heard **in any
-  channel**, like anyone there; its `channels` limit nothing.
+  channel**, like anyone there; its `channels` limit nothing. So two bots that work in the same
+  channels do not list each other's channels for the threads people tag them into (since
+  v0.21.0): list in `channels` only where they reach each other with no person in the thread.
+  Before, each bot added the other's channels on its own side, and two bots made the same fix
+  twice; leave such a list as it is only if they do talk there with no person.
 - Anywhere else (bot-to-bot contact with no person in it) a peer is heard **only in its
   `channels`**, never in a DM, and only when its message @mentions this bot or is a reply in a
   thread this bot is in there. A peer's top-level post without a mention is not an item, nor is
@@ -426,6 +437,7 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | `bot_id` | the bot's own bot id (`B…`), for its posts that carry no user | learned from its first own message |
 | `escalate_dm` | the id of the bot's DM with its operator; an app's post there is the operator's | required for the sink |
 | `app_token_file` | the app-level token, mode 600 | `~/.config/<bot>/slack-app-token` |
+| `config_dir` | the bot's own slack-axi store, when its Unix user also holds a person's login: `opsbot-slack` uses it whatever the caller's `SLACK_AXI_CONFIG_DIR`, `start` exports it, `infra install` writes it into every unit (no systemd drop-in); sign in there with `SLACK_AXI_CONFIG_DIR=<dir> slack-axi auth login` | unset: slack-axi's default store |
 | `events_file` | where the listener records and the reader reads; also in `wake.files` | `~/.cache/<bot>/slack-events.jsonl` |
 | `receipt_emoji` | the reaction on arrival | `eyes` |
 | `ack_emoji` | the reaction once the check has reported the item | `gear` |
@@ -460,7 +472,7 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, executable. A file that already matches is left; one that differs is left unless `--force`. Prints what it wrote and left, then the `streams.slack` block and `wake.files` entry (the object form, naming `heartbeat.d/20-slack-events` as its input) to merge (it never writes `opsbot.json`), and the manifest's path | 0 · 2 |
-| `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`); with `screen` set, its command and policy files; with `listen_to`, `trusted`, `report_dropped`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` or `trusted` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok`, saying it is no longer needed and can be removed); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of | 0 all ok · 1 something to fix · 2 |
+| `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`); with `config_dir` set, that the store exists; with `screen` set, its command and policy files, and with `screen.key_file` its key file (outside the repo, mode 600, `sk-an`; never printed); with `listen_to`, `trusted`, `report_dropped`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` or `trusted` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok`, saying it is no longer needed and can be removed); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of | 0 all ok · 1 something to fix · 2 |
 | `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | classifies, runs the loop guard in a thread with a peer or another app, screens when configured, checks the posting identity, posts in bot mode, logs (Posting, above) | 0 · 1 · 2 · 3 blocked · 4 screen failed · 5 not the bot · 6 loop guard |
 | `classify <conv>` | `{conv, class, why, cached}` | 0 · 2 |
 

@@ -33,6 +33,13 @@
 //   review_comment  github:review-comment:<id>      on a line of a PR's diff, with path and line
 //   review          github:review:<id>              a submitted review: its verdict and summary
 //   release         github:release:<repo>@<tag>     conv is github:<repo>
+//   check_failed    github:check-failed:<repo>#<n>@<sha>   an open PR the signed-in login (the bot)
+//                   or the operator authored whose latest commit's checks fail: once per head
+//                   commit, with sha, checks (the failing names), ci: "failed" and mine
+// `mine` ("bot" or "operator") marks every item of a pull request the signed-in login or the
+// operator opened: work the bot owes. The failing checks come from one search per author in the
+// first query (`is:pr is:open author:@me` and `author:<operator>`, within repos and org unless
+// `involves` is set), so an idle check still costs one query; `checks: false` turns them off.
 // `ref` is the link text the kit's references section asks for: TAG#12 or TAG PR#12 when the repo
 // has a tag in references.repos, else owner/repo#12 or owner/repo PR#12. A person's text (a
 // comment, a review, a new issue's body) is in `text` whole, never cut. An update whose only news
@@ -75,6 +82,7 @@ for (const re of strings(st.ignore_actors)) {
 }
 const prefixes = (Array.isArray(st.automated_prefixes) ? strings(st.automated_prefixes) : strings([cfg.mark]));
 const cap = Number.isInteger(st.cap) && st.cap > 0 ? st.cap : 50;
+const checks = st.checks !== false;
 const tags = new Map();
 const refRepos = cfg.references && cfg.references.repos && typeof cfg.references.repos === "object" ? cfg.references.repos : {};
 for (const [tag, repo] of Object.entries(refRepos)) if (typeof repo === "string") tags.set(lc(repo), tag);
@@ -192,8 +200,24 @@ const lines = [];
 allRepos.forEach((r, i) => lines.push(`  r${i}: repository(${repoArgs(r)}) { ${ISSUES()} ${PULLS()} releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName name publishedAt isDraft url author { login } } } }`));
 searches.forEach((q, i) => lines.push(`  s${i}: ${SEARCH(q)}`));
 singles.forEach((w, i) => lines.push(`  w${i}: repository(${repoArgs(w.repo)}) { issueOrPullRequest(number: ${w.number}) { ${STAMP} } }`));
+// the failing checks on the open PRs the bot or the operator authored, in the same query
+const CONTEXTS = "contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion completedAt detailsUrl } ... on StatusContext { context state createdAt targetUrl } } }";
+const OWN_PR = `... on PullRequest { number title url isDraft author { login } repository { nameWithOwner } commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${CONTEXTS} } } } } }`;
+const scopeQ = involves ? "" : [...allRepos.map((r) => `repo:${r}`), ...(org ? [`org:${org}`] : [])].join(" ");
+const authors = checks && (involves || scopeQ) ? ["@me", ...(operator ? [operator] : [])] : [];
+authors.forEach((a, i) => lines.push(`  c${i}: search(type: ISSUE, first: 50, query: ${J(`is:pr is:open author:${a}${scopeQ ? ` ${scopeQ}` : ""}`)}) { issueCount nodes { ${OWN_PR} } }`));
+lines.push("  viewer { login }");
+let viewer = null;
+const ownPrs = []; // {node, who}
 try {
   const { data, errors: said } = gql(lines.join("\n"));
+  viewer = data.viewer && typeof data.viewer.login === "string" ? lc(data.viewer.login) : null;
+  authors.forEach((a, i) => {
+    const x = data[`c${i}`];
+    if (!x) { errors.push(`the open pull requests of ${a === "@me" ? "the signed-in login" : a}: no answer`); return; }
+    if (x.issueCount > 50) errors.push(`${x.issueCount} open pull requests of ${a === "@me" ? "the signed-in login" : a}; only the 50 newest had their checks read`);
+    for (const n of x.nodes || []) if (n && n.repository && Number.isInteger(n.number)) ownPrs.push({ node: n, who: a === "@me" ? "bot" : "operator" });
+  });
   if (said.length) errors.push(`GitHub said: ${said.join("; ")}`);
   allRepos.forEach((r, i) => {
     const x = data[`r${i}`];
@@ -295,6 +319,8 @@ function decorate(item, actor, body) {
   if (ignore.some((re) => re.test(login))) item.report = false;
   return item;
 }
+/** "bot" when the signed-in login opened it, "operator" when the operator did, else null. */
+const mineOf = (login) => (!login ? null : viewer && lc(login) === viewer ? "bot" : operator && lc(login) === operator ? "operator" : null);
 const refOf = (repo, n, pr) => { const tag = tags.get(lc(repo)); return tag ? `${tag}${pr ? " PR" : ""}#${n}` : `${repo}${pr ? " PR" : ""}#${n}`; };
 const keep = (it) => { if (it) items.push(it); };
 
@@ -302,7 +328,8 @@ for (const { repo, x } of details) {
   const pr = x.__typename === "PullRequest";
   const ref = refOf(repo, x.number, pr);
   const state = lc(x.state || "");
-  const base = { conv: `github:${repo}#${x.number}`, kind: "group", reply: x.url, repo, number: x.number, type: pr ? "pr" : "issue", title: x.title, state, ref, ...(pr && x.isDraft ? { draft: true } : {}) };
+  const by = pr && x.author ? mineOf(x.author.login) : null;
+  const base = { conv: `github:${repo}#${x.number}`, kind: "group", reply: x.url, repo, number: x.number, type: pr ? "pr" : "issue", title: x.title, state, ref, ...(pr && x.isDraft ? { draft: true } : {}), ...(by ? { mine: by } : {}) };
   const own = [];
   const changes = []; // {what, actor, at}
   if (x.createdAt >= SINCE) changes.push({ what: "opened", actor: x.author, at: x.createdAt });
@@ -344,6 +371,32 @@ for (const { repo, x } of details) {
     keep(up);
   }
   own.forEach(keep);
+}
+// a failing check on an open PR the bot or the operator opened: once per head commit
+const FAILED_RUN = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE"]);
+const reported = new Set();
+for (const { node: n, who } of ownPrs) {
+  const repo = spell(n.repository.nameWithOwner);
+  const c = n.commits && n.commits.nodes && n.commits.nodes[0] && n.commits.nodes[0].commit;
+  const roll = c && c.statusCheckRollup;
+  if (!c || !roll || !["FAILURE", "ERROR"].includes(roll.state)) continue;
+  const key = `github:check-failed:${repo}#${n.number}@${c.oid}`;
+  if (reported.has(key)) continue;
+  reported.add(key);
+  const failing = ((roll.contexts && roll.contexts.nodes) || []).flatMap((x) => {
+    if (!x) return [];
+    if (x.__typename === "CheckRun") return FAILED_RUN.has(x.conclusion) ? [{ name: x.name, how: lc(x.conclusion).replace(/_/g, " "), at: x.completedAt || "", url: x.detailsUrl }] : [];
+    return ["FAILURE", "ERROR"].includes(x.state) ? [{ name: x.context, how: lc(x.state), at: x.createdAt || "", url: x.targetUrl }] : [];
+  });
+  const at = failing.map((f) => f.at).filter(Boolean).sort().pop() || new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const ref = refOf(repo, n.number, true);
+  const names = failing.map((f) => `${f.name} (${f.how})`);
+  items.push({
+    key, at, conv: `github:${repo}#${n.number}`, kind: "group", from: "checks", reply: n.url, url: (failing.find((f) => f.url) || {}).url || n.url,
+    repo, number: n.number, type: "pr", title: n.title, state: "open", ref, ...(n.isDraft ? { draft: true } : {}),
+    event: "check_failed", ci: "failed", mine: who, sha: c.oid, checks: failing.map((f) => f.name),
+    text: `checks failing on ${ref} at ${c.oid.slice(0, 7)} (${who === "bot" ? "your" : "the operator's"} pull request): ${names.length ? names.join(", ") : roll.state.toLowerCase()}`,
+  });
 }
 for (const { repo, node } of releases) {
   if (node.isDraft || !node.publishedAt || node.publishedAt < SINCE) continue;

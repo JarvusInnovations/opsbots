@@ -15,6 +15,10 @@ the protocol. Everything else (sheets, guards, channels, delivery) is another sk
   templates/*.service|timer  systemd user units for watchdog, nudge, monitors and the sleep timer
   templates/routines/*.md    an example routine definition to copy into `routines/`
   templates/gitsheets/*.toml optional sheet configs for the `routines` definitions (see *Routines*)
+  lib/opsbot-log.cjs       the log client library for the bot's own scripts (node ≥ 20, CommonJS,
+                           importable from an ES module too; also a command for shell scripts)
+  lib/opsbot-log.sh        the same for POSIX shell scripts, sourced; runs opsbot-log.cjs
+  testing/bin/opsbot-core  the test double a bot's own tests run in place of the core
 ```
 
 The bot's own files the skill reads and writes:
@@ -30,6 +34,8 @@ The bot's own files the skill reads and writes:
 | `.git/opsbot-{watchdog,nudge,nudge-now}` | the watchdog's told-once marker and the nudge cooldowns; never committed |
 | `.git/opsbot-sleep` | present while the bot is going down, asleep, or woken and not yet answered: when it was decided and by which command, quiet since when, the earliest due time and what it is, each wake file's line count as the deciding cycle's check started (its wake base), when the sleep began and whether it compacted, the sleep timer's last look, every text the timer typed (`typed`), the wake (when, why, when the event was, whether the prompt landed) and whether an unanswered wake was escalated; removed by `cycle begin`; never committed; ignored while `sleep` is absent from `opsbot.json` |
 | `.scratch/` | the bot's scratch directory for files written to look at and throw away; `cold-start --write` creates it and adds a `.scratch/` line to the repository's `info/exclude` (`git rev-parse --git-path info/exclude`, so a worktree checkout works), never to `.gitignore`; never committed |
+| `.scratch/log/<ledger>.jsonl` | what the log client library appended in a checkout that does not write the log ([The log client library](#the-log-client-library)); never committed |
+| `git config opsbot.writer` | `true` in the checkout that writes the bot's log (set by `start` and `infra install` where unset), `false` in one that must not; local config, never committed ([The log client library](#the-log-client-library)) |
 | `.scratch/opsbot-core/reground.md` + `reground.pending` | the cold-start pack and its flag; inside the working directory, so reading the pack needs no permission beyond the checkout |
 | `memory/` (`memory.dir`) | the session's Claude Code auto memory: `MEMORY.md`, the index Claude Code loads at every session start, and one small file per memory, which the model writes on its own; committed with the cycles; see *Auto memory* below |
 | `.git/opsbot-hook-times.json` | each `cycle.d/begin/` script's last three wall times and when its current run over 60% of the script limit began ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); never committed |
@@ -61,7 +67,9 @@ The bot's own files the skill reads and writes:
 | `sleep` | optional and, until a week's trial on a working bot is read, a trial setting; absent, the bot never sleeps. `{after_minutes, probe_minutes, max_minutes, compact}`: how long the loop must be quiet before it sleeps (60), how often the outside probe looks at the streams while it sleeps (10; 60 at most, so the compaction on the way down lands while the one-hour cache is warm), the longest one sleep may last (480), and whether the session is compacted on the way down (`true`). Requires `loop.schedule: "monitor"`; see *Sleep* below |
 | `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle` and `prompt`. The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name |
 | `streams.<name>` | per-stream values a heartbeat script reads (postures, ids, lookbacks); the script is found by name in `opsbot.d/heartbeat.d/`, not listed here |
-| `repo_sync` | `pull` (default), `sync` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
+| `console` | optional; `{ask_check: {sheet, open, id_field, id_pattern, tells, operator}}`: the Stop hook that refuses a question put to the operator only in the terminal; see *The console, and the record* |
+| `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
+| `repo_sync` | `pull` (default), `sync`, `push` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `push` pushes the bot's own commits as `sync` does and never fetch-merges, fast-forwards or rebases (*Push only*, there). `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
 | `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/`, `.claude/` or `.scratch/`). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
 | `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
@@ -76,7 +84,8 @@ The bot's own files the skill reads and writes:
 cadence value over the cap, or a `loop.prompt` that starts with `/` when `loop.schedule` is
 `monitor`, or a `sleep` without `loop.schedule: "monitor"`. Required: `name`, `mark`, `runtime.agent`. A
 key named `//` is a comment and is allowed at any level, since JSON has no comments.
-`streams.<name>` objects are the heartbeat scripts' own and are not checked inside.
+`streams.<name>` objects are the heartbeat scripts' own and are not checked inside, but for
+`streams.slack.config_dir`.
 When `.claude/settings.json` sets `autoCompactWindow`, `settings validate` refuses it
 unless it equals `loop.autocompact` (one value, one place). It refuses
 `.claude/settings.json` setting `idleCompaction` to anything but `false`: a bot is never
@@ -108,7 +117,8 @@ Code has no environment variable for idle compaction alone, and the session cann
 `--settings` it was given), the model on the last reply in the session log, and the worktree
 hooks: the mark `start` leaves beside them (`OPSBOT_WORKTREE_HOOKS=on`), unless the session's
 project or user settings file carries all three itself, and `TREEHOUSE_ROOT` equal to the
-configured root (*Worktrees*). When any
+configured root (*Worktrees*), and the cold-start hooks: the mark `OPSBOT_KIT_HOOKS=on`, unless
+a settings file the session loads carries both. When any
 differs it prints a `session` field naming the difference and the line that
 fixes it at the next restart (`start --continue`), once per session and difference; later
 cycles print nothing, so a quiet cycle stays small. The bot cannot change any of them from inside:
@@ -127,7 +137,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `wake backstop --key <key> --at <ISO time> [--grace <seconds>] --reason <text>` | the listeners' one wake routine, so no listener carries its own: waits `grace` (default 20) for a check begun after the event or the key seen on the log branch; waits out a cycle that was already running and looks again; skips the wait when the bot is asleep; then runs `nudge --now`, again every 10 seconds, until the outcome is `woke` or `cooldown`, a newer check begins, the key is seen, or 30 minutes pass. Prints one line (`woken by monitor`, `nudged after <n>s`, `nudged after cycle`, `already woken`, `asleep: nudged`, `gave up`) and exits 0. Several running at once share one nudge through the nudge's own claim | 0 · 2 |
 | `wake wait --until <epoch seconds>` | the schedule monitor's poller, run by the session's one `Monitor` call and by nothing else: polls every 2 seconds from the line counts the last check recorded; prints the new lines of any wake file, each prefixed with the file's basename and cut to 300 characters, at most 20, and exits 0; or prints `cycle due` and exits 0 when the time passes. Without a recorded count for a file it starts at that file's end. A time more than 1 800 seconds ahead is refused | 0 · 2 |
 | `next-delay` | reads the log and the cadence table; prints `<seconds> <reason>`. With `loop.schedule: "monitor"` no delay passes 1 740 seconds (29 minutes: the delay plus the monitor's one-minute margin stays inside the harness's 30-minute limit), and a capped reason says so: `night (capped at 29 min: a monitor's limit)` | 0 |
-| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), the worktree hooks (a `PreToolUse` hook on `Bash` running `worktree guard`, and `WorktreeCreate` and `WorktreeRemove` hooks running `worktree create-hook` and `worktree remove-hook`, each with the shim's absolute path; Claude Code adds hooks given in `--settings` to those in the settings files, it does not replace them) with `TREEHOUSE_ROOT`, `TREEHOUSE_NO_UPDATE_CHECK=1` and the mark `OPSBOT_WORKTREE_HOOKS=on` in its `env` and the process environment (*Worktrees*), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
+| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), the worktree hooks (a `PreToolUse` hook on `Bash` running `worktree guard`, and `WorktreeCreate` and `WorktreeRemove` hooks running `worktree create-hook` and `worktree remove-hook`, each with the shim's absolute path; Claude Code adds hooks given in `--settings` to those in the settings files, it does not replace them) with `TREEHOUSE_ROOT`, `TREEHOUSE_NO_UPDATE_CHECK=1` and the mark `OPSBOT_WORKTREE_HOOKS=on` in its `env` and the process environment (*Worktrees*), the two cold-start hooks (a `SessionStart` hook running `cold-start --write`, timeout 60 s, and a `PreToolUse` hook on every tool running `gate check`, timeout 10 s, by the shim's absolute path), each left out when a settings file the session loads (the project's `.claude/settings.json` or `.claude/settings.local.json`, or the user's `~/.claude/settings.json`) already carries it, so it never runs twice, with the mark `OPSBOT_KIT_HOOKS=on` in its `env` and the process environment (checked with `claude -p` 2.1.340: a `SessionStart` and a `PreToolUse` hook given only in `--settings`, with `--setting-sources ""`, both ran, and a `PreToolUse` hook exiting 2 refused the tool), the bot's stream environment (`SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, `~` expanded) in its `env` and the process environment, and `loop.prompt` as the first message; it sets `git config opsbot.writer true` where unset and refuses (exit 2) a checkout where it is `false` (a person's clone, *The log client library*); `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
 | `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, promised times, delegation rubric, worktrees); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status|release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
@@ -140,13 +150,14 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `worktree create-hook` / `worktree remove-hook` | the `WorktreeCreate` and `WorktreeRemove` bodies: Claude Code's own worktrees become leases from the pool; see *Worktrees* | 0 · 1 |
 | `worktrees [--prune] [--json-out <path>]` | the pool (who holds each worktree), the strays (a worktree outside the pool, a clone of the bot's repository in a temporary place) and the processes left running; `--prune` removes the safe strays and runs treehouse's prune on the pool, and stops no process; see *Worktrees* | 0 |
 | `infra install|uninstall|status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
-| `hook install|uninstall|status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks, project scope by default; `status` also lists the three worktree hooks, which `start` passes and `install` does not write: each `start` when it is not in the file, `installed` when it is, and, run inside a session, whether this session carries `start`'s mark | 0 |
+| `hook install|uninstall|status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks in a settings file, project scope by default, for a bot that wants them there (every session in the repo then gets them); without it `start` passes them. `status` lists all five hooks: each cold-start hook `installed` (or `differs`) in this file, `in <file>` when another settings file the session loads carries it, else `start`; each worktree hook `installed` or `start`; and, run inside a session, whether this session carries `start`'s marks | 0 |
 | `hooks list [--point P]` | every script that will run at each lifecycle point, in order, with its source | 0 |
 | `log tail [--n N]` | the last N cycle lines, one per row | 0 |
 | `log append <ledger>` / `log append posts/<channel>` | appends the JSON record(s) on stdin (one object, an array, or one per line; one commit for all) to a ledger in `log.ledgers` or to a channel's post log, filed by `at` (an ISO time in UTC, default now); while a cycle holds the checkout they are staged and ride its commit, otherwise they are a commit of their own. Refuses an undeclared ledger, a missing declared field, a bad `at`, and a record that sets `ledger`, `channel` or `hash` | 0 · 1 not written · 2 refused |
 | `log state get <name> [--json-out <path>]` / `log state set <name>` | prints a baseline (`not set` and `null` in the file when there is none), or replaces it with the JSON object on stdin, staged or committed as `log append`; a value equal to the current one writes nothing | 0 · 1 · 2 |
-| `log read <sheet> [--since <ISO time>] [--filter <clause>]... [--repo <path or remote>] [--branch <name>] [--json-out <path>]` | the records of `cycles`, `seen`, `outages`, `routines`, `posts/<channel>` or `ledgers/<name>`, oldest first, staged ones included, the newest 20 on stdout and all in the file; `--since` walks only the days from that time on; `--filter` takes gitsheets-axi clauses; `--repo` fetches another repo's log branch (`opsbot/log`, or `--branch`) into a private bare copy under the git directory and reads it there | 0 · 1 · 2 |
+| `log read <sheet> [--since <ISO time>] [--filter <clause>]... [--repo <path or remote>] [--branch <name>] [--json-out <path> \| --ndjson]` | the records of `cycles`, `seen`, `outages`, `routines`, `posts/<channel>` or `ledgers/<name>`, oldest first, staged ones included, the newest 20 on stdout and all in the file; with `--ndjson`, every record on stdout, one JSON object per line and nothing else (no records prints nothing; not with `--json-out`); `--since` walks only the days from that time on; `--filter` takes gitsheets-axi clauses; `--repo` fetches another repo's log branch (`opsbot/log`, or `--branch`) into a private bare copy under the git directory and reads it there | 0 · 1 · 2 |
 | `log seen <key>` | whether the key was reported to the session: from the log branch, staged keys included; the listeners ask it | 0 seen · 1 not |
+| `log writer` | whether this checkout writes the bot's log: `writer: yes` or `no` and why ([The log client library](#the-log-client-library)) | 0 yes · 1 no |
 | `log migrate [--dry-run] [--assign <path>=ledger[:<name>]\|state[:<name>]\|ignore\|keep]...` | moves a bot from the old log files to the log branch, once; see *Moving a bot to the log branch* | 0 · 1 stopped (files to assign, or settings problems; nothing written) · 2 refused (a release too old, a cycle holding the checkout, uncommitted `opsbot.json`) |
 | `settings validate [--head]` | validates the working-tree `opsbot.json` (or the committed one) | 0 · 1 |
 | `memory status` | the memory directory: number of memory files (`MEMORY.md` aside), their total bytes, the index's bytes and lines, the oldest unreviewed file's age, when the last review was, and whether one is due, all read from the `memory-review` routine | 0 · 1 memory is off |
@@ -298,6 +309,54 @@ every turn ([principles](../principles.md#nobody-reads-the-terminal)).
 >   If nothing would ever show you a row again, the sheet is not finished.
 > - **Close what you open.** A row has a state. Mark it done, with what settled it, in the
 >   cycle that settles it.
+
+**The ask check.** "A question goes in a record and a channel, never only in the terminal"
+failed in prose alone on one bot, again and again, so the kit holds it in code too: a `Stop`
+hook that reads the turn's last reply. Off by default; on with one settings key:
+
+```json
+"console": { "ask_check": { "sheet": "asks" } }
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `sheet` | the gitsheet that holds the bot's asks (`.gitsheets/<sheet>.toml`); required | |
+| `open` | the gitsheets filter an open ask matches | `status=open` |
+| `id_field` | the field that holds an ask's id | `id` |
+| `id_pattern` | a regular expression whose first matching capture group is an ask's id in the reply | `#190`, `ask 190`, `asks 190, 191 and 192`; `PR #7`, `issue #8` and `pull #9` are never asks |
+| `tells` | regular expressions (case-blind) that make a sentence an offer or a question without a `?`; replaces the defaults | `say so if`, `let me know`, `say … and I'll`, `want me to`, `should I`, `shall I`, `would you like me to`, `need input` |
+| `operator` | how the message names the operator | `the operator` |
+
+`start` passes the hook (`ask-check --hook`, timeout 30 s) in its `--settings` when
+`console.ask_check` is set, unless a settings file the session loads carries it. The rule:
+
+- **What is flagged.** A sentence of the last reply that ends in `?` or holds a tell, outside
+  code blocks, `>` quotes, inline code, link targets and quoted words. A list item, a heading
+  and a table row are each a paragraph of their own.
+- **What covers it.** Its paragraph names the id of an ask that is open: a row of `sheet`
+  matching `open` whose `id_field` equals the id. A closed ask, a missing one, or an ask named
+  in another paragraph does not.
+- **A hit blocks the stop once**, with a message that quotes up to three sentences and says to
+  file the ask as a row of the sheet, say it in the operator's channel with the post command,
+  and restate the reply naming the ask by its id, or say it as a statement if it was not for
+  the operator.
+- **It never loops.** When the hook input has `stop_hook_active`, or a flagged sentence was
+  flagged in the turn before too, the stop goes through and one record is appended to the
+  kit's own ledger `console-asks` on the log branch (`{at, session_id, let_through,
+  sentences}`; no `log.ledgers` entry needed; `log read ledgers/console-asks`).
+- **It never blocks while a person is typing.** When the turn was opened by a person's message,
+  or a person wrote in it mid-turn, an answer in the terminal is a conversation, not an ask.
+  The loop's prompt, a wake built on it, a notification, a compaction summary and Claude Code's
+  own entries are not a person. (The source bot's check had only the rule in prose: "it may
+  answer a question the operator typed in the terminal in that turn".)
+- **No ask sheet, no block.** With `sheet` missing from `.gitsheets/`, a hit is let through and
+  recorded with `let_through: "no ask sheet (…)"`.
+- **It never stops a session by failing.** Bad hook input, a missing transcript or a failed
+  query is one line on stderr and exit 0. A let-through record that cannot be written is one
+  line on stderr; the stop still goes through.
+
+`ask-check --transcript <jsonl>` without `--hook` prints the flagged sentences and exits 1 when
+there are any, for trying a reply by hand.
 
 **Recalls in code.** `opsbot.json` may carry `record.recall`, a list:
 
@@ -679,6 +738,61 @@ last fetch.
    another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
    to run `git worktree add`; the pack's section is the rule.
 
+## The log client library
+
+Every bot that writes the log from its own scripts wrapped `log append|read|state` the same way
+and learned the same lessons. The skill ships the wrapper, so a script needs no temporary file,
+no core path and no wrapper of its own.
+
+| File (under `.agents/skills/opsbot-core/`) | For | How a script loads it |
+| --- | --- | --- |
+| `lib/opsbot-log.cjs` | a JavaScript script | `require(path.join(root, ".agents/skills/opsbot-core/lib/opsbot-log.cjs"))`, or `import log from "…/opsbot-log.cjs"` from an ES module |
+| `lib/opsbot-log.sh` | a POSIX shell script | `. "$ROOT/.agents/skills/opsbot-core/lib/opsbot-log.sh"` |
+| `testing/bin/opsbot-core` | the bot's own tests | `OPSBOT_CORE=<path>` (or `testing/bin` first on `PATH`) |
+
+The paths are stable: they move only with a breaking release. The JavaScript functions, and the
+shell functions that call them:
+
+| JavaScript | Shell | Does |
+| --- | --- | --- |
+| `append(ledger, record \| [records], {force})` | `opsbot_log_append <ledger> [--force]` (records on stdin) | appends to `ledgers/<ledger>` (or `posts/<channel>`); returns `{where: "log" \| "scratch", said}` |
+| `read(sheet, {since, filter, local})` | `opsbot_log_read <sheet> [--since] [--filter]... [--local]` (one JSON record per line) | the records, parsed, oldest first; a name without a slash that is not one of the core's sheets means `ledgers/<name>`; `filter` is one clause or a list |
+| `stateGet(name)` / `stateSet(name, value, {force})` | `opsbot_log_state_get`, `opsbot_log_state_set` | a baseline, `null` when unset |
+| `seen(key)` | `opsbot_log_seen <key>` (status) | whether the key was reported to the session |
+| `writer()` | `opsbot_log_writer` (status) | `{writer, why}` from `log writer` |
+
+What every call does:
+
+- **Null fields are dropped**, at any depth: the log keeps a record as TOML, which has no null.
+- **`at` defaults to now in UTC with milliseconds** (`2026-03-02T15:04:05.123Z`), so records of
+  one second read back in the order they were written. A record's own `at` is kept.
+- **One override for tests:** `OPSBOT_CORE` names the core to run (the kit's units already set
+  it to the real one); unset, it is the core installed beside the library. `OPSBOT_ROOT` names
+  the repo; unset, the git top level of the working directory.
+- **A clear error outside a bot's repo:** no `opsbot.json` at the root throws `not inside a
+  bot's repo`, naming the path. Any core failure throws with the core's first line; the shell
+  functions print one line on stderr and return 2 (bad usage) or 3.
+- **Not the writer.** A bot's repo is often cloned by people too, and a clone that appends to
+  its own copy of the log branch makes a history that never reaches the bot. The checkout that
+  writes the log is the one where `git config opsbot.writer` is `true`; `start` and `infra
+  install` set it there where it is unset. With it unset, the checkout where the loop has run a
+  cycle (its git directory holds the loop's session file) is the writer, so a bot that has not
+  restarted since upgrading keeps writing. Anywhere else (`false`, or unset in a checkout no
+  cycle ran in) `append` writes the record to `.scratch/log/<ledger>.jsonl` and nothing to the
+  log branch, and `said` says so; `stateSet` writes nothing and says so. `{force: true}`
+  (`--force`) writes the log anyway. A read there asks origin's log branch (`log read --repo
+  <origin>`, unless `local`) and adds the checkout's own `.scratch/log` records. `false`
+  marks a checkout that must never write even if a cycle once ran in it. A `log writer` that
+  does not answer `yes` or `no` is an error, never read as "not the writer".
+
+**The test double** answers the `log` commands a script calls (`append`, `read` with `--since`,
+plain `k=v`/`k!=v` filters, `--json-out` or `--ndjson`, `state get|set`, `seen`, `writer`)
+from a directory instead of a branch: `OPSBOT_FAKE_LOG`, else `<OPSBOT_ROOT>/.fake-log`. Appends
+land in `ledgers/<name>.jsonl` or `posts/<channel>.jsonl`, reads come from the same files (so a
+test writes its fixtures there first), a baseline is `state/<name>.json`, `seen` looks in
+`seen.jsonl`, and every call is a line of `calls.jsonl` (`{argv, stdin}`).
+`OPSBOT_FAKE_CORE_FAIL=1` fails every call; `OPSBOT_FAKE_WRITER=0` answers "not the writer".
+
 ## Rules the commands enforce
 
 - The watermark moves only forward, only from the clock, only to a time at or before
@@ -931,6 +1045,15 @@ them. Each bot moving to the log branch had to write the same hook to push them.
     allowlist. A rebase that stops on a conflict is aborted at once.
   A detached checkout, no `origin`, or a branch origin does not have is left alone, as with
   `pull`.
+- **Push only (`repo_sync: push`).** For a bot whose operator pulls for it by choice. At the
+  same moments as `sync`, when the checkout has commits its remote-tracking branch lacks, it
+  pushes them (never forced) and does nothing else: no fetch before, no merge, no
+  fast-forward, no rebase, and no allowlist (a plain push rewrites nothing). A push git refuses
+  because origin has commits the checkout lacks fetches origin's branch into the remote-tracking
+  ref only, to name its head, and is one item keyed `repo-sync:<origin's head>` saying a person
+  must pull, so it is said once per origin head; the closing line says `records not pushed:
+  origin/<branch> has commits this checkout does not`. Any other failure is the closing line's
+  `records not pushed: push failed: <git's line>`. After the person pulls, the next cycle pushes.
 - **What gitsheets leaves in the index.** `gitsheets-axi` commits a record through git plumbing
   and leaves the checkout's index and working tree as they were, so `git status` shows each
   record it wrote as a staged change that would undo it: the old content, the file it removed,

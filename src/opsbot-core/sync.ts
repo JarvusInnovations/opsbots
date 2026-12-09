@@ -386,6 +386,45 @@ export function repoSyncPush(root: string, prefixes: string[]): SyncResult {
   return { ...none, moved: true, push: p ? { ok: false, why: p } : { ok: true } };
 }
 
+/**
+ * `repo_sync: push`: push the checkout's own commits (what it has that its remote-tracking branch
+ * lacks), and nothing else: never a merge, a fast-forward or a rebase, for a bot whose operator
+ * pulls for it. A push refused because origin has commits the checkout lacks is one item keyed
+ * by origin's head (fetched into the remote-tracking ref only, to name it), saying a person must
+ * pull; any other failure is the closing line's `records not pushed: <why>`.
+ */
+export function repoPushOnly(root: string): SyncResult {
+  const none: SyncResult = { moved: false, item: null, why: null, push: null };
+  const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  if (b.code !== 0) return none;
+  const branch = b.stdout.trim();
+  if (git(root, ["remote", "get-url", "origin"]).code !== 0) return none;
+  if (unpushedCount(root) === 0) return none;
+  const r = run("git", ["-C", root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`], { timeoutMs: FETCH_TIMEOUT_MS });
+  if (r.code === 0) return { ...none, push: { ok: true } };
+  // git's hints come last; the line that says why is the one naming the ref
+  if (!/\[rejected\]|non-fast-forward|fetch first/i.test(r.stderr)) {
+    const err = r.stderr.split("\n").filter((l) => l.trim() && !l.startsWith("hint:")).pop();
+    return { ...none, push: { ok: false, why: `push failed: ${(err ?? "timed out").trim().slice(0, 120)}` } };
+  }
+  const f = fetchBranch(root, branch);
+  const head = git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  const theirs = f.ok ? git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim() : "";
+  const refused = `origin/${branch} has commits this checkout does not, so the push was refused`;
+  return {
+    ...none,
+    push: { ok: false, why: refused },
+    item: {
+      key: `repo-sync:${theirs || "unknown"}`,
+      at: nowIso(),
+      conv: "repo",
+      kind: "repo-sync",
+      from: "opsbot-core",
+      text: `The checkout's own commits cannot be pushed: ${branch} is at ${short(head)} here and origin has moved${theirs ? ` to ${short(theirs)}` : ""}. With repo_sync: push the loop never pulls, merges or rebases. A person must pull (or rebase) this checkout; the commits are pushed at the next cycle after that. It is said again only when origin/${branch} moves.`,
+    },
+  };
+}
+
 /** The closing line's note on the checkout's own commits: empty when there was nothing to push. */
 export function pushNote(push: SyncResult["push"]): string {
   if (!push) return "";

@@ -10,20 +10,31 @@
 // exits non-zero with one line on stderr, and `opsbot-slack post` then posts nothing.
 //
 // One call to the Anthropic Messages API, with nothing but the three inputs: no tools, no repo,
-// no session context. Environment:
-//   ANTHROPIC_API_KEY       required
+// no session context. The key is an API key of the bot's own; a bot never screens through an
+// interactive Claude Code login. Environment:
+//   ANTHROPIC_API_KEY_FILE  a file holding the key, mode 600, outside the repo; `opsbot-slack
+//                           post` sets it from streams.slack.screen.key_file
+//   ANTHROPIC_API_KEY       the key itself, used when no key file is named
 //   OPSBOT_SCREEN_MODEL     default claude-opus-5-5
 //   OPSBOT_SCREEN_EFFORT    default low (a yes-or-no judgment against a short list)
-// Node 22, no dependencies.
-import { readFileSync } from "node:fs";
+// The key is never printed, logged or passed on. Node 22, no dependencies.
+import { readFileSync, statSync } from "node:fs";
 
 const fail = (msg) => { console.error(msg); process.exit(1); };
 
 let req;
 try { req = JSON.parse(readFileSync(0, "utf8")); } catch { fail("stdin was not JSON"); }
 if (!req || typeof req.draft !== "string" || typeof req.policy !== "string" || typeof req.destination_class !== "string") fail("stdin needs draft, destination_class and policy");
-const key = process.env.ANTHROPIC_API_KEY;
-if (!key) fail("ANTHROPIC_API_KEY is not set");
+let key = "";
+const keyFile = process.env.ANTHROPIC_API_KEY_FILE;
+if (keyFile) {
+  let st;
+  try { st = statSync(keyFile); } catch { fail(`the key file ${keyFile} does not exist`); }
+  if ((st.mode & 0o077) !== 0) fail(`the key file ${keyFile} is readable by others (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`);
+  try { key = readFileSync(keyFile, "utf8").trim(); } catch (e) { fail(`the key file ${keyFile} cannot be read: ${e.code || e.message}`); }
+  if (!key) fail(`the key file ${keyFile} is empty`);
+} else key = process.env.ANTHROPIC_API_KEY || "";
+if (!key) fail("no API key: set streams.slack.screen.key_file (ANTHROPIC_API_KEY_FILE) or ANTHROPIC_API_KEY");
 
 const system = [
   "You screen one chat message before a bot posts it to a Slack conversation.",

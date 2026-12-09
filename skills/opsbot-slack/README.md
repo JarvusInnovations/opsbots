@@ -179,14 +179,17 @@ DM about it.
 To turn it on:
 
 1. Copy `templates/screen/screen` into the bot's repo (for example `bin/slack-screen`) and make
-   it executable. It calls Claude with an API key in `ANTHROPIC_API_KEY` in the bot's
-   environment. Replace it with your own command if the bot reaches a model another way.
+   it executable. It calls Claude with an API key of the bot's own. Put the key in a file only
+   the bot's user can read, outside the repo:
+   `install -d -m 700 ~/.config/<bot> && (umask 077; cat > ~/.config/<bot>/anthropic-api-key)`,
+   paste the key, press Ctrl-D, and name the file in `screen.key_file`. Never put the key in the
+   repo or `opsbot.json`, and do not point the screen at your own Claude Code login.
 2. Copy the two `templates/screen/policy-*.md` files into the repo and make them specific:
    the internal one lists what even your own team should not read from the bot, the external
    one what no one outside may read.
 3. Add `operators` (your user id) and `screen` to `streams.slack` in `opsbot.json`. SKILL.md
    has the exact block. Every attempt is logged to `posts/slack` on the log branch.
-4. Run `opsbot-slack status`: the `screen` row should say `ok`.
+4. Run `opsbot-slack status`: the `screen` and `screen-key` rows should say `ok`.
 
 The check catches what looks confidential. It cannot know a fact is private unless the policy
 says so.
