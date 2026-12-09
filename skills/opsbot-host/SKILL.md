@@ -25,13 +25,24 @@ the checkout). The repo's `opsbot.json` names the bot and may pin its numbers un
 
 ## Before it runs: root's steps
 
-The CLI never needs root. Three steps come first, run once by someone with sudo:
+The CLI never needs root. These steps come first, run once by someone with sudo:
 
 ```sh
 sudo useradd --create-home --shell /bin/bash <bot>
 sudo loginctl enable-linger <bot>          # user services and timers run while logged out
 echo '<operator> ALL=(<bot>) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/<bot>-operator
+sudo usermod -aG docker <bot>              # where Docker is installed, so the bot can run containers
+sudo install -d -o <bot> -g <bot> -m 700 /mnt/data/<bot>   # only for a worktree root on a data disk
 ```
+
+**The docker group is root on the host.** Anyone in it can start a container that mounts `/`
+and change anything as root. Give it to a bot's own user on purpose, so the bot can build and
+test in containers, and never to a user that does not need it. Set `"host": {"docker": false}`
+on a host where the bot must not have it; `status` then drops the docker rows. Group membership
+is read at login: the bot's running session, and the user manager of a lingering user, keep
+their old groups until they start again (`sudo systemctl restart user@<uid>.service` stops and
+restarts the bot's user services; a reboot also works). `status` says when the group is in
+place but this session does not have it yet.
 
 The desktop also needs the packages: `sudo apt install xvfb openbox x11vnc`. The browser
 needs a Chrome or Chromium on `PATH`; `status` has a row for it. On Ubuntu the `chromium`
@@ -183,6 +194,41 @@ Settings, under `host` in `opsbot.json`:
 A new bot: the operator creates the profile once (`mkdir -m 700 ~/.config/<bot>-chrome`),
 runs `browser session start`, connects over VNC and signs the bot in by hand.
 
+## Worktrees
+
+Every git worktree the bot uses comes from one pool, managed by
+[treehouse](https://github.com/kunchenguid/treehouse), under one root:
+
+```json
+"host": { "worktrees": { "root": "/mnt/data/<bot>" } }
+```
+
+The root is absolute (`~/` allowed) and defaults to `~`. Treehouse keeps its pools in
+`<root>/.treehouse/`, one per repository. Put the root on a data disk when `/` is short of
+space: `status` shows the root's filesystem and free space, and says `differs` when the root
+shares `/` while a data disk already has a directory for this user. It refuses a root inside
+the checkout, in `/tmp` or another place that does not keep its contents.
+
+`worktrees install` sets it up:
+
+- **treehouse at the kit's pinned version.** It downloads that release's archive from GitHub,
+  checks its SHA-256 against the hash the kit carries, and puts `treehouse` in `~/.local/bin`.
+  It never runs the project's install script and never uses `treehouse update`. A new version
+  comes with a kit update that moves the version and its hashes together; run `worktrees
+  install` again after it.
+- **The root and its pool directory**, mode 700. When the root's parent is not writable by the
+  bot (a data disk), it prints the root-only command above and the rest still runs.
+- **The root in every place treehouse reads it**: `~/.config/treehouse/config.toml` (only the
+  `root` line; anything else there is kept), `~/.config/environment.d/` for systemd units, and
+  above `.bashrc`'s interactive guard, each with `TREEHOUSE_NO_UPDATE_CHECK=1`. The bot's session
+  gets `TREEHOUSE_ROOT` from `opsbot-core start`, not from `.claude/settings.json`, so nothing here
+  needs a person to merge. A repo's own `treehouse.toml` would replace the user config, and
+  `TREEHOUSE_ROOT` is set because it outranks that file.
+
+`status` then shows the root treehouse itself would use from the checkout and says `differs`
+when it is not the setting. The bot gets and returns worktrees with `opsbot-core worktree get`
+and `worktree return`; the core's skill has the rules.
+
 ## How to use it
 
 0. On a new user, `bootstrap` first (above), then `sessions keep`.
@@ -195,8 +241,10 @@ runs `browser session start`, connects over VNC and signs the bot in by hand.
    it is the only one that reaches the loop however the session was launched, and without it
    a browser call from the bot reaches the default bridge, which on a shared host is someone
    else's browser.
-4. `status` again until it says all ok.
-5. For a bot that needs a signed-in browser: create the profile, `browser session start`,
+4. `worktrees install --dry-run`, then `worktrees install` ([Worktrees](#worktrees)); then
+   restart the bot's session with `opsbot-core start --continue`.
+5. `status` again until it says all ok.
+6. For a bot that needs a signed-in browser: create the profile, `browser session start`,
    and sign it in over VNC ([the one browser](#the-one-browser)).
 
 Everything is idempotent. A password that exists is never regenerated (it lives in
@@ -208,13 +256,14 @@ Everything is idempotent. A password that exists is never regenerated (it lives 
 
 ### Status
 
-- `scripts/opsbot-host status` — One row per piece (lingering, session retention, node, each tool with gitsheets-axi's version (differs below 2.15.0, which the log branch needs), the desktop units, the VNC password, Chrome, the browser MCP, the environment in repo settings, environment.d and .bashrc): ok, missing or differs, with the command that fixes it. Exit 1 while anything is to fix.
+- `scripts/opsbot-host status` — One row per piece (lingering, session retention, node, each tool with gitsheets-axi's version (differs below 2.15.0, which the log branch needs), the desktop units, the VNC password, Chrome, the browser MCP, the environment in repo settings, environment.d and .bashrc; treehouse's version, the worktree root, its pool directory, its filesystem and free space (differs when it shares / while a data disk has a directory for this user), the root in the user config, environment.d and .bashrc, and the root treehouse itself resolves; with host.docker not false, Docker, the docker group in the database and in this session, and docker info): ok, missing or differs, with the command that fixes it. Exit 1 while anything is to fix.
 
 ### Install
 
 - `scripts/opsbot-host bootstrap [--dry-run] [--tools "a b"|none] [--node <version>] [--no-herdr]` — A fresh Linux user up to a session that can start, with no root: ~/.local/bin and the asdf shims on PATH above .bashrc's interactive guard, asdf, node (the repo's pinned version, else the latest 22; a system node does not count), the GitHub CLI, the AXI tools (gh-axi, gws-axi, slack-axi, gitsheets-axi, agent-recall-axi, chrome-devtools-axi unless --tools names others; a gitsheets-axi older than 2.15.0 is upgraded), agent-recall-axi's session hook for the user, Claude Code, herdr and its agent skill (user-wide: npx skills add -g ogulcancelik/herdr --skill herdr), and the repo's skills from skills-lock.json. Installs only what is missing and prints the sign-ins only a person can do. It is scripts/bootstrap.sh, plain bash, so a machine with no node yet pipes it from the repo; for a bot's user or a person's fresh VM alike.
 - `scripts/opsbot-host desktop install [--dry-run]` — Xvfb, Openbox and x11vnc as user units on the bot's display, VNC bound to the tailnet address only, a VNC password generated once into ~/.config/<bot>/vnc-password. Idempotent; --dry-run prints every file whole and every command.
 - `scripts/opsbot-host sessions keep [--dry-run]` — Set cleanupPeriodDays to 36500 in the bot's user-level ~/.claude/settings.json, every other key untouched, so Claude Code stops pruning its session logs after 30 days: they are its full-resolution memory.
+- `scripts/opsbot-host worktrees install [--dry-run]` — treehouse at the kit's pinned version (the release archive, its SHA-256 checked against the kit, into ~/.local/bin), the root host.worktrees.root names (default ~) and its pool directory <root>/.treehouse at mode 700, and the root in every place treehouse reads it: ~/.config/treehouse/config.toml (root only, the rest kept), environment.d and above .bashrc's interactive guard, with TREEHOUSE_NO_UPDATE_CHECK=1. A root whose parent this user cannot write prints the root-only command. Idempotent; --dry-run prints every file whole.
 - `scripts/opsbot-host browser install [--dry-run]` — chrome-devtools-axi and chrome-devtools-mcp under the bot's node when missing; the bridge port, MCP path and DISPLAY into environment.d and above .bashrc's interactive guard; prints the .claude/settings.json env block for the operator to commit (never writes it).
 
 ### The one browser
