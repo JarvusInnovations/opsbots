@@ -29,4 +29,5 @@ jobs:
       - run: npm install -g gitsheets-axi@2.15.0
       - run: bun run type-check
       - run: bun run check
-      - run: bun test
+      # Many tests start real processes; the 5 s default per test times out on a busy runner.
+      - run: bun test --timeout 30000
