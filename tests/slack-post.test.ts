@@ -658,6 +658,28 @@ describe("the posting identity", () => {
     expect(none.out).toMatch(/^missing\s+identity\s+no posting identity: no slack-axi workspace to read the bot token from/m);
     expect(none.out + none.err).not.toContain("xoxb-fake");
   });
+
+  test("streams.slack.config_dir: the bot's own store wins over the caller's, and status checks it", () => {
+    const b = bot({ config_dir: "~/bot-slack-axi" });
+    const store = (base: string, tok: string) => {
+      mkdirSync(join(base, "workspaces", TEAM), { recursive: true });
+      writeFileSync(join(base, "workspaces", TEAM, "token.json"), JSON.stringify({ token: tok, team_id: TEAM }));
+      writeFileSync(join(base, "config.json"), JSON.stringify({ default_team: TEAM }));
+    };
+    const person = join(b.dir, "config", "slack-axi");
+    store(person, "xoxb-person-fake");
+    // before the bot's store exists: status says so, with the login that makes it
+    const before = b.run(["status"], { env: { SLACK_AXI_TOKEN: "" } });
+    expect(before.out).toMatch(/^missing\s+config_dir\s+~\/bot-slack-axi does not exist/m);
+    expect(before.out).toContain("fix: SLACK_AXI_CONFIG_DIR=~/bot-slack-axi slack-axi auth login");
+    store(join(b.dir, "bot-slack-axi"), "xoxb-botstore-fake");
+    // a caller whose shell points slack-axi at the person's store still posts from the bot's
+    b.run(["post", ESC, "x"], { env: { SLACK_AXI_TOKEN: "", SLACK_AXI_CONFIG_DIR: person } });
+    expect(new Set(authCalls(b).map((c) => c.auth))).toEqual(new Set(["Bearer xoxb-botstore-fake"]));
+    const st = b.run(["status"], { env: { SLACK_AXI_TOKEN: "", SLACK_AXI_CONFIG_DIR: person } });
+    expect(st.out).toMatch(/^ok\s+config_dir\s+slack-axi uses ~\/bot-slack-axi/m);
+    expect(st.out).toMatch(new RegExp(`^ok\\s+identity\\s+posts as ${BOT}, bot_user`, "m"));
+  });
 });
 
 describe("peer bots: the loop guard", () => {
