@@ -258,6 +258,23 @@ cmd_status() {
     esac
   fi
 
+  # the screen's API key file, only when it is set: present, mode 600, an Anthropic key. Never
+  # printed: only its first five characters are read.
+  local kf_cfg; kf_cfg=$(cfg streams.slack.screen.key_file)
+  if [ -n "$kf_cfg" ]; then
+    local kf; kf=$(expand "$kf_cfg")
+    local fix_key="install -d -m 700 $(dirname "$kf_cfg") && (umask 077; cat > $kf_cfg)   # paste the API key (sk-ant-...), then Ctrl-D"
+    case "$kf" in "$ROOT"/*) row differs screen-key "$kf_cfg is inside the repo; a key never goes in the repo" "move it outside the checkout and set streams.slack.screen.key_file to the new path" ;; *)
+    if [ ! -f "$kf" ]; then row missing screen-key "$kf_cfg" "$fix_key"
+    else
+      local kmode; kmode=$(stat -c %a "$kf" 2>/dev/null || stat -f %Lp "$kf")
+      if [ "$kmode" != 600 ]; then row differs screen-key "$kf_cfg is mode $kmode, not 600" "chmod 600 $kf_cfg"
+      elif [ "$(head -c 5 "$kf")" != "sk-an" ]; then row differs screen-key "$kf_cfg does not hold an Anthropic API key (sk-an...)" "$fix_key"
+      else row ok screen-key "$kf_cfg (600, sk-an...)"; fi
+    fi ;;
+    esac
+  fi
+
   # the posting identity: the token slack-axi would post with must be bot_user's (auth.test)
   if [ -n "$(cfg streams.slack.bot_user)" ]; then
     local id; id=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$SKILL/scripts/slack-post.mjs" identity-check 2>&1)

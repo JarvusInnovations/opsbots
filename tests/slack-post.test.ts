@@ -1208,3 +1208,66 @@ describe("mentions that would notify nobody", () => {
     expect(b.axi().some((l) => l.startsWith("members") || l.startsWith("user"))).toBe(false);
   });
 });
+
+describe("the screen's API key: a file of mode 600 named by screen.key_file", () => {
+  const KEY = "sk-ant-api03-fake-test-key-0000";
+
+  test("post names the file to the screen command as ANTHROPIC_API_KEY_FILE, never the key", () => {
+    const b = bot({ ...SCREEN_ALL, screen: { ...SCREEN_ALL.screen, key_file: "~/.config/examplebot/anthropic-api-key" } });
+    writeFileSync(join(b.root, "bin", "screen"), `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+readFileSync(0, "utf8");
+appendFileSync(process.env.TEST_DIR + "/screen-env.log", (process.env.ANTHROPIC_API_KEY_FILE || "none") + "\\n");
+console.log(JSON.stringify({ verdict: "pass" }));
+`);
+    const r = b.run(["post", CHAN, "hello"]);
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(b.dir, "screen-env.log"), "utf8").trim()).toBe(join(b.dir, ".config/examplebot/anthropic-api-key"));
+  });
+
+  test("status: missing, inside the repo, a loose mode, the wrong prefix, then ok; the key is never printed", () => {
+    const b = bot({ ...SCREEN_ALL, screen: { ...SCREEN_ALL.screen, key_file: "~/.config/examplebot/anthropic-api-key" } });
+    const row = () => { const r = b.run(["status"]); expect(r.out + r.err).not.toContain(KEY.slice(0, 8)); return r.out; };
+    expect(row()).toMatch(/^missing\s+screen-key\s+~\/.config\/examplebot\/anthropic-api-key/m);
+    const f = join(b.dir, ".config", "examplebot", "anthropic-api-key");
+    mkdirSync(join(f, ".."), { recursive: true });
+    writeFileSync(f, `${KEY}\n`);
+    chmodSync(f, 0o644);
+    expect(row()).toMatch(/^differs\s+screen-key\s+.* is mode 644, not 600/m);
+    chmodSync(f, 0o600);
+    writeFileSync(f, "xoxb-not-an-api-key\n");
+    expect(row()).toMatch(/^differs\s+screen-key\s+.* does not hold an Anthropic API key \(sk-an\.\.\.\)/m);
+    writeFileSync(f, `${KEY}\n`);
+    expect(row()).toMatch(/^ok\s+screen-key\s+~\/.config\/examplebot\/anthropic-api-key \(600, sk-an\.\.\.\)/m);
+    const inRepo = bot({ ...SCREEN_ALL, screen: { ...SCREEN_ALL.screen, key_file: "~/bot/anthropic-api-key" } });
+    expect(inRepo.run(["status"]).out).toMatch(/^differs\s+screen-key\s+~\/bot\/anthropic-api-key is inside the repo/m);
+    // no key_file: no row (the command finds its own key)
+    expect(bot(SCREEN_ALL).run(["status"]).out).not.toContain("screen-key");
+  });
+
+  test("the reference screen reads the key from the file and refuses a file others can read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opsbot-screen-key-"));
+    dirs.push(dir);
+    const f = join(dir, "key");
+    writeFileSync(f, `${KEY}\n`, { mode: 0o600 });
+    const pre = join(dir, "fake-anthropic.mjs");
+    writeFileSync(pre, `import { appendFileSync } from "node:fs";\nglobalThis.fetch = async (url, init) => { appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify({ url: String(url), key: init.headers["x-api-key"] }) + "\\n"); return { ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ verdict: "pass", passage: "", reason: "" }) }] }) }; };\n`);
+    const run = (env: Record<string, string>) => spawnSync(NODE, [join(SKILL, "templates/screen/screen")], {
+      input: JSON.stringify({ draft: "hi", destination_class: "external", policy: "- no prices" }), encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "", NODE_OPTIONS: `--import ${pre}`, ...env },
+    });
+    const ok = run({ ANTHROPIC_API_KEY_FILE: f });
+    expect(ok.status).toBe(0);
+    expect(JSON.parse(ok.stdout)).toEqual({ verdict: "pass" });
+    expect(JSON.parse(readFileSync(join(dir, "calls.log"), "utf8").trim()).key).toBe(KEY);
+    chmodSync(f, 0o640);
+    const loose = run({ ANTHROPIC_API_KEY_FILE: f });
+    expect(loose.status).toBe(1);
+    expect(loose.stdout).toBe("");
+    expect(loose.stderr).toContain("readable by others");
+    expect(loose.stderr).not.toContain(KEY);
+    const none = run({});
+    expect(none.status).toBe(1);
+    expect(none.stderr).toContain("no API key");
+  });
+});

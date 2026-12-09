@@ -46,6 +46,7 @@ skills/opsbot-github/
 | `ignore_actors` | regular expressions: a matching login's items are recorded seen, not shown (`report: false`), and never wake | `[]` |
 | `automated_prefixes` | a body starting with one is `automated: true` and never wakes | `[<mark>]` |
 | `cap` | the most items one input prints in one check | `50` |
+| `checks` | `false` turns off the failing-check items on the open PRs the bot and the operator opened | `true` |
 | `actions_repos` | `owner/repo` list for `22-github-actions`; separate, so watching runs does not read issues | none |
 | `notification_reasons` | the reasons `35-github-notifications` keeps | `mention, team_mention, review_requested, assign, author` |
 | `wake_records` | repo paths or pathspecs `50-github` greps for links | none |
@@ -85,6 +86,7 @@ url, reply, event, repo, number, type, title, state, ref, ...}`:
 | `review_comment` | `github:review-comment:<id>` | `path`, `line` (the original line when the diff moved on), whether it is a reply, the whole body |
 | `review` | `github:review:<id>` | `verdict` (`approved`, `changes requested`, `commented`, `dismissed`), the whole summary |
 | `release` | `github:release:<repo>@<tag>` | tag and name; `conv` is `github:<repo>` |
+| `check_failed` | `github:check-failed:<repo>#<n>@<head sha>` | an open PR the signed-in login or the operator opened whose head commit's check rollup is failing or errored: `sha`, `checks` (the failing check runs and statuses by name), `ci: "failed"`, `mine`; `from` is `checks`, `at` the latest failure, `url` the first failing check's page. Once per head commit: a new push that fails again is new |
 
 `reply` is the issue or PR's URL; `ref` is its link text (`TAG#12`, `TAG PR#12`, or
 `owner/repo#12` without a tag). A person's text is never cut. Who-is-who on every item:
@@ -92,7 +94,16 @@ url, reply, event, repo, number, type, title, state, ref, ...}`:
 true` (a bot account), `report: false` (`ignore_actors`). A review that is pending, or
 `commented` with no summary, is not an item; its inline comments are. An update whose only news
 is a comment or review shown as its own item is `report: false`. A merge's close is folded into
-the merge.
+the merge. `mine: "bot"` or `mine: "operator"` is on every item of a pull request the signed-in
+login (the bot's own account, or the operator's when the bot has none) or the operator opened:
+work the bot owes.
+
+**The PRs the bot owes.** The first query also carries `viewer { login }` and one search per
+author, `is:pr is:open author:@me` and, with `operator` set, `author:<operator>`, each within the
+`repos` and `org` (no qualifier with `involves`), 50 PRs each with their head commit's check
+rollup; so an idle check is still one query. More than 50 open PRs of one author fails the input
+saying so. This is what a bot needs to fix its own CI before anyone asks; failed runs on other
+branches are `22-github-actions`' (below).
 
 **Overflow is held, not dropped.** Items are printed oldest first, at most `cap`. Past that the
 input exits 1 with `N more GitHub items past the cap …`, so the core holds the watermark and the

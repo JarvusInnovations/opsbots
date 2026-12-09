@@ -589,7 +589,10 @@ function screenFor(cls) {
 
 /** Run the bot's screen: {verdict, passage?, reason?} or {error}. */
 function runScreen(command, request) {
-  const r = spawnSync(command, [], { cwd: root, input: JSON.stringify(request), encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
+  // the API key's file (screen.key_file) is named to the command, never read here or logged
+  const keyFile = typeof screenCfg?.key_file === "string" && screenCfg.key_file ? home(screenCfg.key_file) : null;
+  const env = keyFile ? { ...process.env, ANTHROPIC_API_KEY_FILE: keyFile } : process.env;
+  const r = spawnSync(command, [], { cwd: root, env, input: JSON.stringify(request), encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
   if (r.error) return { error: r.error.code === "ETIMEDOUT" ? `timed out after ${timeoutMs / 1000} s` : r.error.message.split("\n")[0] };
   if (r.status !== 0) return { error: `exit ${r.status ?? r.signal}: ${String(r.stderr || "").trim().split("\n")[0] || "no message"}` };
   let v;

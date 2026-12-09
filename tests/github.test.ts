@@ -264,6 +264,69 @@ describe("heartbeat.d/20-github", () => {
 const run = (id: number, o: any = {}) => ({ id, run_attempt: 1, status: "completed", conclusion: "failure", head_branch: "feature/x", event: "pull_request", name: "CI",
   created_at: T(5), updated_at: T(8), html_url: `https://github.com/${R}/actions/runs/${id}`, actor: { login: "alice" }, ...o });
 
+describe("heartbeat.d/20-github: failing checks on the PRs the bot owes", () => {
+  const HEAD5 = "a5".repeat(20);
+  const HEAD6 = "b6".repeat(20);
+  function owed() {
+    return {
+      viewer: "testbot-gh",
+      repos: {
+        [R]: {
+          items: [
+            pr(5, { author: person("testbot-gh"), updatedAt: T(20), head: HEAD5, rollup: "FAILURE", contexts: [
+              { __typename: "CheckRun", name: "test", conclusion: "FAILURE", completedAt: T(18), detailsUrl: "https://github.com/x/run/1" },
+              { __typename: "CheckRun", name: "lint", conclusion: "SUCCESS", completedAt: T(17), detailsUrl: "https://github.com/x/run/2" },
+              { __typename: "CheckRun", name: "build", conclusion: "TIMED_OUT", completedAt: T(19), detailsUrl: "https://github.com/x/run/3" },
+            ] }),
+            pr(6, { author: person("oper"), updatedAt: T(-300), createdAt: T(-900), head: HEAD6, rollup: "ERROR", contexts: [
+              { __typename: "StatusContext", context: "ci/legacy", state: "ERROR", createdAt: T(-310), targetUrl: "https://ci.example.invalid/6" },
+            ] }),
+            pr(7, { author: person("testbot-gh"), updatedAt: T(-300), createdAt: T(-900), head: "c7".repeat(20), rollup: "SUCCESS", contexts: [] }),
+          ],
+        },
+      },
+      search: {
+        [`is:pr is:open author:@me repo:${R}`]: [`${R}#5`, `${R}#7`],
+        [`is:pr is:open author:oper repo:${R}`]: [`${R}#6`],
+      },
+    };
+  }
+
+  test("check_failed once per head for the bot's and the operator's open PRs, mine on their items, still one query when idle", () => {
+    const e = make(owed(), { repos: [R], operator: "oper" });
+    const r = hb(e);
+    expect(r.status).toBe(0);
+    const failed = r.items.filter((i) => i.event === "check_failed");
+    expect(failed.map((i) => i.key).sort()).toEqual([`github:check-failed:${R}#5@${HEAD5}`, `github:check-failed:${R}#6@${HEAD6}`]);
+    const f5 = failed.find((i) => i.number === 5);
+    expect(f5).toMatchObject({ ci: "failed", mine: "bot", sha: HEAD5, checks: ["test", "build"], from: "checks", at: T(19), url: "https://github.com/x/run/1", type: "pr" });
+    expect(f5.text).toContain("test (failure), build (timed out)");
+    expect(f5.text).toContain("your pull request");
+    expect(failed.find((i) => i.number === 6)).toMatchObject({ mine: "operator", checks: ["ci/legacy"] });
+    // the bot's PR's own update item carries mine too
+    expect(r.items.find((i) => i.key.startsWith(`github:${R}#5@`)).mine).toBe("bot");
+    expect(graphqlCalls(e)[0]!.join(" ")).toContain("author:@me");
+    // seen: not again for the same head; a new head is new
+    const again = hb(e, { OPSBOT_SEEN: (() => { const f = join(e.dir, "seen"); writeFileSync(f, failed.map((i) => i.key).join("\n") + "\n"); return f; })() });
+    expect(again.items.filter((i) => i.event === "check_failed")).toEqual([]);
+    const w = e.world();
+    w.repos[R].items[0].head = "d5".repeat(20);
+    e.setWorld(w);
+    const moved = hb(e, { OPSBOT_SEEN: join(e.dir, "seen") });
+    expect(moved.items.filter((i) => i.event === "check_failed").map((i) => i.sha)).toEqual(["d5".repeat(20)]);
+  });
+
+  test("checks: false reads none; without an operator only the bot's are searched", () => {
+    const off = make(owed(), { repos: [R], operator: "oper", checks: false });
+    expect(hb(off).items.filter((i) => i.event === "check_failed")).toEqual([]);
+    expect(graphqlCalls(off)[0]!.join(" ")).not.toContain("author:");
+    const bot = make(owed(), { repos: [R] });
+    const r = hb(bot);
+    expect(r.items.filter((i) => i.event === "check_failed").map((i) => i.number)).toEqual([5]);
+    expect(graphqlCalls(bot)[0]!.join(" ")).not.toContain("author:oper");
+  });
+});
+
 describe("heartbeat.d/22-github-actions", () => {
   test("failed runs as items: attempt in the key, failed jobs named, default branch then deploy/release first; others left out", () => {
     const w = { repos: { [R]: { default_branch: "develop", runs: [
