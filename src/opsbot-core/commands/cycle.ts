@@ -42,7 +42,7 @@ import {
 } from "../state.js";
 import { runCheck, type CoreInput } from "./check.js";
 import { changedMemoryFiles, memoryDueLine } from "../memory.js";
-import { pushNote, repoSync, repoSyncPush, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
+import { pushNote, repoSync, repoSyncPush, repoPushOnly, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
 import { loadRoutines, routineDueLines } from "../routines.js";
 import { worktreesDailyLine } from "../worktrees.js";
 import { sessionPointer } from "./coldstart.js";
@@ -233,7 +233,7 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
   // `sync`: what happened to the checkout's own commits; the closing line says it
   let records: SyncResult["push"] = null;
   if (settings.repo_sync !== "never" && !decision.fast) {
-    const sync = settings.repo_sync === "sync" ? repoSyncPush(root, syncPaths(root, settings)) : repoSync(root);
+    const sync = settings.repo_sync === "sync" ? repoSyncPush(root, syncPaths(root, settings)) : settings.repo_sync === "push" ? repoPushOnly(root) : repoSync(root);
     records = sync.push ?? null;
     if (sync.item) core.push({ input: "repo-sync", items: [sync.item] });
     unsynced = sync.why;
@@ -337,6 +337,8 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
     let prog: string | null = null;
     if (settings.repo_sync === "sync") {
       if (r.program || (decision.fast && unpushedCount(root) > 0)) records = repoSyncPush(root, syncPaths(root, settings)).push ?? records;
+    } else if (settings.repo_sync === "push") {
+      if (r.program || (decision.fast && unpushedCount(root) > 0)) records = repoPushOnly(root).push ?? records;
     } else prog = r.program ? pushCommits(root) : null;
     const why = [pushed.why, prog].filter(Boolean).join("; ") || null;
     releaseLock(root);
@@ -488,6 +490,8 @@ function cycleEndBranch(
   let prog: string | null = null;
   if (settings.repo_sync === "sync") {
     if (unpushedCount(root) > 0) own = repoSyncPush(root, syncPaths(root, settings)).push ?? null;
+  } else if (settings.repo_sync === "push") {
+    own = repoPushOnly(root).push ?? null;
   } else prog = files.length && !progWhy ? pushCommits(root) : null;
   const pushed = pushLog(root, branch, nowMs());
   releaseLock(root);

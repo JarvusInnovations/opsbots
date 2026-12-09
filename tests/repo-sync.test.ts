@@ -230,10 +230,10 @@ describe("the allowlist", () => {
     const { b } = synced();
     expect(cli(b, ["settings", "validate"]).code).toBe(0);
     const raw = JSON.parse(readFileSync(join(b.root, "opsbot.json"), "utf8"));
-    writeFileSync(join(b.root, "opsbot.json"), JSON.stringify({ ...raw, repo_sync: "push" }));
+    writeFileSync(join(b.root, "opsbot.json"), JSON.stringify({ ...raw, repo_sync: "fetch" }));
     const bad = cli(b, ["settings", "validate"]);
     expect(bad.code).toBe(1);
-    expect(bad.out).toContain("repo_sync must be pull, sync or never");
+    expect(bad.out).toContain("repo_sync must be pull, sync, push or never");
     writeFileSync(join(b.root, "opsbot.json"), JSON.stringify({ ...raw, repo_sync_paths: ["../x", "."] }));
     const paths = cli(b, ["settings", "validate"]);
     expect(paths.code).toBe(1);
@@ -408,5 +408,70 @@ describe("gitsheets' stale index", () => {
     writeFileSync(join(b.root, "rules.md"), "an edit not committed\n");
     const main = listWorktrees(b.root, Date.now()).find((w) => w.main)!;
     expect(main.dirty).toBe(1);
+  });
+});
+
+describe("repo_sync: push", () => {
+  test("ahead: the bot's commit is pushed by a quiet cycle begin; any commit, no allowlist", () => {
+    const { b, remote } = synced({ repo_sync: "push" });
+    const mine = commitFile(b.root, "rules.md", "a rule the operator asked for\n", "edit the rule card");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("records pushed");
+    expect(originHead(remote)).toBe(mine);
+  });
+
+  test("behind: never fast-forwarded, nothing said", () => {
+    const { b, person } = synced({ repo_sync: "push" });
+    const before = head(b.root);
+    push(person, "notes.md", "a note\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(0);
+    expect(head(b.root)).toBe(before);
+    expect(r.out).not.toContain("repo-sync");
+    expect(r.out).not.toContain("records");
+  });
+
+  test("diverged: the push is refused, nothing rebased or merged, one item saying a person must pull, once per origin head", () => {
+    const { b, person, remote } = synced({ repo_sync: "push" });
+    const mine = record(b, "a");
+    const theirs = push(person, "notes.md", "x\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(10);
+    expect(r.out).toContain(`repo-sync:${theirs}`);
+    expect(r.out).toContain("A person must pull");
+    expect(r.out).toContain("records not pushed: origin/main has commits this checkout does not");
+    expect(head(b.root)).toBe(mine);
+    expect(git(b.root, "log", "--format=%s", "-2").trim().split("\n")).toEqual(["work: a", "init"]);
+    expect(rebasing(b)).toBe(false);
+    expect(originHead(remote)).toBe(theirs);
+    expect(cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-02T15:01:00Z" }).code).toBe(0);
+    const quiet = cli(b, ["cycle", "begin"], { now: T2 });
+    expect(quiet.code).toBe(0);
+    expect(quiet.out).toContain("records not pushed:");
+    expect(head(b.root)).toBe(mine);
+    expect(cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-02T15:21:00Z" }).code).toBe(0);
+    // the operator pulls for it: the next cycle pushes
+    git(b.root, "pull", "-q", "--rebase", "origin", "main");
+    const after = cli(b, ["cycle", "begin"], { now: T3 });
+    expect(after.out).toContain("records pushed");
+    expect(originHead(remote)).toBe(head(b.root));
+  });
+
+  test("cycle end pushes a record committed during the cycle", () => {
+    const { b, remote } = synced({ repo_sync: "push" });
+    writeStream(b, [{ key: "chat:c:1", at: "2026-03-02T14:58:00Z", conv: "c", kind: "group", from: "p", text: "hi" }]);
+    expect(cli(b, ["cycle", "begin"], { now: T }).code).toBe(10);
+    const mine = record(b, "during");
+    const r = cli(b, ["cycle", "end", "--records", "1"], { now: "2026-03-02T15:01:00Z" });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("records pushed");
+    expect(originHead(remote)).toBe(mine);
+  });
+
+  test("settings validate accepts push", () => {
+    const { b } = synced({ repo_sync: "push" });
+    expect(cli(b, ["settings", "validate"]).code).toBe(0);
+    expect(withDefaults({ ...BASE_SETTINGS, repo_sync: "push" }).repo_sync).toBe("push");
   });
 });

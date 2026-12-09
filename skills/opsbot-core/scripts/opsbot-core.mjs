@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "279df66" : "dev";
+    VERSION = true ? "b10c925" : "dev";
   }
 });
 
@@ -1903,7 +1903,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "cycle begin [--full] [--skip-hook <name>]...",
-            summary: "Refuse while another writer holds the checkout (exit 30, `wait \xB7 \u2026 \xB7 next <s>`); take the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forward a clean checkout that is behind (one that cannot is a `repo-sync` item), and with `sync` push the checkout's own commits, rebased onto origin when both moved and every one stays under `repo_sync_paths` (else one item, nothing changed); record outages; run `cycle.d/begin/`; run the check. A wake from a wake file whose `wake.files` entry names its inputs (`{file, inputs}`) runs a fast check: only those inputs, the last full check's window, the watermark left alone, only `cycle.d/begin/` scripts named `*.fast`, and a `fast` field naming the inputs and when the next full check is due; a quiet deadline, a full check older than `check.full_minutes` (10; 0 turns fast checks off), a failed last check or `--full` runs the full check. Exit 0 nothing new (lock released), 10 new, 20 degraded (lock kept until `cycle end`). With `wake.files` set, a `wake` field says whether the live-wake monitor is armed and prints the call that arms it. With `loop.schedule: monitor`, on 0 and 30 the `wake` field holds the schedule monitor's state and the one Monitor call to make now. With `sleep` set, a nothing-new begin that finds the loop quiet for `after_minutes` prints a `sleep` field in place of `wake`: arm nothing, end the turn. A begin that finds `.git/opsbot-sleep` removes it and logs the wake. `--skip-hook <name>` (repeatable) runs the cycle without that `cycle.d/begin/` script, says so on the first line and records `skipped_hooks`; an unknown name exits 2. Each begin script's time rides the cycle's record (`hooks`); one over 60% of the script limit on three cycles in a row is a `hook-times` item."
+            summary: "Refuse while another writer holds the checkout (exit 30, `wait \xB7 \u2026 \xB7 next <s>`); take the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forward a clean checkout that is behind (one that cannot is a `repo-sync` item), and with `sync` push the checkout's own commits, rebased onto origin when both moved and every one stays under `repo_sync_paths` (else one item, nothing changed); with `push` only push them, never pulling (a refusal because origin moved is one item saying a person must pull); record outages; run `cycle.d/begin/`; run the check. A wake from a wake file whose `wake.files` entry names its inputs (`{file, inputs}`) runs a fast check: only those inputs, the last full check's window, the watermark left alone, only `cycle.d/begin/` scripts named `*.fast`, and a `fast` field naming the inputs and when the next full check is due; a quiet deadline, a full check older than `check.full_minutes` (10; 0 turns fast checks off), a failed last check or `--full` runs the full check. Exit 0 nothing new (lock released), 10 new, 20 degraded (lock kept until `cycle end`). With `wake.files` set, a `wake` field says whether the live-wake monitor is armed and prints the call that arms it. With `loop.schedule: monitor`, on 0 and 30 the `wake` field holds the schedule monitor's state and the one Monitor call to make now. With `sleep` set, a nothing-new begin that finds the loop quiet for `after_minutes` prints a `sleep` field in place of `wake`: arm nothing, end the turn. A begin that finds `.git/opsbot-sleep` removes it and logs the wake. `--skip-hook <name>` (repeatable) runs the cycle without that `cycle.d/begin/` script, says so on the first line and records `skipped_hooks`; an unknown name exits 2. Each begin script's time rides the cycle's record (`hooks`); one over 60% of the script limit on three cycles in a row is a `hook-times` item."
           },
           {
             usage: "check [--no-commit]",
@@ -1911,7 +1911,7 @@ var init_reference = __esm({
           },
           {
             usage: "cycle end --records N [--degraded] [--summary TEXT]",
-            summary: "Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (with `repo_sync: sync`, the checkout's own unpushed commits are synced as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle."
+            summary: "Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (with `repo_sync: sync` or `push`, the checkout's own unpushed commits are synced or pushed as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle."
           },
           {
             usage: "check --peek",
@@ -2055,7 +2055,7 @@ var init_reference = __esm({
           },
           { usage: "ask-check [--hook] [--transcript PATH]", summary: "With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0." },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
+          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
         ]
       }
     ];
@@ -3668,8 +3668,8 @@ function validateSettings(raw) {
   str2(raw, "gate_word", "", false, /^[A-Z]{3,}$/, "must be three or more capital letters");
   posInt(raw, "lock_max_minutes", "");
   problems.push(...oldSettingProblems(raw));
-  if (raw.repo_sync !== void 0 && raw.repo_sync !== "pull" && raw.repo_sync !== "sync" && raw.repo_sync !== "never" && raw.repo_sync !== "pull-on-clean" && raw.repo_sync !== "never-pull") {
-    problems.push(`repo_sync must be pull, sync or never (got ${JSON.stringify(raw.repo_sync)})`);
+  if (raw.repo_sync !== void 0 && raw.repo_sync !== "pull" && raw.repo_sync !== "sync" && raw.repo_sync !== "push" && raw.repo_sync !== "never" && raw.repo_sync !== "pull-on-clean" && raw.repo_sync !== "never-pull") {
+    problems.push(`repo_sync must be pull, sync, push or never (got ${JSON.stringify(raw.repo_sync)})`);
   }
   if (raw.repo_sync_paths !== void 0) {
     if (!Array.isArray(raw.repo_sync_paths)) problems.push("repo_sync_paths must be a list of repo-relative path prefixes");
@@ -3944,7 +3944,7 @@ function withDefaults(raw, root) {
     liveness,
     runtime: { adapter: "herdr", agent: rt.agent },
     streams,
-    repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : "pull",
+    repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
     check: { full_minutes: isObj2(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
@@ -11547,6 +11547,36 @@ function repoSyncPush(root, prefixes) {
   const p = pushCommits(root);
   return { ...none, moved: true, push: p ? { ok: false, why: p } : { ok: true } };
 }
+function repoPushOnly(root) {
+  const none = { moved: false, item: null, why: null, push: null };
+  const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  if (b.code !== 0) return none;
+  const branch = b.stdout.trim();
+  if (git(root, ["remote", "get-url", "origin"]).code !== 0) return none;
+  if (unpushedCount(root) === 0) return none;
+  const r = run("git", ["-C", root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`], { timeoutMs: FETCH_TIMEOUT_MS });
+  if (r.code === 0) return { ...none, push: { ok: true } };
+  if (!/\[rejected\]|non-fast-forward|fetch first/i.test(r.stderr)) {
+    const err = r.stderr.split("\n").filter((l) => l.trim() && !l.startsWith("hint:")).pop();
+    return { ...none, push: { ok: false, why: `push failed: ${(err ?? "timed out").trim().slice(0, 120)}` } };
+  }
+  const f = fetchBranch(root, branch);
+  const head2 = git(root, ["rev-parse", "HEAD"]).stdout.trim();
+  const theirs = f.ok ? git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim() : "";
+  const refused = `origin/${branch} has commits this checkout does not, so the push was refused`;
+  return {
+    ...none,
+    push: { ok: false, why: refused },
+    item: {
+      key: `repo-sync:${theirs || "unknown"}`,
+      at: nowIso(),
+      conv: "repo",
+      kind: "repo-sync",
+      from: "opsbot-core",
+      text: `The checkout's own commits cannot be pushed: ${branch} is at ${short(head2)} here and origin has moved${theirs ? ` to ${short(theirs)}` : ""}. With repo_sync: push the loop never pulls, merges or rebases. A person must pull (or rebase) this checkout; the commits are pushed at the next cycle after that. It is said again only when origin/${branch} moves.`
+    }
+  };
+}
 function pushNote(push) {
   if (!push) return "";
   return push.ok ? " \xB7 records pushed" : ` \xB7 records not pushed: ${push.why}`;
@@ -13250,7 +13280,7 @@ function cycleBegin(forceFull, skip = []) {
   let unsynced = null;
   let records = null;
   if (settings.repo_sync !== "never" && !decision.fast) {
-    const sync = settings.repo_sync === "sync" ? repoSyncPush(root, syncPaths(root, settings)) : repoSync(root);
+    const sync = settings.repo_sync === "sync" ? repoSyncPush(root, syncPaths(root, settings)) : settings.repo_sync === "push" ? repoPushOnly(root) : repoSync(root);
     records = sync.push ?? null;
     if (sync.item) core.push({ input: "repo-sync", items: [sync.item] });
     unsynced = sync.why;
@@ -13340,6 +13370,8 @@ function cycleBegin(forceFull, skip = []) {
     let prog = null;
     if (settings.repo_sync === "sync") {
       if (r.program || decision.fast && unpushedCount(root) > 0) records = repoSyncPush(root, syncPaths(root, settings)).push ?? records;
+    } else if (settings.repo_sync === "push") {
+      if (r.program || decision.fast && unpushedCount(root) > 0) records = repoPushOnly(root).push ?? records;
     } else prog = r.program ? pushCommits(root) : null;
     const why = [pushed.why, prog].filter(Boolean).join("; ") || null;
     releaseLock(root);
@@ -13462,6 +13494,8 @@ function cycleEndBranch(root, settings, text, branch, o) {
   let prog = null;
   if (settings.repo_sync === "sync") {
     if (unpushedCount(root) > 0) own = repoSyncPush(root, syncPaths(root, settings)).push ?? null;
+  } else if (settings.repo_sync === "push") {
+    own = repoPushOnly(root).push ?? null;
   } else prog = files.length && !progWhy ? pushCommits(root) : null;
   const pushed = pushLog(root, branch, nowMs());
   releaseLock(root);
