@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+// heartbeat.d: the health of the Google Chat push, installed by the opsbot-google skill. It prints
+// no items: the bot's own chat reader turns messages into items, and the Chat wake file's
+// wake.files entry names that reader beside this script so a wake runs both. It reads the
+// listener's state file only (no Google call, no write, so it is the same under OPSBOT_PEEK=1)
+// and exits 1 with one reason per line when: there is no state; a problem stands; no space is on
+// record; a space's subscription is missing, not ACTIVE, lapsed, or could not be made; spaces were
+// left past max_spaces; or the last pull is older than stale_minutes. While it fails, the bot's
+// reader still reads at every check: a message in a space without a healthy subscription waits
+// for the next check, not for ever. Nothing when streams.chat_push.enabled is not true.
+// The logic is the skill's scripts/google-push.mjs (OPSBOT_GOOGLE_PUSH names another copy).
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const lib = process.env.OPSBOT_GOOGLE_PUSH || join(root, ".agents/skills/opsbot-google/scripts/google-push.mjs");
+let m;
+try { m = await import(pathToFileURL(lib).href); } catch (e) {
+  console.error(`cannot load ${lib}: ${e.code || e.message}; install the opsbot-google skill`);
+  process.exit(1);
+}
+process.exitCode = await m.main(["heartbeat", "chat"]);

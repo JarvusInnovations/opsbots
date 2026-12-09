@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// monitor.d: the Google Chat push listener, installed by the opsbot-google skill. `opsbot-core
+// infra install` runs it as a user service. It hears, within seconds, a direct message to
+// streams.chat_push.account or a mention of it, through one Workspace Events subscription per
+// Chat space that delivers to a Pub/Sub topic, and a pull subscription on that topic:
+//   1. lists the spaces (every space, group chat and direct message the account is a member of
+//      with spaces: "all", listed again every relist_minutes; or the spaces named) and ensures a
+//      subscription to new messages in each (finds its own by target and topic, then creates,
+//      reactivates or extends it): new or unhealthy spaces at each listing, every space every
+//      renew_hours, and again after any lifecycle event;
+//   2. per message event, looks the message up for its sender and mentions only (the text too,
+//      in memory, when mention_names are set) and decides: a direct message, a mention of
+//      user_id (or a mention name), or wake_on_every_message wakes the bot; anything else, and the
+//      account's own messages, do not;
+//   3. appends one line per wake to the wake file:
+//      {key: "gchat:<message name>", type: "message", reason: "dm"|"mention"|"space"|"unchecked",
+//       account, space, message, recorded_at}: never a word of the text, never the sender;
+//   4. then writes its state (temporary file, rename), then acknowledges the batch;
+//   5. then runs `$OPSBOT_CORE wake backstop`, detached, one at a time.
+// A failure is a problem by kind (sign-in, spaces, watch, lookup, payload, pull, write), raised
+// once in the wake file after problem_after_minutes (sign-in at once) and kept in the state file
+// until a success. The logic is the skill's scripts/google-push.mjs (OPSBOT_GOOGLE_PUSH names
+// another copy). No model is called here, and no message is read for the bot: the wake runs the
+// bot's own chat reader, which reads it.
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = process.env.OPSBOT_ROOT || process.cwd();
+const lib = process.env.OPSBOT_GOOGLE_PUSH || join(root, ".agents/skills/opsbot-google/scripts/google-push.mjs");
+let m;
+try { m = await import(pathToFileURL(lib).href); } catch (e) {
+  console.error(`cannot load ${lib}: ${e.code || e.message}; install the opsbot-google skill (npx skills add JarvusInnovations/opsbots --skill opsbot-google)`);
+  process.exit(1);
+}
+process.exitCode = await m.main(["listen", "chat"]);

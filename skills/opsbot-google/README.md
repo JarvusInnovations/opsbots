@@ -1,15 +1,17 @@
-# Wake an ops bot when mail arrives or a meeting transcript is written
+# Wake an ops bot when mail arrives, a meeting transcript is written, or someone messages it in Google Chat
 
 For Meet, Google sends the event only for meetings the account organized. A meeting the bot's
 account was only invited to produces no event, so the bot never hears of its transcript. Make the
 bot's account the organizer of the meetings it should hear about.
 
-This skill makes an ops bot hear, within seconds, that mail reached its Gmail inbox, or that
-Google Meet wrote a transcript for one of its meetings. Without it, the bot sees these only at its
+This skill makes an ops bot hear, within seconds, that mail reached its Gmail inbox, that
+Google Meet wrote a transcript for one of its meetings, or that someone sent its Google account a
+direct message or mentioned it in a Google Chat space. Without it, the bot sees these only at its
 next scheduled check. With it, Google tells a small listener, the listener writes one line saying
 "mail arrived, this many" or "a transcript was written", and the bot's session wakes and looks.
 
-The two halves are independent: install either or both. Nothing here sends mail: the listeners
+The three parts are independent: install any of them. The Chat part only wakes the bot: the
+bot's own chat reader, which already reads its Google Chat at every check, reads the message. Nothing here sends mail: the listeners
 only listen, and the skill's two Gmail readers (below) only read. The Gmail
 listener cannot read a message: its permission is to see that mail exists, not what it says. The
 Meet listener writes the transcript's resource name and nothing else, and the skill's Meet reader
@@ -21,7 +23,9 @@ and a Google Cloud project you can create Pub/Sub objects and an OAuth client in
 `gws-axi` CLI signed in as the bot's user to each mailbox (`gws-axi auth`), for the skill's
 readers, or an inbox reader of the bot's own (a `heartbeat.d/` script that turns mail into
 items). For Meet, a
-Google Workspace account (the Meet API's events need one) and its directory id (step 4).
+Google Workspace account (the Meet API's events need one) and its directory id (step 4). For
+Chat, a chat reader of the bot's own (a `heartbeat.d/` script) and the account's Chat user id
+(step 4).
 
 ## 1. The cloud objects
 
@@ -31,28 +35,32 @@ Per source, you need four things in your project:
 1. a topic;
 2. permission for Google's push service to publish to it (`roles/pubsub.publisher`), for
    Gmail `serviceAccount:gmail-api-push@system.gserviceaccount.com`, for Meet
-   `serviceAccount:meet-api-event-push@system.gserviceaccount.com`;
+   `serviceAccount:meet-api-event-push@system.gserviceaccount.com`, for Chat
+   `serviceAccount:chat-api-push@system.gserviceaccount.com`;
 3. a pull subscription on that topic;
 4. permission for the bot's Google account to pull from it (`roles/pubsub.subscriber` for
    `user:<the bot's address>`).
 
-`templates/infra/gmail/` and `templates/infra/meet/` are OpenTofu modules that make exactly
+`templates/infra/gmail/`, `templates/infra/meet/` and `templates/infra/chat/` are OpenTofu modules that make exactly
 these, with every name a required input; call the one you need from your own infrastructure
 code. `templates/infra/README.md` gives the same lists for making them by hand. If your
 organization restricts sharing to its own domain, the publisher grant needs an exception for
-Google's account. For Meet, the topic must be in the project that owns the OAuth client (step 2).
+Google's account. For Meet and Chat, the topic must be in the project that owns the OAuth client
+(step 2).
 
 ## 2. The OAuth client
 
 In the Google Cloud console, under APIs and services, enable the **Cloud Pub/Sub API**, plus the
-**Gmail API** for Gmail, or the **Google Meet REST API** and the **Google Workspace Events API**
-for Meet. Then create an OAuth client of type **Desktop app** and download its JSON. Keep it
+**Gmail API** for Gmail, the **Google Meet REST API** and the **Google Workspace Events API**
+for Meet, or the **Google Chat API** and the **Google Workspace Events API** for Chat (Chat needs
+no Chat app configured: the listener only reads, as the bot's own account). Then create an OAuth client of type **Desktop app** and download its JSON. Keep it
 outside the bot's repo. If the consent screen is in testing, add the bot's account as a test
 user.
 
 ## 3. Install the scripts
 
-From the bot's repo, with `--source gmail` (the default), `meet` or `both`:
+From the bot's repo, with `--source gmail` (the default), `meet`, `chat`, `both` (Gmail and
+Meet), `all`, or a list such as `gmail,chat`:
 
 ```sh
 .agents/skills/opsbot-google/scripts/opsbot-google install --source both
@@ -85,15 +93,33 @@ place of `10-gmail-inbox` and delete the kit's readers from `opsbot.d/heartbeat.
     "project": "example-project",
     "topic": "example-meet-topic",
     "subscription": "example-meet-sub"
+  },
+  "chat_push": {
+    "enabled": true,
+    "account": "bot@example.com",
+    "user_id": "users/100000000000000000001",
+    "project": "example-project",
+    "topic": "example-chat-topic",
+    "subscription": "example-chat-sub",
+    "spaces": "all"
   }
 },
 "wake": { "files": [
   { "file": "~/.cache/examplebot/gmail-push.jsonl", "inputs": ["15-gmail-push", "10-gmail-inbox"] },
-  { "file": "~/.cache/examplebot/meet-push.jsonl", "inputs": ["25-meet-transcripts"] }
+  { "file": "~/.cache/examplebot/meet-push.jsonl", "inputs": ["25-meet-transcripts"] },
+  { "file": "~/.cache/examplebot/chat-push.jsonl", "inputs": ["16-chat-push", "20-chat"] }
 ] }
 ```
 
 Commit the change.
+
+For Chat, `20-chat` above stands for the bot's own chat reader: name the script that already
+reads its Google Chat. A wake then runs that reader at once. `"spaces": "all"` covers every space,
+group chat and direct message the account is in, and a new direct message is picked up within
+ten minutes (its first message reaches the bot at the next check). Instead, you can list the
+space ids. A message wakes the bot when it is a direct message to the account or mentions it;
+other messages in a space do not, unless `wake_on_every_message` says so. If people type the
+bot's name instead of picking the mention, list the names in `mention_names`.
 
 The readers (`10-gmail-inbox`, `11-gmail-sent`) never change a mailbox. By default they show a
 sender as a name and a domain and never a message's text (`"privacy": "full"` shows addresses and
@@ -106,7 +132,7 @@ with it: `bin/gmail-apply` (apply a gmailctl filter config committed in the repo
 `bin/gmail-unsubscribe` (one-click unsubscribe from senders you name). Each only shows what it
 would do unless run with `--apply`, and the bot runs that only when you tell it to.
 
-## 4. Meet: the account's directory id
+## 4. Meet and Chat: the account's ids
 
 The Meet listener subscribes to events for one Google Workspace user, named by its directory id
 (a long number), not its address. The skill does not look it up for you. A Workspace admin can
@@ -120,6 +146,9 @@ read it:
 Put it in `streams.meet_push.user_id`. `opsbot-google status --source meet` shows the same
 instructions while it is missing.
 
+For Chat, `user_id` is the account's Chat user, `users/` and the same id. It is also the sender
+of any message the account posted, as the bot's chat reader sees it (`sender.name`).
+
 ## 5. Sign the listener in
 
 ```sh
@@ -132,9 +161,12 @@ when the browser fails to load a `127.0.0.1` page, copy that page's address and 
 the terminal.
 
 The grant is saved in `~/.config/<bot>/google-push-token.json`, readable only by the bot's user.
-It is the listeners' own, separate from any other tool's sign-in. Both sources share the file by
-default, so sign in for both at once (`--source both`); `login` refuses a one-source sign-in that
-would drop the other, enabled source's permissions.
+It is the listeners' own, separate from any other tool's sign-in, even one the bot's chat reader
+already holds. All sources share the file by default, so sign in for every source you use at once
+(`--source both`, or a list such as `gmail,chat`); `login` refuses a sign-in that would drop
+another enabled source's permissions, and names the list to use. For Chat it asks to read
+messages and spaces: it reads a message's sender and mentions to decide whether to wake the bot,
+and writes neither.
 
 ## 6. Start it
 
@@ -150,10 +182,13 @@ the mail, or of Google writing the transcript (usually some minutes after the me
 
 ## When something is wrong
 
-The listeners' logs are `journalctl --user -u opsbot-<bot>-monitor-30-gmail-push` and
-`…-35-meet-transcripts`. When something fails for more than five minutes, the listener writes one
+The listeners' logs are `journalctl --user -u opsbot-<bot>-monitor-30-gmail-push`,
+`…-35-meet-transcripts` and `…-32-chat-push`. When something fails for more than five minutes, the listener writes one
 `problem` line and the bot's check reports the `15-gmail-push` or `25-meet-transcripts` input as
-failed until it recovers, so a dead push never looks like a quiet inbox or a quiet calendar. A
+failed until it recovers, so a dead push never looks like a quiet inbox or a quiet calendar.
+For Chat, `status --source chat` shows one row per space: if Google refuses a space (a kind of
+direct message it does not allow, for example), that row and the `16-chat-push` input say so, and
+messages there reach the bot at its regular checks. A
 `sign-in` problem is reported at once: run `login` again.
 
 No Meet event for a meeting? Check first that the bot's account organized it.
