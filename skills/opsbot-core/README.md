@@ -18,7 +18,9 @@ npx skills add JarvusInnovations/opsbots --skill opsbot-core
    commit it, and run `scripts/opsbot-core settings validate`.
 2. Put at least one stream adapter in `opsbot.d/heartbeat.d/` (a channel skill installs
    one) and an escalation script in `opsbot.d/escalate.d/`.
-3. `scripts/opsbot-core hook install` for the cold-start hook and read-gate.
+3. Start the session with `scripts/opsbot-core start` (a two-line `bin/start` shim in the
+   repo calls it): it passes the cold-start hook and read-gate itself. Run
+   `scripts/opsbot-core hook install` only if every session in the repo should have them.
 4. Start the session as a named agent in the runtime (herdr), give it `loop.prompt`, and
    run `scripts/opsbot-core infra install` for the watchdog and nudge timers.
 

@@ -49,7 +49,7 @@ import { sessionPointer } from "./coldstart.js";
 import { lastModel, readEvents } from "../transcript.js";
 import { driftReport, sessionDrift } from "../drift.js";
 import { rootFrom } from "../treehouse.js";
-import { worktreeHooksInFiles } from "./hook.js";
+import { kitHooksInFiles, worktreeHooksInFiles } from "./hook.js";
 import { basename, grownFiles, readWakeBase, readWakeRecord, recordWakeBase, scheduleLines, wakeCounts, wakeFiles, wakeLines } from "../wake.js";
 import { decideFast } from "../fast.js";
 import { runRecall } from "../record.js";
@@ -121,7 +121,8 @@ function driftLines(root: string, s: Settings): string[] {
   } catch {
     wt = undefined; // a bad root is settings validate's to name
   }
-  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs), wt), `\`${cliInvocation()} start --continue\``);
+  const kit = kitHooksInFiles(root);
+  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs), wt, !!(kit.SessionStart && kit.PreToolUse)), `\`${cliInvocation()} start --continue\``);
 }
 
 export function cycleCommand(args: string[]): Record<string, unknown> {

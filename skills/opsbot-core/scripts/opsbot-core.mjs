@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "ba3c55b" : "dev";
+    VERSION = true ? "1c0ae8c" : "dev";
   }
 });
 
@@ -1933,7 +1933,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this."
+            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
@@ -2051,7 +2051,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "hook install|uninstall|status [--scope project|global] [--dir PATH]",
-            summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default. `status` also lists the three worktree hooks `start` passes (never written here) and whether this session has them."
+            summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks in a settings file; project scope by default. Optional: without it `start` passes both. `status` lists all five hooks, where each comes from (this file, another settings file, or `start`), and whether this session has them."
           },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
           { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
@@ -3402,6 +3402,7 @@ var init_treehouse = __esm({
 
 // src/opsbot-core/settings.ts
 import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
 import { isAbsolute as isAbsolute2, join as join6, relative } from "node:path";
 function wakeEntry(v) {
   if (typeof v === "string") return v.trim() ? { entry: { file: v, inputs: null } } : { problem: "wake.files entries must not be empty" };
@@ -3587,6 +3588,12 @@ function validateSettings(raw) {
   if (streams) {
     for (const k of keysOf(streams)) {
       if (!isObj2(streams[k])) problems.push(`streams.${k} must be an object`);
+    }
+    for (const e of STREAM_ENV) {
+      const st = streams[e.stream];
+      if (!isObj2(st) || !(e.key in st)) continue;
+      const v = st[e.key];
+      if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
   }
   const host = obj(raw, "host", "", false);
@@ -3875,7 +3882,15 @@ function trySettings(root) {
   const p = join6(root, SETTINGS_FILE);
   return existsSync7(p) ? tryText(readFileSync5(p, "utf8")) : null;
 }
-var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE;
+function streamEnvOf(s, home = homedir4()) {
+  const out = {};
+  for (const e of STREAM_ENV) {
+    const v = s.streams?.[e.stream]?.[e.key];
+    if (typeof v === "string" && v) out[e.env] = v.startsWith("~/") ? join6(home, v.slice(2)) : v;
+  }
+  return out;
+}
+var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE, STREAM_ENV;
 var init_settings = __esm({
   "src/opsbot-core/settings.ts"() {
     "use strict";
@@ -3925,6 +3940,9 @@ var init_settings = __esm({
     REFERENCE_TAG = /^[A-Z][A-Z0-9]*$/;
     REFERENCE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
     INSTALLED_CORE = ".agents/skills/opsbot-core/scripts/opsbot-core";
+    STREAM_ENV = [
+      { stream: "slack", key: "config_dir", env: "SLACK_AXI_CONFIG_DIR" }
+    ];
   }
 });
 
@@ -4666,13 +4684,13 @@ var init_routine_store = __esm({
 // src/opsbot-core/memory.ts
 import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync11, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync4, rmSync as rmSync4, statSync as statSync2, writeFileSync as writeFileSync6 } from "node:fs";
-import { homedir as homedir4 } from "node:os";
+import { homedir as homedir5 } from "node:os";
 import { basename as basename4, dirname as dirname4, join as join9, relative as relative4, resolve as resolve5, sep as sep3 } from "node:path";
 function memoryDir(root, s) {
   return s.memory ? resolve5(root, s.memory.dir) : null;
 }
 function resolveDir(root, p) {
-  const home = p === "~" || p.startsWith("~/") ? homedir4() + p.slice(1) : p;
+  const home = p === "~" || p.startsWith("~/") ? homedir5() + p.slice(1) : p;
   const abs = resolve5(root, home);
   const rest = [];
   let at = abs;
@@ -5926,10 +5944,10 @@ var init_detect = __esm({
 import { createHash as createHash3 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import { basename as basename6, dirname as dirname5, join as join12 } from "node:path";
-import { homedir as homedir5 } from "node:os";
+import { homedir as homedir6 } from "node:os";
 function defaultRoot(env = process.env) {
   const config = env.CLAUDE_CONFIG_DIR;
-  return join12(config && config.length ? config : join12(homedir5(), ".claude"), "projects");
+  return join12(config && config.length ? config : join12(homedir6(), ".claude"), "projects");
 }
 function encodeCwd(cwd) {
   return cwd.replace(/[^A-Za-z0-9]/g, "-");
@@ -6168,7 +6186,7 @@ var init_claude_code = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/scope.js
 import { stat as stat2 } from "node:fs/promises";
-import { homedir as homedir6 } from "node:os";
+import { homedir as homedir7 } from "node:os";
 import { dirname as dirname6, join as join13, resolve as resolve6 } from "node:path";
 function rootOf(scope = {}) {
   return scope.root ?? claudeCode.root(scope.env ?? process.env);
@@ -6198,9 +6216,9 @@ async function projectForCwd(root, dir, scanned) {
 }
 function expandHome2(value) {
   if (value === "~")
-    return homedir6();
+    return homedir7();
   if (value.startsWith("~/"))
-    return join13(homedir6(), value.slice(2));
+    return join13(homedir7(), value.slice(2));
   return value;
 }
 function looksLikePath(value) {
@@ -6263,7 +6281,7 @@ var init_scope = __esm({
 
 // node_modules/agent-recall-axi/dist/src/invocation.js
 import { accessSync as accessSync3, constants as constants3, realpathSync as realpathSync5, statSync as statSync3 } from "node:fs";
-import { homedir as homedir7 } from "node:os";
+import { homedir as homedir8 } from "node:os";
 import { basename as basename7, delimiter, dirname as dirname7, join as join14 } from "node:path";
 function real(path) {
   try {
@@ -6301,7 +6319,7 @@ function shellWord(text) {
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }
 function pathWord(path) {
-  const home = homedir7();
+  const home = homedir8();
   if (path === home)
     return "~";
   if (path.startsWith(`${home}/`))
@@ -6401,13 +6419,13 @@ var init_version2 = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/cache/store.js
 import { createHash as createHash4 } from "node:crypto";
 import { lstat, mkdir, open as open2, readFile, rename, rm, stat as stat3, writeFile } from "node:fs/promises";
-import { homedir as homedir8 } from "node:os";
+import { homedir as homedir9 } from "node:os";
 import { join as join16 } from "node:path";
 function cacheDir(opts = {}) {
   if (opts.dir)
     return opts.dir;
   const env = opts.env ?? process.env;
-  const base2 = env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.length ? env.XDG_CACHE_HOME : join16(homedir8(), ".cache");
+  const base2 = env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.length ? env.XDG_CACHE_HOME : join16(homedir9(), ".cache");
   return join16(base2, "agent-recall-axi");
 }
 function recordName(path) {
@@ -7305,7 +7323,7 @@ var init_session = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/ids.js
 import { constants as constants4 } from "node:fs";
 import { access, stat as stat7 } from "node:fs/promises";
-import { homedir as homedir9 } from "node:os";
+import { homedir as homedir10 } from "node:os";
 import { join as join19, resolve as resolve8 } from "node:path";
 function formatId(id) {
   return id.block === void 0 ? `${id.session}:${id.seq}` : `${id.session}:${id.seq}.${id.block}`;
@@ -7335,9 +7353,9 @@ function comparePosition(a, b) {
 }
 function expandHome3(value) {
   if (value === "~")
-    return homedir9();
+    return homedir10();
   if (value.startsWith("~/"))
-    return join19(homedir9(), value.slice(2));
+    return join19(homedir10(), value.slice(2));
   return value;
 }
 function looksLikePath2(ref2) {
@@ -10153,9 +10171,9 @@ var init_transcript = __esm({
 
 // src/opsbot-core/wake.ts
 import { readFileSync as readFileSync12, rmSync as rmSync5, writeFileSync as writeFileSync7 } from "node:fs";
-import { homedir as homedir10 } from "node:os";
+import { homedir as homedir11 } from "node:os";
 function expandHome4(p) {
-  return p.replace(/^~(?=\/|$)/, homedir10());
+  return p.replace(/^~(?=\/|$)/, homedir11());
 }
 function wakeFiles(s) {
   return s.wake.files.map(expandHome4);
@@ -11681,10 +11699,10 @@ var init_worktrees = __esm({
 
 // src/opsbot-core/commands/coldstart.ts
 import { appendFileSync, existsSync as existsSync18, mkdirSync as mkdirSync3, readdirSync as readdirSync7, readFileSync as readFileSync16, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync11 } from "node:fs";
-import { homedir as homedir11 } from "node:os";
+import { homedir as homedir12 } from "node:os";
 import { dirname as dirname11, join as join23, resolve as resolve10 } from "node:path";
 function legacyCacheDir(name) {
-  const base2 = process.env.XDG_CACHE_HOME || join23(homedir11(), ".cache");
+  const base2 = process.env.XDG_CACHE_HOME || join23(homedir12(), ".cache");
   return join23(base2, name);
 }
 function ensureScratch(root) {
@@ -12398,11 +12416,11 @@ function logSeen(args) {
 function writerOf(root) {
   const r = git(root, ["config", "--bool", "--get", WRITER_KEY]);
   const v = r.stdout.trim();
-  if (r.code === 0 && v === "true") return { writer: true, why: `git config ${WRITER_KEY} is true` };
-  if (r.code === 0 && v === "false") return { writer: false, why: `git config ${WRITER_KEY} is false` };
+  if (r.code === 0 && v === "true") return { writer: true, why: `git config ${WRITER_KEY} is true`, set: true };
+  if (r.code === 0 && v === "false") return { writer: false, why: `git config ${WRITER_KEY} is false`, set: true };
   const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
-  if (existsSync19(loopSessionFile(root)) || common && existsSync19(join24(common, basename9(loopSessionFile(root))))) return { writer: true, why: `${WRITER_KEY} is unset and the loop has run a cycle in this checkout` };
-  return { writer: false, why: `${WRITER_KEY} is unset and the loop has never run a cycle in this checkout` };
+  if (existsSync19(loopSessionFile(root)) || common && existsSync19(join24(common, basename9(loopSessionFile(root))))) return { writer: true, why: `${WRITER_KEY} is unset and the loop has run a cycle in this checkout`, set: false };
+  return { writer: false, why: `${WRITER_KEY} is unset and the loop has never run a cycle in this checkout`, set: false };
 }
 function markWriter(root) {
   const r = git(root, ["config", "--get", WRITER_KEY]);
@@ -12445,172 +12463,9 @@ var init_logbranch = __esm({
   }
 });
 
-// src/opsbot-core/commands/start.ts
-import { spawnSync as spawnSync2 } from "node:child_process";
-import { mkdirSync as mkdirSync5 } from "node:fs";
-function autocompactTokens(v) {
-  if (!v) return null;
-  const m = String(v).trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
-  if (!m) return null;
-  const n = Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1);
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
-}
-function memorySettings(memory) {
-  if (memory === void 0) return { settings: {}, env: {} };
-  if (memory === false) return { settings: { autoMemoryEnabled: false }, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
-  return { settings: { autoMemoryEnabled: true, autoMemoryDirectory: memory }, env: {} };
-}
-function worktreeHooks(core) {
-  const cmd = (sub, timeout) => ({ type: "command", command: `${core} worktree ${sub}`, timeout });
-  return {
-    PreToolUse: [{ matcher: "Bash", hooks: [cmd("guard", 10)] }],
-    WorktreeCreate: [{ hooks: [cmd("create-hook", 300)] }],
-    WorktreeRemove: [{ hooks: [cmd("remove-hook", 120)] }]
-  };
-}
-function worktreeEnv(root) {
-  return { TREEHOUSE_ROOT: root, ...TREEHOUSE_ENV, [WORKTREE_HOOKS_ENV]: "on" };
-}
-function startArgv(s, opts) {
-  const argv = ["claude", "--permission-mode", s.loop.permission_mode];
-  const model = s.loop.model ?? (s.loop.mode ? MODE_MODEL[s.loop.mode] : null);
-  if (model) argv.push("--model", model);
-  const window = autocompactTokens(s.loop.autocompact);
-  const mem = memorySettings(opts.memory);
-  const wt = opts.worktrees;
-  const env = { ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...mem.env, ...START_ENV, ...wt ? worktreeEnv(wt.root) : {} };
-  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env, ...wt ? { hooks: worktreeHooks(wt.core) } : {} }));
-  const name = s.loop.session_name;
-  if (opts.cont) argv.push(...opts.loopSession ? ["--resume", opts.loopSession] : name ? ["--resume", name] : ["--continue"]);
-  if (name) argv.push("--name", name);
-  argv.push(...opts.extra);
-  argv.push(s.loop.prompt);
-  return argv;
-}
-function startCommand(args) {
-  const sep7 = args.indexOf("--");
-  const own = sep7 >= 0 ? args.slice(0, sep7) : args;
-  const extra = sep7 >= 0 ? args.slice(sep7 + 1) : [];
-  const { flags } = parseArgs(own, { bool: ["continue", "dry-run"] }, USAGE);
-  setExit(0);
-  const root = findRoot();
-  if (!root) {
-    setExit(1);
-    return { error: "not inside a git checkout", help: ["Run from the bot's repo"] };
-  }
-  const s = trySettings(root);
-  if (!s) {
-    setExit(1);
-    return { error: "opsbot.json is missing or invalid", help: ["Run `settings validate`"] };
-  }
-  const memory = memoryDir(root, s) ?? false;
-  const wt = { root: rootFrom(s.worktrees.root ?? void 0, root).root, core: absoluteInvocation() };
-  const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt });
-  if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
-  if (memory) mkdirSync5(memory, { recursive: true });
-  markWriter(root);
-  const window = autocompactTokens(s.loop.autocompact);
-  const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root) };
-  if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
-  const r = spawnSync2(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
-  setExit(r.status ?? 1);
-  return r.error ? encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
-}
-var USAGE, IDLE_COMPACTION_ENV, START_ENV;
-var init_start = __esm({
-  "src/opsbot-core/commands/start.ts"() {
-    "use strict";
-    init_settings();
-    init_memory();
-    init_dist3();
-    init_args();
-    init_repo();
-    init_settings();
-    init_state();
-    init_invocation();
-    init_treehouse();
-    init_logbranch();
-    USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
-    IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
-    START_ENV = { [IDLE_COMPACTION_ENV]: "off" };
-  }
-});
-
-// src/opsbot-core/drift.ts
-import { readFileSync as readFileSync18, writeFileSync as writeFileSync13 } from "node:fs";
-function modelMatches(want, have) {
-  const w = cls(want);
-  const h = cls(have);
-  return h === w || h.includes(w) || w.includes(h);
-}
-function sessionDrift(s, env, model, wt) {
-  if (!env.CLAUDECODE) return [];
-  const out = [];
-  const want = autocompactTokens(s.loop.autocompact);
-  const have = env[WINDOW_ENV] ? autocompactTokens(env[WINDOW_ENV]) : null;
-  if (want !== null && have !== want) {
-    out.push(`compaction window: this session has ${have ?? "none set"}, the ${s.loop.mode} loop calls for ${want}`);
-  }
-  if (env[IDLE_COMPACTION_ENV] !== "off") {
-    out.push("idle compaction: this session was not started with it off, so Claude Code may compact it while it idles between cycles or sleeps");
-  }
-  const wantModel = s.loop.model ?? MODE_MODEL[s.loop.mode];
-  if (model && !modelMatches(wantModel, model)) {
-    out.push(`model: this session last replied as ${model}, the ${s.loop.mode} loop calls for ${wantModel}`);
-  }
-  if (wt) {
-    if (env[WORKTREE_HOOKS_ENV] !== "on" && !wt.hooksInFiles) {
-      out.push("worktree hooks: this session was not started with them, so `git worktree add` is not refused and Claude Code's own worktrees are made outside the pool");
-    }
-    if (env.TREEHOUSE_ROOT !== wt.root) {
-      out.push(`worktree root: this session has TREEHOUSE_ROOT ${env.TREEHOUSE_ROOT ? JSON.stringify(env.TREEHOUSE_ROOT) : "unset"}, opsbot.json calls for ${JSON.stringify(wt.root)}`);
-    }
-  }
-  return out;
-}
-function driftReport(root, sessionId, lines, startLine) {
-  const marker = gitPath(root, "opsbot-session-drift");
-  const sig = `${sessionId ?? "?"}
-${lines.join("\n")}
-`;
-  let prev2 = "";
-  try {
-    prev2 = readFileSync18(marker, "utf8");
-  } catch {
-  }
-  if (lines.length === 0) {
-    if (prev2) try {
-      writeFileSync13(marker, "");
-    } catch {
-    }
-    return [];
-  }
-  if (prev2 === sig) return [];
-  try {
-    writeFileSync13(marker, sig);
-  } catch {
-  }
-  return [
-    ...lines,
-    `The session was not started by \`start\`, or the mode changed since. You cannot change this from inside. Tell your operator once, with the line that fixes it at the next restart: ${startLine}`
-  ];
-}
-var WINDOW_ENV, cls;
-var init_drift = __esm({
-  "src/opsbot-core/drift.ts"() {
-    "use strict";
-    init_start();
-    init_repo();
-    init_settings();
-    init_treehouse();
-    WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
-    cls = (m) => m.replace(/\[.*\]$/, "").trim().toLowerCase();
-  }
-});
-
 // src/opsbot-core/commands/hook.ts
-import { existsSync as existsSync20, mkdirSync as mkdirSync6, readFileSync as readFileSync19, writeFileSync as writeFileSync14 } from "node:fs";
-import { homedir as homedir12 } from "node:os";
+import { existsSync as existsSync20, mkdirSync as mkdirSync5, readFileSync as readFileSync18, writeFileSync as writeFileSync13 } from "node:fs";
+import { homedir as homedir13 } from "node:os";
 import { dirname as dirname12, join as join25, relative as relative6 } from "node:path";
 function hasCommand(settings, event, sub) {
   const groups = settings.hooks?.[event] ?? [];
@@ -12619,19 +12474,30 @@ function hasCommand(settings, event, sub) {
 }
 function readQuiet(p) {
   try {
-    return existsSync20(p) ? JSON.parse(readFileSync19(p, "utf8")) : {};
+    return existsSync20(p) ? JSON.parse(readFileSync18(p, "utf8")) : {};
   } catch {
     return {};
   }
 }
+function hookFiles(root) {
+  return [join25(root, ".claude", "settings.json"), join25(root, ".claude", "settings.local.json"), join25(homedir13(), ".claude", "settings.json")];
+}
 function worktreeHooksInFiles(root) {
-  return [join25(root, ".claude", "settings.json"), join25(homedir12(), ".claude", "settings.json")].some((p) => {
+  return hookFiles(root).some((p) => {
     const s = readQuiet(p);
     return WORKTREE_HOOKS.every((w) => hasCommand(s, w.event, w.sub));
   });
 }
+function kitHooksInFiles(root) {
+  const out = { SessionStart: null, PreToolUse: null };
+  for (const p of hookFiles(root)) {
+    const s = readQuiet(p);
+    for (const k of KIT_HOOKS) if (!out[k.event] && hasCommand(s, k.event, k.sub)) out[k.event] = p;
+  }
+  return out;
+}
 function settingsPath(scope, dir) {
-  if (scope === "global") return join25(homedir12(), ".claude", "settings.json");
+  if (scope === "global") return join25(homedir13(), ".claude", "settings.json");
   return join25(dir, ".claude", "settings.json");
 }
 function hookBase(scope, dir) {
@@ -12645,14 +12511,14 @@ function hookBase(scope, dir) {
 function readSettings(p) {
   if (!existsSync20(p)) return {};
   try {
-    return JSON.parse(readFileSync19(p, "utf8"));
+    return JSON.parse(readFileSync18(p, "utf8"));
   } catch {
     throw new AxiError(`${p} is not valid JSON; not touching it`, "CANNOT_RUN", ["Fix the file by hand, then run hook install again"]);
   }
 }
 function writeSettings(p, s) {
-  mkdirSync6(dirname12(p), { recursive: true });
-  writeFileSync14(p, `${JSON.stringify(s, null, 2)}
+  mkdirSync5(dirname12(p), { recursive: true });
+  writeFileSync13(p, `${JSON.stringify(s, null, 2)}
 `);
 }
 function upsertPreTool(settings, command) {
@@ -12720,24 +12586,27 @@ function hookCommand(args) {
   if (sub === "status") {
     const s = found(current, "SessionStart");
     const g = found(current, "PreToolUse");
-    const ok = (have, want) => have === null ? "missing" : have === want ? "installed" : "differs";
+    const elsewhere = dir ? kitHooksInFiles(dir) : { SessionStart: null, PreToolUse: null };
+    const ok = (have, want, event) => have !== null ? have === want ? "installed" : "differs" : elsewhere[event] && elsewhere[event] !== p ? `in ${elsewhere[event]}` : "start";
     const inSession = process.env.CLAUDECODE ? process.env[WORKTREE_HOOKS_ENV] === "on" ? "yes (started by start)" : "no: restart with start --continue" : "not run inside a session";
+    const kitInSession = process.env.CLAUDECODE ? process.env[KIT_HOOKS_ENV] === "on" ? "yes (started by start)" : "only if a settings file carries them: restart with start --continue" : "not run inside a session";
     return {
       hook: { scope, file: p },
       hooks: [
-        { event: "SessionStart", state: ok(s, startCmd), command: s ?? startCmd },
-        { event: "PreToolUse", state: ok(g, gateCmd), command: g ?? gateCmd },
+        { event: "SessionStart", state: ok(s, startCmd, "SessionStart"), command: s ?? startCmd },
+        { event: "PreToolUse", state: ok(g, gateCmd, "PreToolUse"), command: g ?? gateCmd },
         ...WORKTREE_HOOKS.map((w) => ({
           event: w.event === "PreToolUse" ? "PreToolUse (Bash)" : w.event,
           state: hasCommand(current, w.event, w.sub) ? "installed" : "start",
           command: `${base2} ${w.sub}`
         }))
       ],
+      cold_start_hooks: `start passes each one no settings file carries (state start); this session has them: ${kitInSession}`,
       worktree_hooks: `passed by start in --settings, not written here; this session has them: ${inSession}`
     };
   }
   if (sub === "install") {
-    const [a2, c12] = computeSessionStartHookUpdate(current, { marker: MARKER, command: startCmd, timeoutSeconds: 60 });
+    const [a2, c12] = computeSessionStartHookUpdate(current, { marker: MARKER, command: startCmd, timeoutSeconds: KIT_HOOKS[0].timeout });
     const [b2, c22] = upsertPreTool(a2, gateCmd);
     if (!c12 && !c22) return { hook: `already installed in ${p} (no-op)` };
     writeSettings(p, b2);
@@ -12749,7 +12618,7 @@ function hookCommand(args) {
   writeSettings(p, b);
   return { hook: `removed from ${p}` };
 }
-var WORKTREE_HOOKS, MARKER, HOOK_USAGE;
+var KIT_HOOKS_ENV, WORKTREE_HOOKS, KIT_HOOKS, MARKER, HOOK_USAGE;
 var init_hook = __esm({
   "src/opsbot-core/commands/hook.ts"() {
     "use strict";
@@ -12759,13 +12628,211 @@ var init_hook = __esm({
     init_invocation();
     init_repo();
     init_treehouse();
+    KIT_HOOKS_ENV = "OPSBOT_KIT_HOOKS";
     WORKTREE_HOOKS = [
       { event: "PreToolUse", sub: "worktree guard" },
       { event: "WorktreeCreate", sub: "worktree create-hook" },
       { event: "WorktreeRemove", sub: "worktree remove-hook" }
     ];
+    KIT_HOOKS = [
+      // 60 seconds: the pack reads the session log, and the first read of a long one after a restart
+      // has been seen to pass 30, which cancels the hook and leaves the session with no pack.
+      { event: "SessionStart", sub: "cold-start --write", matcher: "", timeout: 60 },
+      { event: "PreToolUse", sub: "gate check", matcher: "*", timeout: 10 }
+    ];
     MARKER = "opsbot-core";
     HOOK_USAGE = "hook install|uninstall|status [--scope project|global] [--dir PATH]";
+  }
+});
+
+// src/opsbot-core/commands/start.ts
+import { spawnSync as spawnSync2 } from "node:child_process";
+import { mkdirSync as mkdirSync6 } from "node:fs";
+function autocompactTokens(v) {
+  if (!v) return null;
+  const m = String(v).trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
+  if (!m) return null;
+  const n = Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+function memorySettings(memory) {
+  if (memory === void 0) return { settings: {}, env: {} };
+  if (memory === false) return { settings: { autoMemoryEnabled: false }, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } };
+  return { settings: { autoMemoryEnabled: true, autoMemoryDirectory: memory }, env: {} };
+}
+function worktreeHooks(core) {
+  const cmd = (sub, timeout) => ({ type: "command", command: `${core} worktree ${sub}`, timeout });
+  return {
+    PreToolUse: [{ matcher: "Bash", hooks: [cmd("guard", 10)] }],
+    WorktreeCreate: [{ hooks: [cmd("create-hook", 300)] }],
+    WorktreeRemove: [{ hooks: [cmd("remove-hook", 120)] }]
+  };
+}
+function kitHooks(core, skip = {}) {
+  const out = {};
+  for (const k of KIT_HOOKS) {
+    if (skip[k.event]) continue;
+    out[k.event] = [{ matcher: k.matcher, hooks: [{ type: "command", command: `${core} ${k.sub}`, timeout: k.timeout }] }];
+  }
+  return out;
+}
+function mergeHooks(...parts2) {
+  const out = {};
+  for (const p of parts2) for (const [ev, groups] of Object.entries(p)) out[ev] = [...out[ev] ?? [], ...groups];
+  return out;
+}
+function worktreeEnv(root) {
+  return { TREEHOUSE_ROOT: root, ...TREEHOUSE_ENV, [WORKTREE_HOOKS_ENV]: "on" };
+}
+function startArgv(s, opts) {
+  const argv = ["claude", "--permission-mode", s.loop.permission_mode];
+  const model = s.loop.model ?? (s.loop.mode ? MODE_MODEL[s.loop.mode] : null);
+  if (model) argv.push("--model", model);
+  const window = autocompactTokens(s.loop.autocompact);
+  const mem = memorySettings(opts.memory);
+  const wt = opts.worktrees;
+  const kit = opts.kit;
+  const env = { ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...mem.env, ...START_ENV, ...wt ? worktreeEnv(wt.root) : {}, ...kit ? { [KIT_HOOKS_ENV]: "on" } : {}, ...opts.env ?? {} };
+  const hooks = mergeHooks(kit ? kitHooks(kit.core, kit.skip) : {}, wt ? worktreeHooks(wt.core) : {});
+  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env, ...Object.keys(hooks).length ? { hooks } : {} }));
+  const name = s.loop.session_name;
+  if (opts.cont) argv.push(...opts.loopSession ? ["--resume", opts.loopSession] : name ? ["--resume", name] : ["--continue"]);
+  if (name) argv.push("--name", name);
+  argv.push(...opts.extra);
+  argv.push(s.loop.prompt);
+  return argv;
+}
+function startCommand(args) {
+  const sep7 = args.indexOf("--");
+  const own = sep7 >= 0 ? args.slice(0, sep7) : args;
+  const extra = sep7 >= 0 ? args.slice(sep7 + 1) : [];
+  const { flags } = parseArgs(own, { bool: ["continue", "dry-run"] }, USAGE);
+  setExit(0);
+  const root = findRoot();
+  if (!root) {
+    setExit(1);
+    return { error: "not inside a git checkout", help: ["Run from the bot's repo"] };
+  }
+  const s = trySettings(root);
+  if (!s) {
+    setExit(1);
+    return { error: "opsbot.json is missing or invalid", help: ["Run `settings validate`"] };
+  }
+  const memory = memoryDir(root, s) ?? false;
+  const wt = { root: rootFrom(s.worktrees.root ?? void 0, root).root, core: absoluteInvocation() };
+  const w = writerOf(root);
+  if (w.set && !w.writer) {
+    setExit(2);
+    return { error: `refused: this checkout is not the bot's (${w.why})`, help: ["Run start in the bot's own checkout, or `git config --unset opsbot.writer` here if this is it"] };
+  }
+  const streamEnv = streamEnvOf(s);
+  const kit = { core: wt.core, skip: kitHooksInFiles(root) };
+  const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
+  if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
+  if (memory) mkdirSync6(memory, { recursive: true });
+  markWriter(root);
+  const window = autocompactTokens(s.loop.autocompact);
+  const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root), [KIT_HOOKS_ENV]: "on", ...streamEnv };
+  if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+  const r = spawnSync2(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
+  setExit(r.status ?? 1);
+  return r.error ? encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
+}
+var USAGE, IDLE_COMPACTION_ENV, START_ENV;
+var init_start = __esm({
+  "src/opsbot-core/commands/start.ts"() {
+    "use strict";
+    init_settings();
+    init_memory();
+    init_dist3();
+    init_args();
+    init_repo();
+    init_settings();
+    init_state();
+    init_invocation();
+    init_treehouse();
+    init_logbranch();
+    init_hook();
+    init_settings();
+    USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
+    IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
+    START_ENV = { [IDLE_COMPACTION_ENV]: "off" };
+  }
+});
+
+// src/opsbot-core/drift.ts
+import { readFileSync as readFileSync19, writeFileSync as writeFileSync14 } from "node:fs";
+function modelMatches(want, have) {
+  const w = cls(want);
+  const h = cls(have);
+  return h === w || h.includes(w) || w.includes(h);
+}
+function sessionDrift(s, env, model, wt, kitInFiles) {
+  if (!env.CLAUDECODE) return [];
+  const out = [];
+  const want = autocompactTokens(s.loop.autocompact);
+  const have = env[WINDOW_ENV] ? autocompactTokens(env[WINDOW_ENV]) : null;
+  if (want !== null && have !== want) {
+    out.push(`compaction window: this session has ${have ?? "none set"}, the ${s.loop.mode} loop calls for ${want}`);
+  }
+  if (env[IDLE_COMPACTION_ENV] !== "off") {
+    out.push("idle compaction: this session was not started with it off, so Claude Code may compact it while it idles between cycles or sleeps");
+  }
+  const wantModel = s.loop.model ?? MODE_MODEL[s.loop.mode];
+  if (model && !modelMatches(wantModel, model)) {
+    out.push(`model: this session last replied as ${model}, the ${s.loop.mode} loop calls for ${wantModel}`);
+  }
+  if (kitInFiles === false && env[KIT_HOOKS_ENV] !== "on") {
+    out.push("cold-start hooks: this session was not started with them and no settings file carries both, so a compaction or restart writes no pack and no tool waits for it to be read");
+  }
+  if (wt) {
+    if (env[WORKTREE_HOOKS_ENV] !== "on" && !wt.hooksInFiles) {
+      out.push("worktree hooks: this session was not started with them, so `git worktree add` is not refused and Claude Code's own worktrees are made outside the pool");
+    }
+    if (env.TREEHOUSE_ROOT !== wt.root) {
+      out.push(`worktree root: this session has TREEHOUSE_ROOT ${env.TREEHOUSE_ROOT ? JSON.stringify(env.TREEHOUSE_ROOT) : "unset"}, opsbot.json calls for ${JSON.stringify(wt.root)}`);
+    }
+  }
+  return out;
+}
+function driftReport(root, sessionId, lines, startLine) {
+  const marker = gitPath(root, "opsbot-session-drift");
+  const sig = `${sessionId ?? "?"}
+${lines.join("\n")}
+`;
+  let prev2 = "";
+  try {
+    prev2 = readFileSync19(marker, "utf8");
+  } catch {
+  }
+  if (lines.length === 0) {
+    if (prev2) try {
+      writeFileSync14(marker, "");
+    } catch {
+    }
+    return [];
+  }
+  if (prev2 === sig) return [];
+  try {
+    writeFileSync14(marker, sig);
+  } catch {
+  }
+  return [
+    ...lines,
+    `The session was not started by \`start\`, or the mode changed since. You cannot change this from inside. Tell your operator once, with the line that fixes it at the next restart: ${startLine}`
+  ];
+}
+var WINDOW_ENV, cls;
+var init_drift = __esm({
+  "src/opsbot-core/drift.ts"() {
+    "use strict";
+    init_start();
+    init_repo();
+    init_settings();
+    init_treehouse();
+    init_hook();
+    WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+    cls = (m) => m.replace(/\[.*\]$/, "").trim().toLowerCase();
   }
 });
 
@@ -12876,7 +12943,8 @@ function driftLines(root, s) {
   } catch {
     wt = void 0;
   }
-  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs), wt), `\`${cliInvocation()} start --continue\``);
+  const kit = kitHooksInFiles(root);
+  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs), wt, !!(kit.SessionStart && kit.PreToolUse)), `\`${cliInvocation()} start --continue\``);
 }
 function cycleCommand(args) {
   const [sub, ...rest] = args;
@@ -13325,7 +13393,7 @@ var init_outage = __esm({
 
 // src/opsbot-core/runtime.ts
 import { appendFileSync as appendFileSync2, readFileSync as readFileSync20 } from "node:fs";
-import { homedir as homedir13 } from "node:os";
+import { homedir as homedir14 } from "node:os";
 import { join as join26 } from "node:path";
 function normStatus(s) {
   return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
@@ -13366,7 +13434,7 @@ function sessionLogPath(row) {
   const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
   const cwd = typeof row.cwd === "string" ? row.cwd : null;
   if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
-  return join26(homedir13(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
+  return join26(homedir14(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
 }
 function herdrResolve(agent) {
   const r = run("herdr", ["agent", "list"]);
@@ -13689,10 +13757,10 @@ var init_liveness = __esm({
 
 // src/opsbot-core/commands/infra.ts
 import { existsSync as existsSync22, mkdirSync as mkdirSync7, readFileSync as readFileSync22, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync16 } from "node:fs";
-import { homedir as homedir14 } from "node:os";
+import { homedir as homedir15 } from "node:os";
 import { join as join27 } from "node:path";
 function unitDir() {
-  const base2 = process.env.XDG_CONFIG_HOME || join27(homedir14(), ".config");
+  const base2 = process.env.XDG_CONFIG_HOME || join27(homedir15(), ".config");
   return join27(base2, "systemd", "user");
 }
 function templatesDir() {
@@ -13759,7 +13827,22 @@ function renderUnits(root, s) {
       units.push({ file: `${pre}monitor-${monitor}.service`, content: fill(template("opsbot-monitor.service"), vars), enable: true });
     }
   }
+  const extra = Object.entries(streamEnvOf(s)).map(([k, v]) => `Environment=${k}=${v}`);
+  if (extra.length) {
+    for (const u of units) if (u.file.endsWith(".service")) u.content = withEnv(u.content, extra);
+  }
   return { units, problems };
+}
+function withEnv(content, lines) {
+  const rows = content.split("\n");
+  let at = -1;
+  rows.forEach((r, i) => {
+    if (r.startsWith("Environment=")) at = i;
+  });
+  if (at < 0) at = rows.indexOf("[Service]");
+  if (at < 0) return content;
+  rows.splice(at + 1, 0, ...lines);
+  return rows.join("\n");
 }
 function samePathless(a, b) {
   const strip2 = (t) => t.replace(/^Environment=PATH=.*$/m, "");

@@ -13,6 +13,7 @@ import { autocompactTokens, IDLE_COMPACTION_ENV } from "./commands/start.js";
 import { gitPath } from "./repo.js";
 import { MODE_MODEL, type Settings } from "./settings.js";
 import { WORKTREE_HOOKS_ENV } from "./treehouse.js";
+import { KIT_HOOKS_ENV } from "./commands/hook.js";
 
 export const WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
@@ -28,10 +29,11 @@ export function modelMatches(want: string, have: string): boolean {
 /**
  * What differs, as lines; empty when nothing does or when this is not running inside a session
  * (`CLAUDECODE` unset: a timer, a test, a person's shell). `wt`, when given, adds the worktree
- * hooks and root: `root` is the expanded root the settings call for, `hooksInFiles` whether the
- * project or user settings file carries all three hooks itself.
+ * hooks and root: `root` is the expanded root the settings call for, `hooksInFiles` whether a
+ * settings file the session loads carries all three hooks itself. `kitInFiles`, when given, is
+ * whether one carries both cold-start hooks; without them and without start's mark, drift says so.
  */
-export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string | null, wt?: { root: string; hooksInFiles: boolean }): string[] {
+export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string | null, wt?: { root: string; hooksInFiles: boolean }, kitInFiles?: boolean): string[] {
   if (!env.CLAUDECODE) return [];
   const out: string[] = [];
   const want = autocompactTokens(s.loop.autocompact);
@@ -46,6 +48,10 @@ export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string 
   const wantModel = s.loop.model ?? MODE_MODEL[s.loop.mode];
   if (model && !modelMatches(wantModel, model)) {
     out.push(`model: this session last replied as ${model}, the ${s.loop.mode} loop calls for ${wantModel}`);
+  }
+  // the cold-start hooks: start passed them (its mark), or a settings file carries both
+  if (kitInFiles === false && env[KIT_HOOKS_ENV] !== "on") {
+    out.push("cold-start hooks: this session was not started with them and no settings file carries both, so a compaction or restart writes no pack and no tool waits for it to be read");
   }
   if (wt) {
     if (env[WORKTREE_HOOKS_ENV] !== "on" && !wt.hooksInFiles) {
