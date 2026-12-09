@@ -462,6 +462,11 @@ a peer is heard from any channel like anyone there ([Tagged threads](#tagged-thr
 `streams.slack.peers` names the peers, and their `channels` bound the one case no person
 approved: a peer reaching this bot outside such a thread.
 
+So two bots that work in the same channels need not list each other's channels for the threads
+people tag them into (since v0.21.0). A peer's `channels` are only the channels where the two
+reach each other with no person in the thread. Before v0.21.0 each bot had to add the other's
+channels on its own side to hear it in a tagged thread, and two bots made the same change twice.
+
 ```json
 "peers": [
   { "name": "deskbot", "user": "U0PEER0001", "bot_id": "B0PEER0001", "channels": ["C0SHARED01"] }
@@ -921,9 +926,16 @@ How the categories count, and why:
 | `timeout_seconds` | how long the command may take | `30` |
 | `cache_seconds` | how long a class (and a member's lookup) is kept | `300` |
 | `max_members` | above this, a channel is `external` without listing everyone | `100` |
+| `key_file` | the file that holds the screen's Anthropic API key: mode 600, outside the repo (`~/.config/<bot>/anthropic-api-key`); the post command names it to the command as `ANTHROPIC_API_KEY_FILE` and never reads it | unset: the command finds its own key |
 
-The kit holds no model credential and makes no model call. The command is the bot's own (an
-API key in its environment, a metered gateway). Its contract:
+The kit makes no model call. The command is the bot's own, and the reference one
+(`templates/screen/screen`) calls the Anthropic Messages API with an API key of the bot's own
+(`ANTHROPIC_API_KEY`). **Where the key lives:** in a file of mode 600 named by `key_file`, read
+only by the screen command; never in the repo, in `opsbot.json`, in the session's environment or
+in a log. The reference command reads `ANTHROPIC_API_KEY_FILE` first, refuses a file that others
+can read, and falls back to `ANTHROPIC_API_KEY` only when no file is named. **A bot never screens
+through its interactive Claude Code login**: that login is a person's, not an API credential for
+an automated check, and it is slower. Its contract:
 
 - **stdin**, one JSON object and nothing else: `{"draft": "<the markdown>",
   "destination_class": "internal" | "external" | "unknown", "policy": "<the joined files>"}`.
@@ -1001,7 +1013,7 @@ another way (slack-axi directly, the API) goes around both: the bot's allow rule
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, mode 755; a matching file is left, a differing one is left unless `--force`; prints each file written or left, then the `streams.slack` block and the `wake.files` entry to merge, and the manifest's path. Never writes `opsbot.json` | 0 · 2 |
-| `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `config_dir` set, the directory present (the identity row then reads the token from it); with `screen` set, the command executable inside the repo and every policy file present; with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, one `ok` row saying it is no longer needed and can be removed; with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)) | 0 all ok · 1 something to fix · 2 |
+| `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `config_dir` set, the directory present (the identity row then reads the token from it); with `screen` set, the command executable inside the repo and every policy file present; with `screen.key_file` set, the key file outside the repo, present, mode 600, its first five characters `sk-an` (only those are read; the key is never printed); with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, one `ok` row saying it is no longer needed and can be removed; with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)) | 0 all ok · 1 something to fix · 2 |
 | `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 |
 | `classify <conv>` | the destination class alone, `{conv, class, why, cached}` | 0 · 2 |
 
