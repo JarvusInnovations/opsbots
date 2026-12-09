@@ -15,6 +15,10 @@ the protocol. Everything else (sheets, guards, channels, delivery) is another sk
   templates/*.service|timer  systemd user units for watchdog, nudge, monitors and the sleep timer
   templates/routines/*.md    an example routine definition to copy into `routines/`
   templates/gitsheets/*.toml optional sheet configs for the `routines` definitions (see *Routines*)
+  lib/opsbot-log.cjs       the log client library for the bot's own scripts (node ≥ 20, CommonJS,
+                           importable from an ES module too; also a command for shell scripts)
+  lib/opsbot-log.sh        the same for POSIX shell scripts, sourced; runs opsbot-log.cjs
+  testing/bin/opsbot-core  the test double a bot's own tests run in place of the core
 ```
 
 The bot's own files the skill reads and writes:
@@ -30,6 +34,8 @@ The bot's own files the skill reads and writes:
 | `.git/opsbot-{watchdog,nudge,nudge-now}` | the watchdog's told-once marker and the nudge cooldowns; never committed |
 | `.git/opsbot-sleep` | present while the bot is going down, asleep, or woken and not yet answered: when it was decided and by which command, quiet since when, the earliest due time and what it is, each wake file's line count as the deciding cycle's check started (its wake base), when the sleep began and whether it compacted, the sleep timer's last look, every text the timer typed (`typed`), the wake (when, why, when the event was, whether the prompt landed) and whether an unanswered wake was escalated; removed by `cycle begin`; never committed; ignored while `sleep` is absent from `opsbot.json` |
 | `.scratch/` | the bot's scratch directory for files written to look at and throw away; `cold-start --write` creates it and adds a `.scratch/` line to the repository's `info/exclude` (`git rev-parse --git-path info/exclude`, so a worktree checkout works), never to `.gitignore`; never committed |
+| `.scratch/log/<ledger>.jsonl` | what the log client library appended in a checkout that does not write the log ([The log client library](#the-log-client-library)); never committed |
+| `git config opsbot.writer` | `true` in the checkout that writes the bot's log (set by `start` and `infra install` where unset), `false` in one that must not; local config, never committed ([The log client library](#the-log-client-library)) |
 | `.scratch/opsbot-core/reground.md` + `reground.pending` | the cold-start pack and its flag; inside the working directory, so reading the pack needs no permission beyond the checkout |
 | `memory/` (`memory.dir`) | the session's Claude Code auto memory: `MEMORY.md`, the index Claude Code loads at every session start, and one small file per memory, which the model writes on its own; committed with the cycles; see *Auto memory* below |
 | `.git/opsbot-hook-times.json` | each `cycle.d/begin/` script's last three wall times and when its current run over 60% of the script limit began ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); never committed |
@@ -145,8 +151,9 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `log tail [--n N]` | the last N cycle lines, one per row | 0 |
 | `log append <ledger>` / `log append posts/<channel>` | appends the JSON record(s) on stdin (one object, an array, or one per line; one commit for all) to a ledger in `log.ledgers` or to a channel's post log, filed by `at` (an ISO time in UTC, default now); while a cycle holds the checkout they are staged and ride its commit, otherwise they are a commit of their own. Refuses an undeclared ledger, a missing declared field, a bad `at`, and a record that sets `ledger`, `channel` or `hash` | 0 · 1 not written · 2 refused |
 | `log state get <name> [--json-out <path>]` / `log state set <name>` | prints a baseline (`not set` and `null` in the file when there is none), or replaces it with the JSON object on stdin, staged or committed as `log append`; a value equal to the current one writes nothing | 0 · 1 · 2 |
-| `log read <sheet> [--since <ISO time>] [--filter <clause>]... [--repo <path or remote>] [--branch <name>] [--json-out <path>]` | the records of `cycles`, `seen`, `outages`, `routines`, `posts/<channel>` or `ledgers/<name>`, oldest first, staged ones included, the newest 20 on stdout and all in the file; `--since` walks only the days from that time on; `--filter` takes gitsheets-axi clauses; `--repo` fetches another repo's log branch (`opsbot/log`, or `--branch`) into a private bare copy under the git directory and reads it there | 0 · 1 · 2 |
+| `log read <sheet> [--since <ISO time>] [--filter <clause>]... [--repo <path or remote>] [--branch <name>] [--json-out <path> \| --ndjson]` | the records of `cycles`, `seen`, `outages`, `routines`, `posts/<channel>` or `ledgers/<name>`, oldest first, staged ones included, the newest 20 on stdout and all in the file; with `--ndjson`, every record on stdout, one JSON object per line and nothing else (no records prints nothing; not with `--json-out`); `--since` walks only the days from that time on; `--filter` takes gitsheets-axi clauses; `--repo` fetches another repo's log branch (`opsbot/log`, or `--branch`) into a private bare copy under the git directory and reads it there | 0 · 1 · 2 |
 | `log seen <key>` | whether the key was reported to the session: from the log branch, staged keys included; the listeners ask it | 0 seen · 1 not |
+| `log writer` | whether this checkout writes the bot's log: `writer: yes` or `no` and why ([The log client library](#the-log-client-library)) | 0 yes · 1 no |
 | `log migrate [--dry-run] [--assign <path>=ledger[:<name>]\|state[:<name>]\|ignore\|keep]...` | moves a bot from the old log files to the log branch, once; see *Moving a bot to the log branch* | 0 · 1 stopped (files to assign, or settings problems; nothing written) · 2 refused (a release too old, a cycle holding the checkout, uncommitted `opsbot.json`) |
 | `settings validate [--head]` | validates the working-tree `opsbot.json` (or the committed one) | 0 · 1 |
 | `memory status` | the memory directory: number of memory files (`MEMORY.md` aside), their total bytes, the index's bytes and lines, the oldest unreviewed file's age, when the last review was, and whether one is due, all read from the `memory-review` routine | 0 · 1 memory is off |
@@ -678,6 +685,61 @@ last fetch.
 5. Take out of the bot's own rule card, `CLAUDE.md` and any routine every line that names
    another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
    to run `git worktree add`; the pack's section is the rule.
+
+## The log client library
+
+Every bot that writes the log from its own scripts wrapped `log append|read|state` the same way
+and learned the same lessons. The skill ships the wrapper, so a script needs no temporary file,
+no core path and no wrapper of its own.
+
+| File (under `.agents/skills/opsbot-core/`) | For | How a script loads it |
+| --- | --- | --- |
+| `lib/opsbot-log.cjs` | a JavaScript script | `require(path.join(root, ".agents/skills/opsbot-core/lib/opsbot-log.cjs"))`, or `import log from "…/opsbot-log.cjs"` from an ES module |
+| `lib/opsbot-log.sh` | a POSIX shell script | `. "$ROOT/.agents/skills/opsbot-core/lib/opsbot-log.sh"` |
+| `testing/bin/opsbot-core` | the bot's own tests | `OPSBOT_CORE=<path>` (or `testing/bin` first on `PATH`) |
+
+The paths are stable: they move only with a breaking release. The JavaScript functions, and the
+shell functions that call them:
+
+| JavaScript | Shell | Does |
+| --- | --- | --- |
+| `append(ledger, record \| [records], {force})` | `opsbot_log_append <ledger> [--force]` (records on stdin) | appends to `ledgers/<ledger>` (or `posts/<channel>`); returns `{where: "log" \| "scratch", said}` |
+| `read(sheet, {since, filter, local})` | `opsbot_log_read <sheet> [--since] [--filter]... [--local]` (one JSON record per line) | the records, parsed, oldest first; a name without a slash that is not one of the core's sheets means `ledgers/<name>`; `filter` is one clause or a list |
+| `stateGet(name)` / `stateSet(name, value, {force})` | `opsbot_log_state_get`, `opsbot_log_state_set` | a baseline, `null` when unset |
+| `seen(key)` | `opsbot_log_seen <key>` (status) | whether the key was reported to the session |
+| `writer()` | `opsbot_log_writer` (status) | `{writer, why}` from `log writer` |
+
+What every call does:
+
+- **Null fields are dropped**, at any depth: the log keeps a record as TOML, which has no null.
+- **`at` defaults to now in UTC with milliseconds** (`2026-03-02T15:04:05.123Z`), so records of
+  one second read back in the order they were written. A record's own `at` is kept.
+- **One override for tests:** `OPSBOT_CORE` names the core to run (the kit's units already set
+  it to the real one); unset, it is the core installed beside the library. `OPSBOT_ROOT` names
+  the repo; unset, the git top level of the working directory.
+- **A clear error outside a bot's repo:** no `opsbot.json` at the root throws `not inside a
+  bot's repo`, naming the path. Any core failure throws with the core's first line; the shell
+  functions print one line on stderr and return 2 (bad usage) or 3.
+- **Not the writer.** A bot's repo is often cloned by people too, and a clone that appends to
+  its own copy of the log branch makes a history that never reaches the bot. The checkout that
+  writes the log is the one where `git config opsbot.writer` is `true`; `start` and `infra
+  install` set it there where it is unset. With it unset, the checkout where the loop has run a
+  cycle (its git directory holds the loop's session file) is the writer, so a bot that has not
+  restarted since upgrading keeps writing. Anywhere else (`false`, or unset in a checkout no
+  cycle ran in) `append` writes the record to `.scratch/log/<ledger>.jsonl` and nothing to the
+  log branch, and `said` says so; `stateSet` writes nothing and says so. `{force: true}`
+  (`--force`) writes the log anyway. A read there asks origin's log branch (`log read --repo
+  <origin>`, unless `local`) and adds the checkout's own `.scratch/log` records. `false`
+  marks a checkout that must never write even if a cycle once ran in it. A `log writer` that
+  does not answer `yes` or `no` is an error, never read as "not the writer".
+
+**The test double** answers the `log` commands a script calls (`append`, `read` with `--since`,
+plain `k=v`/`k!=v` filters, `--json-out` or `--ndjson`, `state get|set`, `seen`, `writer`)
+from a directory instead of a branch: `OPSBOT_FAKE_LOG`, else `<OPSBOT_ROOT>/.fake-log`. Appends
+land in `ledgers/<name>.jsonl` or `posts/<channel>.jsonl`, reads come from the same files (so a
+test writes its fixtures there first), a baseline is `state/<name>.json`, `seen` looks in
+`seen.jsonl`, and every call is a line of `calls.jsonl` (`{argv, stdin}`).
+`OPSBOT_FAKE_CORE_FAIL=1` fails every call; `OPSBOT_FAKE_WRITER=0` answers "not the writer".
 
 ## Rules the commands enforce
 
