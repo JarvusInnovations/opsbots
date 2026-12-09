@@ -12,6 +12,9 @@
  * repo, so the committed file works on every machine. Global scope writes
  * ~/.claude/settings.json with the absolute path. Entries are matched by the
  * marker "opsbot-core", so other tools' hooks are never touched.
+ *
+ * The worktree hooks (PreToolUse on Bash → `worktree guard`, WorktreeCreate, WorktreeRemove) are
+ * passed by `start` in its --settings object, never written here; `status` lists them.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,6 +24,36 @@ import { AxiError } from "axi-sdk-js";
 import { parseArgs, usageError } from "../args.js";
 import { shimPath } from "../invocation.js";
 import { findRoot } from "../repo.js";
+import { WORKTREE_HOOKS_ENV } from "../treehouse.js";
+
+/** The three worktree hooks: the event, and what the command runs. */
+export const WORKTREE_HOOKS: Array<{ event: string; sub: string }> = [
+  { event: "PreToolUse", sub: "worktree guard" },
+  { event: "WorktreeCreate", sub: "worktree create-hook" },
+  { event: "WorktreeRemove", sub: "worktree remove-hook" },
+];
+
+function hasCommand(settings: HookSettings, event: string, sub: string): boolean {
+  const groups = (settings.hooks?.[event] ?? []) as PreToolGroup[];
+  if (!Array.isArray(groups)) return false;
+  return groups.some((g) => (g.hooks ?? []).some((h) => typeof h.command === "string" && h.command.includes(MARKER) && h.command.includes(sub)));
+}
+
+function readQuiet(p: string): HookSettings {
+  try {
+    return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as HookSettings) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Whether the project's or the user's settings file carries all three worktree hooks itself. */
+export function worktreeHooksInFiles(root: string): boolean {
+  return [join(root, ".claude", "settings.json"), join(homedir(), ".claude", "settings.json")].some((p) => {
+    const s = readQuiet(p);
+    return WORKTREE_HOOKS.every((w) => hasCommand(s, w.event, w.sub));
+  });
+}
 
 export const MARKER = "opsbot-core";
 export const HOOK_USAGE = "hook install|uninstall|status [--scope project|global] [--dir PATH]";
@@ -131,12 +164,19 @@ export function hookCommand(args: string[]): Record<string, unknown> {
     const s = found(current, "SessionStart");
     const g = found(current, "PreToolUse");
     const ok = (have: string | null, want: string) => (have === null ? "missing" : have === want ? "installed" : "differs");
+    const inSession = process.env.CLAUDECODE ? (process.env[WORKTREE_HOOKS_ENV] === "on" ? "yes (started by start)" : "no: restart with start --continue") : "not run inside a session";
     return {
       hook: { scope, file: p },
       hooks: [
         { event: "SessionStart", state: ok(s, startCmd), command: s ?? startCmd },
         { event: "PreToolUse", state: ok(g, gateCmd), command: g ?? gateCmd },
+        ...WORKTREE_HOOKS.map((w) => ({
+          event: w.event === "PreToolUse" ? "PreToolUse (Bash)" : w.event,
+          state: hasCommand(current, w.event, w.sub) ? "installed" : "start",
+          command: `${base} ${w.sub}`,
+        })),
       ],
+      worktree_hooks: `passed by start in --settings, not written here; this session has them: ${inSession}`,
     };
   }
 

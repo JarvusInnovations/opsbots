@@ -37,6 +37,12 @@ function bot(): { b: Bot; remote: string } {
   git(b.root, "remote", "add", "origin", remote);
   git(b.root, "push", "-q", "-u", "origin", "main");
   git(b.root, "remote", "set-head", "origin", "main");
+  // the pool's root in the bot's own home, and no treehouse: these are all strays
+  const settings = JSON.parse(readFileSync(join(b.root, "opsbot.json"), "utf8"));
+  writeFileSync(join(b.root, "opsbot.json"), JSON.stringify({ ...settings, host: { worktrees: { root: join(b.home, "wt") } } }, null, 2));
+  git(b.root, "commit", "-q", "-am", "root");
+  git(b.root, "push", "-q", "origin", "main");
+  Object.assign(b.env, { OPSBOT_VOLATILE_DIRS: "", OPSBOT_TREEHOUSE: join(b.home, "no-treehouse"), OPSBOT_CLONE_DIRS: join(b.home, "tmp") });
   return { b, remote };
 }
 
@@ -85,13 +91,13 @@ describe("worktrees", () => {
     const local = worktree(b, "local-one", { push: false });
     const r = run(b);
     expect(r.code).toBe(0);
-    expect(r.out).toContain("4 worktrees besides the checkout · 2 stale · 1 removable · 0 stray processes");
-    const byBranch = Object.fromEntries(r.json.worktrees.map((w: Worktree) => [w.branch, w]));
+    expect(r.out).toContain("4 strays (1 removable) · 0 temp clones · 0 stray processes");
+    const byBranch = Object.fromEntries(r.json.strays.map((w: Worktree) => [w.branch, w]));
     expect(byBranch["merged-one"]).toMatchObject({ merged: true, dirty: 0, unpushed: 0, locked: null });
     expect(byBranch["dirty-one"]).toMatchObject({ merged: true, dirty: 1 });
     expect(byBranch["open-one"]).toMatchObject({ merged: false, gone: false, unpushed: 0 });
     expect(byBranch["local-one"]).toMatchObject({ merged: false, unpushed: 1 });
-    expect(byBranch.main.main).toBe(true);
+    expect(byBranch.main).toBeUndefined();
     expect(r.out).toContain(".claude/worktrees/merged-one,merged-one,merged");
     expect(typeof byBranch["merged-one"].ageS).toBe("number");
     expect(exists(local)).toBe(true);
@@ -178,7 +184,7 @@ describe("worktrees", () => {
     expect(pids).not.toContain(goneOutside.pid);
     expect(pids).toContain(inScratch.pid);
     const where = Object.fromEntries(r.json.processes.map((p: { pid: number; where: string }) => [p.pid, p.where]));
-    expect(where[inWt.pid!]).toBe("worktree .claude/worktrees/merged-one");
+    expect(where[inWt.pid!]).toBe("stray .claude/worktrees/merged-one");
     expect(where[scratchCwd.pid!]).toBe(".scratch/");
     expect(where[inGone.pid!]).toBe("path gone");
     expect(r.out).toContain("sleep 300");
@@ -218,18 +224,18 @@ describe("the line on a cycle's close and in the pack", () => {
     writeStream(b, [{ key: "chat:c:1", at: "2026-03-02T14:59:00Z", conv: "c", kind: "group", from: "p", text: "hi" }]);
     expect(cli(b, ["cycle", "begin"], { now: T }).code).toBe(10);
     const e1 = cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-02T15:01:00Z" });
-    expect(e1.out).toContain("worktrees: 1 stale worktree");
+    expect(e1.out).toContain("worktrees: 1 stale stray worktree");
     writeStream(b, [{ key: "chat:c:2", at: "2026-03-02T15:19:00Z", conv: "c", kind: "group", from: "p", text: "hi" }]);
     expect(cli(b, ["cycle", "begin"], { now: "2026-03-02T15:20:00Z" }).code).toBe(10);
     const e2 = cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-02T15:21:00Z" });
     expect(e2.out).not.toContain("worktrees:");
     const pack = cli(b, ["cold-start"], { now: "2026-03-02T15:22:00Z" });
-    expect(pack.out).toContain("worktrees: 1 stale worktree");
-    expect(pack.out).toContain("Clean up the worktrees and processes you start (the kit's");
+    expect(pack.out).toContain("worktrees: 1 stale stray worktree");
+    expect(pack.out).toContain("Worktrees come from the pool (the kit's");
     // the next day: said again
     writeStream(b, [{ key: "chat:c:3", at: "2026-03-03T15:19:00Z", conv: "c", kind: "group", from: "p", text: "hi" }]);
     expect(cli(b, ["cycle", "begin"], { now: "2026-03-03T15:20:00Z" }).code).toBe(10);
-    expect(cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-03T15:21:00Z" }).out).toContain("worktrees: 1 stale worktree");
+    expect(cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-03T15:21:00Z" }).out).toContain("worktrees: 1 stale stray worktree");
   });
 
   test("nothing stale: nothing said", () => {

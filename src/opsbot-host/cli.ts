@@ -9,6 +9,7 @@ import { desktopCommand } from "./commands/desktop.js";
 import { browserCommand } from "./commands/browser.js";
 import { sessionsCommand } from "./commands/sessions.js";
 import { bootstrapCommand } from "./commands/bootstrap.js";
+import { worktreesCommand } from "./commands/worktrees.js";
 import { parseArgs } from "../opsbot-core/args.js";
 
 const CLI = cliInvocation();
@@ -29,6 +30,7 @@ const COMMANDS: Record<string, AxiCliCommand<undefined>> = {
   desktop: (a) => desktopCommand(a),
   browser: (a) => browserCommand(a),
   sessions: (a) => sessionsCommand(a),
+  worktrees: (a) => worktreesCommand(a),
   update: () => {
     throw new AxiError("opsbot-host ships inside a skill, not on npm", "VALIDATION_ERROR", [
       "Update the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-host",

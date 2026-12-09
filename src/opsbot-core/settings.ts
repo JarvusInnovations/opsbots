@@ -17,6 +17,7 @@ import { DEFAULT_LOG_BRANCH } from "./log.js";
 import { shimPath } from "./invocation.js";
 import { isValidTimeZone, showHead } from "./repo.js";
 import { recallEntries, recordProblems, type Recall } from "./record.js";
+import { hostWorktreesProblems } from "./treehouse.js";
 
 export const SETTINGS_FILE = "opsbot.json";
 
@@ -169,6 +170,9 @@ export interface Settings {
   /** The short tags the bot writes issue and pull request references with, tag to
    * `owner/repo`, in the order written; empty when unset. */
   references: { repos: Record<string, string> };
+  /** `host.worktrees` (opsbot-host's block, which the core also reads): the treehouse root as
+   * written, `~/` unexpanded; null when unset (the home directory). */
+  worktrees: { root: string | null };
 }
 
 /** `log` in opsbot.json. `ledgers` and `state` map each name a bot declares to the fields a
@@ -225,6 +229,12 @@ function isObj(v: unknown): v is Json {
 
 function keysOf(o: Json): string[] {
   return Object.keys(o).filter((k) => k !== "//");
+}
+
+function worktreesRoot(host: unknown): string | null {
+  if (!isObj(host) || !isObj(host.worktrees)) return null;
+  const r = host.worktrees.root;
+  return typeof r === "string" && r.trim() ? r : null;
 }
 
 /** Problems with a parsed settings object; empty when it is valid. */
@@ -390,8 +400,10 @@ export function validateSettings(raw: unknown): string[] {
       if (!isObj(streams[k])) problems.push(`streams.${k} must be an object`);
     }
   }
-  // `host` belongs to opsbot-host (display, ports); it is checked there, not here.
-  obj(raw, "host", "", false);
+  // `host` belongs to opsbot-host (display, ports); it is checked there, not here, except
+  // `host.worktrees`, which the core reads too (worktree get, start)
+  const host = obj(raw, "host", "", false);
+  if (host) problems.push(...hostWorktreesProblems(host));
   const wake = obj(raw, "wake", "", false);
   if (wake) {
     allow(wake, "wake.", ["files"]);
@@ -638,6 +650,7 @@ export function withDefaults(raw: Json, root?: string): Settings {
       state: logNames(isObj(raw.log) ? raw.log.state : undefined),
     },
     references: { repos: referenceRepos(raw.references) },
+    worktrees: { root: worktreesRoot(raw.host) },
   };
 }
 

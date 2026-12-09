@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { MIN_GITSHEETS, versionAtLeast } from "../../opsbot-core/log.js";
 import { userInfo } from "node:os";
 import { SESSION_OWNED_ENV } from "../session.js";
+import { dockerRows, worktreeRows } from "../worktrees.js";
 
 /** `differs` when the repo settings env block sets a variable the browser session owns: with
  * auto-connect the tool ignores the profile, and the others split the one browser in two. */
@@ -92,6 +93,8 @@ export function statusRows(h: HostConfig): Row[] {
       `${cli} browser install --dry-run, then commit the printed env block in a PR`);
   }
   rows.push(browserEnvRow(repo, cli));
+  rows.push(...worktreeRows(h, cli));
+  rows.push(...dockerRows(h));
   return rows;
 }
 

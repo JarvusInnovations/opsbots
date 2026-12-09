@@ -14,16 +14,26 @@ skills/opsbot-host/
   scripts/bootstrap.sh      plain bash; runs before node exists; also `opsbot-host bootstrap`
 ```
 
-## Before it runs (root's three steps, in the skill's README section)
+## Before it runs (root's steps, in the skill's README section)
 
 ```sh
 sudo useradd --create-home --shell /bin/bash <bot>
 sudo loginctl enable-linger <bot>          # user services and timers run while logged out
 echo '<operator> ALL=(<bot>) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/<bot>-operator
+sudo usermod -aG docker <bot>              # only where Docker is installed and host.docker is not false
+sudo install -d -o <bot> -g <bot> -m 700 /mnt/data/<bot>   # only when the worktree root is on another disk
 ```
 
 Then the operator works as the bot (`sudo -u <bot> -i`), clones the bot's repo, and runs this
 CLI from the checkout.
+
+**The docker group is root on the host.** A member of `docker` can start a container that
+mounts `/` and write anything as root. A bot's dedicated user gets it on purpose, so the bot
+can build and test in containers; `host.docker: false` turns the step and its `status` rows
+off for a host where a bot must not have it. Group membership is read at login: a running
+session, and the user manager of a lingering user, keep their old groups until they start
+again (`sudo systemctl restart user@<uid>.service`, which stops the bot's user services, or a
+reboot), so `status` tells the group database from the groups the current session has.
 
 ## Settings (`opsbot.json` → `host`)
 
@@ -37,19 +47,25 @@ CLI from the checkout.
 | `browser.cache_dir` | where Chrome keeps that profile's disk cache | `~/.cache/<path of the profile under ~/.config>`; for a profile outside `~/.config`, none (Chrome keeps the cache inside the profile) |
 | `browser.start_url` | the page `browser session start` opens when given none; `http(s)` or `about:blank` | `about:blank` |
 | `browser.prune_extra` | more regenerable cache paths for `prune`, relative to the profile | none |
+| `worktrees.root` | the treehouse root for every worktree the bot uses: an absolute path, `~/` allowed; the pool directory is `<root>/.treehouse/`, and each pool `<root>/.treehouse/<repo>-<hash>/<n>/<repo>` (treehouse's own layout) | `~` (so the pools are in `~/.treehouse/`, treehouse's default) |
+| `docker` | `false` turns off the docker-group step and its `status` rows | `true` |
 
 Derived from the uid so two bots on one host differ without configuration; a bot set up
 before this skill pins its existing numbers here. `opsbot-core settings validate` accepts
-`host` as an object and does not look inside, as with `streams`. The `browser` keys are
-checked by `browser session` itself: a bad one stops that command with exit 2 and leaves the
-rest of the CLI working.
+`host` as an object and does not look inside, as with `streams`, except `host.worktrees`,
+which the core reads too (`worktree get`, `start`): it refuses a root that is not absolute
+after `~` is expanded, uses `$` variables, is the bot's checkout or inside it, or is inside a
+volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, or the system temp
+directory). The `browser` keys are checked by `browser session` itself: a bad one stops that
+command with exit 2 and leaves the rest of the CLI working.
 
 ## Commands
 
 | Command | Does | Exit |
 | --- | --- | --- |
 | *(none)* | home: the bot, its effective numbers and where each came from, a one-line status count | 0 |
-| `status` | one row per piece: lingering, session retention, node, each tool (`gitsheets-axi` with its version, `differs` below 2.15.0, which the log branch needs), the three desktop units (present, matching the render, active), the VNC password, a Chrome or Chromium on PATH, the browser packages and MCP path, the environment in each of its three places, and the repo settings `env` block leaving the browser session's own variables alone (`differs` when it sets `CHROME_DEVTOOLS_AXI_AUTO_CONNECT`, `_HEADED`, `_USER_DATA_DIR` or `_SESSION`); `ok` · `missing` · `differs` with the command that fixes it | 0 all ok · 1 something to fix |
+| `status` | one row per piece: lingering, session retention, node, each tool (`gitsheets-axi` with its version, `differs` below 2.15.0, which the log branch needs), the three desktop units (present, matching the render, active), the VNC password, a Chrome or Chromium on PATH, the browser packages and MCP path, the environment in each of its three places, and the repo settings `env` block leaving the browser session's own variables alone (`differs` when it sets `CHROME_DEVTOOLS_AXI_AUTO_CONNECT`, `_HEADED`, `_USER_DATA_DIR` or `_SESSION`); the worktree rows ([Worktrees](#worktrees-treehouse)); with `docker` not `false`, the docker rows ([Docker](#docker)); `ok` · `missing` · `differs` with the command that fixes it | 0 all ok · 1 something to fix |
+| `worktrees install [--dry-run]` | treehouse at the pinned version, the pool directory, and the root in every place treehouse reads it ([Worktrees](#worktrees-treehouse)); prints the root-only step when the root's directory cannot be made by the bot's user | 0 · 1 a step failed · 2 bad setting |
 | `bootstrap [--dry-run] [--tools "a b"\|none] [--node <version>] [--no-herdr]` | runs `scripts/bootstrap.sh`: a fresh Linux user up to a session that can start. In order, each only when missing: the PATH block at the top of `~/.bashrc`; asdf (the latest release binary into `~/.local/bin`); node (the flag, else the repo's `.tool-versions`, else the latest 22; a system node does not count); the GitHub CLI; the npm tools (`gh-axi`, `gws-axi`, `slack-axi`, `gitsheets-axi`, `agent-recall-axi`, `chrome-devtools-axi` by default; the last drives a Chrome already on the machine; a `gitsheets-axi` older than 2.15.0 is upgraded to the latest); Claude Code and herdr from their own installers; session-log retention (`cleanupPeriodDays` 36500 merged into the user's `~/.claude/settings.json`, every other key kept; unreadable JSON stops the step); `agent-recall-axi`'s SessionStart hook at user scope, when that tool is in the set (`agent-recall-axi setup hooks --scope user --agent claude`), so every session on the machine starts with the user's session history in reach; the herdr agent skill for the user (`npx skills add -g ogulcancelik/herdr --skill herdr`: that one skill, not the others in its repository); the repo's skills when `skills-lock.json` names one that is missing. Prints one row per piece (`ok`, `added`, `would`) and, last, the sign-ins only a person can do | 0 · 1 a step failed (a rerun continues) · 2 bad flag, run as root, or `curl`/`git`/`tar` missing |
 | `desktop install [--dry-run]` | writes the three user units (Xvfb, Openbox, x11vnc bound to the tailnet address), generates a VNC password into `~/.config/<bot>/vnc-password` (0600) and `~/.vnc/passwd` once and never again, reloads and enables them | 0 · 1 |
 | `sessions keep [--dry-run]` | sets `cleanupPeriodDays` to 36500 in the bot's user-level `~/.claude/settings.json`, every other key untouched, so Claude Code stops pruning its session logs after its 30-day default; refuses a file that is not a JSON object | 0 · 2 |
@@ -106,6 +122,77 @@ started, stopped or cleaned; the bot never sets the browser tool's variables or 
   and its real path must sit inside the profile or cache directory. Removal never follows a
   link. The dry run is the default.
 
+## Worktrees (treehouse)
+
+Every git worktree a bot uses comes from one pool, managed by
+[treehouse](https://github.com/kunchenguid/treehouse) (MIT), under the one root
+`host.worktrees.root` names. The core hands them out (`opsbot-core worktree get`, see
+`opsbot-core.md`, *Worktrees*); this skill puts the tool and the root in place.
+
+**The pinned version.** `TREEHOUSE_VERSION` in the host source names one release (v3.1.8),
+with the SHA-256 of its Linux `amd64` and `arm64` archives as published in that release's
+`checksums.txt`, copied into the source. `worktrees install` downloads
+`https://github.com/kunchenguid/treehouse/releases/download/v<version>/treehouse-v<version>-linux-<arch>.tar.gz`,
+refuses it unless its hash is the one in the source, and puts the `treehouse` binary in
+`~/.local/bin` (where bootstrap puts asdf). Never the project's `install.sh`, which installs
+whatever is latest. A `treehouse` whose `--version` is another version is replaced. Upgrading is
+a kit change: a pull request that moves the version and both hashes together, after reading the
+release's notes; then every bot gets it at its next `worktrees install`. Treehouse's own
+`treehouse update` is never used, and `TREEHOUSE_NO_UPDATE_CHECK=1` is set wherever the root
+is, so it does not check for one either. `OPSBOT_TREEHOUSE_URL` replaces the download URL (tests use a
+`file://` copy of the archive); the hash check still applies.
+
+**The root is authoritative.** Treehouse resolves its root from, highest first: the `--root`
+flag, the `TREEHOUSE_ROOT` environment variable, `root` in a repo's own `treehouse.toml`,
+`root` in `~/.config/treehouse/config.toml`, else `~` (its pools in `~/.treehouse/`). A repo's
+`treehouse.toml` replaces the user config whole (only its hooks are kept), so the user config
+alone is not enough. So the root goes in every place treehouse can be reached from:
+
+- the core passes `--root` on every treehouse call it makes;
+- `start` puts `TREEHOUSE_ROOT` (and `TREEHOUSE_NO_UPDATE_CHECK=1`) in the session's
+  `--settings` `env` and its process environment, so every Bash call of the loop has it;
+- `worktrees install` writes both to `~/.config/environment.d/20-opsbot-worktrees.conf` for
+  systemd user units, and above the interactive guard in `.bashrc` in their own block, for the
+  operator's shell and any agent's Bash tool;
+- and `root = "<absolute root>"` in `~/.config/treehouse/config.toml` (only that key is set;
+  every other line is kept), for a treehouse run where none of the above reached.
+
+Treehouse's root takes `$VAR` but not `~`, so every place gets the absolute path.
+
+**What `worktrees install` does**, each step only when needed, each printed (`ok`, `added`,
+`would`):
+
+1. treehouse at the pinned version, as above.
+2. The root directory: made by the bot's user (mode 700) when its parent is writable;
+   otherwise the root-only command is printed (`sudo install -d -o <bot> -g <bot> -m 700
+   <root>`) and the step fails, and the rest still runs. A root owned by another user is
+   refused.
+3. The pool directory `<root>/.treehouse`: made with mode 700, or tightened to 700 when the
+   bot's user owns it (treehouse itself makes it 755).
+4. The environment in its two files and the user config, as above.
+
+**Status rows.**
+
+| Row | ok when |
+| --- | --- |
+| `treehouse` | on `PATH` in the bot's shell and `treehouse --version` is the pinned version (`differs` otherwise, with the version found) |
+| `worktree root` | the root exists and the bot's user owns it; the detail is the root and where it came from (`opsbot.json` or `default`) |
+| `worktree pool dir` | `<root>/.treehouse` exists, the bot's user owns it, mode 700 |
+| `worktree filesystem` | always shown: the mount point, filesystem type and free space under the root. `differs` when the root is on the same filesystem as `/` while another mounted data filesystem (a real block filesystem, not `/boot` and not a system mount) has a directory for this user (`<mount>/<user>` or `<mount>/home/<user>`, owned by the user): it names that directory as the place to put the root. No path is hard-coded |
+| `treehouse config` | `~/.config/treehouse/config.toml` sets `root` to the absolute root |
+| `env TREEHOUSE_ROOT (environment.d)`, `env TREEHOUSE_ROOT (.bashrc)` | each sets the absolute root (the `.bashrc` one above the interactive guard), and `TREEHOUSE_NO_UPDATE_CHECK=1` beside it |
+| `treehouse resolves` | the root treehouse would use, worked out by its own precedence from the bot's interactive shell in the checkout (its `TREEHOUSE_ROOT`, the checkout's `treehouse.toml`, the user config, the default), equals the setting; the detail names the source. `differs` otherwise |
+
+## Docker
+
+With `host.docker` not `false`, `status` has three rows: `docker` (the CLI on `PATH` in the
+bot's shell), `docker group` (the bot's user is in `docker` in the group database, `id -nG
+<user>`, and in the groups of the shell `status` runs in, `id -nG`: in the first and not the
+second is `differs`, with the restart that fixes it), and `docker access` (`docker info`
+succeeds as the bot's user). A missing one prints the root-only fix: `sudo usermod -aG docker
+<user>`, then a new login, and for a lingering user `sudo systemctl restart user@<uid>.service`.
+The CLI never runs either; adding a user to a group needs root.
+
 ## Rules
 
 - Bootstrap is a shell script, not part of the bundle's logic, because a fresh machine has no
@@ -124,7 +211,9 @@ started, stopped or cleaned; the bot never sets the browser tool's variables or 
   because that block is the only place that reaches the loop however it was launched.
 - The environment goes in three places, each for its own reader: the repo settings for Claude
   sessions, `environment.d` for systemd units, `.bashrc` above the interactive guard for
-  non-interactive shells. A value in one place and not the others is `differs`.
+  non-interactive shells. A value in one place and not the others is `differs`. The worktree
+  root is the exception for the first place: `start` passes it in its `--settings` object,
+  because it comes from `opsbot.json` and so needs no change a person must merge.
 - Session logs are the bot's full-resolution memory (the cold-start pack and agent-recall-axi
   read them), so a bot keeps them as long as its operator does; pruning is `missing`, not a
   preference.
