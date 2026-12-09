@@ -80,7 +80,11 @@ Failed runs: `github-run:<repo>:<run id>:<attempt>` with `workflow`, `branch`, `
 ## Settings (`streams.github`)
 
 Scope, at least one: `repos`, `org`, `involves`, `watch_state`. Who is who: `operator`,
-`skip_authors`, `ignore_actors`, `automated_prefixes`. Limits: `cap` (50). The optional inputs:
+`skip_authors`, `ignore_actors`, `automated_prefixes`. Limits: `cap` (50). `checks` (`true`):
+a `check_failed` item (key `github:check-failed:<repo>#<n>@<head sha>`, once per head commit, with
+`sha`, `checks`, `ci: "failed"`) for each open pull request the signed-in login or the operator
+opened whose checks fail, read in the first query; every item of such a PR carries `mine: "bot"`
+or `mine: "operator"`, the work the bot owes. The optional inputs:
 `actions_repos`, `notification_reasons`. The start pack: `wake_records`. The watcher:
 `poll_seconds` (60), `debounce_seconds` (120), `wake_grace_seconds` (20), `wake_file`. The link
 tags are the core's `references.repos`.

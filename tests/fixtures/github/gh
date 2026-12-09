@@ -88,6 +88,18 @@ function graphql() {
     } else if (m[2] === "search") {
       const qs = JSON.parse(/query: ("(?:[^"\\]|\\.)*")/.exec(seg)[1]);
       const key = qs.replace(/ updated:>=\S+$/, "");
+      if (/^is:pr is:open author:/.test(qs)) {
+        // the open PRs of one author, with their head commit's checks (it.head, it.rollup, it.contexts)
+        const refs = (W.search || {})[qs] || [];
+        const nodes = refs.map((ref) => {
+          const [r, n] = ref.split("#");
+          const it = repoOf(r).items.find((x) => x.number === Number(n));
+          return { number: it.number, title: it.title, url: `https://github.com/${r}/pull/${it.number}`, isDraft: !!it.isDraft, author: it.author, repository: { nameWithOwner: r },
+            commits: { nodes: [{ commit: { oid: it.head || "0".repeat(40), statusCheckRollup: it.rollup ? { state: it.rollup, contexts: { nodes: it.contexts || [] } } : null } }] } };
+        });
+        data[alias] = { issueCount: nodes.length, nodes };
+        return;
+      }
       if (/^is:open /.test(qs)) {
         const refs = (W.search || {})[qs] || [];
         const nodes = refs.map((ref) => { const [r, n] = ref.split("#"); return fullItem(r, repoOf(r).items.find((x) => x.number === Number(n)), ""); });
@@ -112,6 +124,7 @@ function graphql() {
       }
     }
   });
+  if (/^\s*viewer \{/m.test(q) && W.viewer) data.viewer = { login: W.viewer };
   const res = { data, ...(errors.length ? { errors } : {}) };
   process.stdout.write(JSON.stringify(res));
   process.exit(errors.length ? 1 : 0);
