@@ -30,6 +30,16 @@
  *                                                       the mark OPSBOT_WORKTREE_HOOKS=on. Claude Code
  *                                                       adds --settings hooks to the settings files'
  *                                                       hooks; it does not replace them)
+ *                                                       (and the two cold-start hooks, SessionStart →
+ *                                                       `cold-start --write` and PreToolUse on every
+ *                                                       tool → `gate check`, each one no settings file
+ *                                                       the session loads carries already, with the
+ *                                                       mark OPSBOT_KIT_HOOKS=on; so a bot needs no
+ *                                                       hook in a file, and one that has them there
+ *                                                       never runs them twice)
+ *                                                       (and the bot's stream environment:
+ *                                                       SLACK_AXI_CONFIG_DIR from
+ *                                                       streams.slack.config_dir)
  *          [--resume <id | name>]                      (with --continue: resume the session that last
  *                                                       ran a cycle here, by id; when none is
  *                                                       recorded, by loop.session_name)
@@ -51,7 +61,9 @@ import { trySettings } from "../settings.js";
 import { readLoopSession } from "../state.js";
 import { absoluteInvocation } from "../invocation.js";
 import { rootFrom, TREEHOUSE_ENV, WORKTREE_HOOKS_ENV } from "../treehouse.js";
-import { markWriter } from "./logbranch.js";
+import { markWriter, writerOf } from "./logbranch.js";
+import { KIT_HOOKS, KIT_HOOKS_ENV, kitHooksInFiles } from "./hook.js";
+import { streamEnvOf } from "../settings.js";
 
 const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
 
@@ -88,12 +100,30 @@ export function worktreeHooks(core: string): Record<string, unknown> {
   };
 }
 
+/** The two cold-start hooks `start` passes, each running the core by its absolute path, less the
+ * ones a settings file the session loads already carries (`skip`). */
+export function kitHooks(core: string, skip: Partial<Record<"SessionStart" | "PreToolUse", unknown>> = {}): Record<string, unknown[]> {
+  const out: Record<string, unknown[]> = {};
+  for (const k of KIT_HOOKS) {
+    if (skip[k.event]) continue;
+    out[k.event] = [{ matcher: k.matcher, hooks: [{ type: "command", command: `${core} ${k.sub}`, timeout: k.timeout }] }];
+  }
+  return out;
+}
+
+/** Hook objects merged event by event: the groups of each, in order. */
+export function mergeHooks(...parts: Array<Record<string, unknown>>): Record<string, unknown[]> {
+  const out: Record<string, unknown[]> = {};
+  for (const p of parts) for (const [ev, groups] of Object.entries(p)) out[ev] = [...(out[ev] ?? []), ...(groups as unknown[])];
+  return out;
+}
+
 /** The env the worktree part of `start` sets: the root, no update check, and the mark. */
 export function worktreeEnv(root: string): Record<string, string> {
   return { TREEHOUSE_ROOT: root, ...TREEHOUSE_ENV, [WORKTREE_HOOKS_ENV]: "on" };
 }
 
-export function startArgv(s: { loop: { prompt: string; autocompact: string | null; model: string | null; permission_mode: string; mode?: LoopMode; session_name?: string } }, opts: { cont: boolean; extra: string[]; loopSession?: string | null; memory?: string | false; worktrees?: { root: string; core: string } }): string[] {
+export function startArgv(s: { loop: { prompt: string; autocompact: string | null; model: string | null; permission_mode: string; mode?: LoopMode; session_name?: string } }, opts: { cont: boolean; extra: string[]; loopSession?: string | null; memory?: string | false; worktrees?: { root: string; core: string }; kit?: { core: string; skip: Partial<Record<"SessionStart" | "PreToolUse", unknown>> }; env?: Record<string, string> }): string[] {
   const argv = ["claude", "--permission-mode", s.loop.permission_mode];
   // loop.model wins; else the mode's class (strategist → fable, dispatcher → opus)
   const model = s.loop.model ?? (s.loop.mode ? MODE_MODEL[s.loop.mode] : null);
@@ -101,9 +131,11 @@ export function startArgv(s: { loop: { prompt: string; autocompact: string | nul
   const window = autocompactTokens(s.loop.autocompact);
   const mem = memorySettings(opts.memory);
   const wt = opts.worktrees;
-  const env = { ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...mem.env, ...START_ENV, ...(wt ? worktreeEnv(wt.root) : {}) };
+  const kit = opts.kit;
+  const env = { ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...mem.env, ...START_ENV, ...(wt ? worktreeEnv(wt.root) : {}), ...(kit ? { [KIT_HOOKS_ENV]: "on" } : {}), ...(opts.env ?? {}) };
+  const hooks = mergeHooks(kit ? kitHooks(kit.core, kit.skip) : {}, wt ? worktreeHooks(wt.core) : {});
   // idleCompaction false: a bot idles by design and must never be compacted for it
-  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env, ...(wt ? { hooks: worktreeHooks(wt.core) } : {}) }));
+  argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env, ...(Object.keys(hooks).length ? { hooks } : {}) }));
   // The main session carries a name (loop.session_name, bot:<name> by default): set when it
   // is created, shown in the picker and the terminal title, and how it is found again.
   // Resuming: by id when a cycle has recorded one (exact); else by that name. Never "the most
@@ -132,7 +164,15 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   const memory = memoryDir(root, s) ?? false;
   // the worktree root (settings that loaded have a valid one; the checkout test is the one left)
   const wt = { root: rootFrom(s.worktrees.root ?? undefined, root).root, core: absoluteInvocation() };
-  const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt });
+  // a checkout marked never to write the log is a person's clone: the loop does not run there
+  const w = writerOf(root);
+  if (w.set && !w.writer) {
+    setExit(2);
+    return { error: `refused: this checkout is not the bot's (${w.why})`, help: ["Run start in the bot's own checkout, or `git config --unset opsbot.writer` here if this is it"] };
+  }
+  const streamEnv = streamEnvOf(s);
+  const kit = { core: wt.core, skip: kitHooksInFiles(root) };
+  const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
   if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
   // the first memory write needs its directory
   if (memory) mkdirSync(memory, { recursive: true });
@@ -140,7 +180,7 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   markWriter(root);
   // the env vars also go into the process environment: certain to be read at startup
   const window = autocompactTokens(s.loop.autocompact);
-  const env: NodeJS.ProcessEnv = { ...process.env, ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root) };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root), [KIT_HOOKS_ENV]: "on", ...streamEnv };
   // an inherited switch must not turn off the memory opsbot.json turns on
   if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
   const r = spawnSync(argv[0]!, argv.slice(1), { cwd: root, stdio: "inherit", env });

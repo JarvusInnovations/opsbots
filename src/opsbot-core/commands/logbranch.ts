@@ -365,15 +365,15 @@ export const WRITER_KEY = "opsbot.writer";
  * loop has run a cycle (its git directory holds the loop-session file). A person's clone of the
  * bot's repo is neither. The log client libraries ask this before an append.
  */
-export function writerOf(root: string): { writer: boolean; why: string } {
+export function writerOf(root: string): { writer: boolean; why: string; set: boolean } {
   const r = git(root, ["config", "--bool", "--get", WRITER_KEY]);
   const v = r.stdout.trim();
-  if (r.code === 0 && v === "true") return { writer: true, why: `git config ${WRITER_KEY} is true` };
-  if (r.code === 0 && v === "false") return { writer: false, why: `git config ${WRITER_KEY} is false` };
+  if (r.code === 0 && v === "true") return { writer: true, why: `git config ${WRITER_KEY} is true`, set: true };
+  if (r.code === 0 && v === "false") return { writer: false, why: `git config ${WRITER_KEY} is false`, set: true };
   // the loop's checkout, or a worktree of it: the file is in the checkout's own git directory
   const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
-  if (existsSync(loopSessionFile(root)) || (common && existsSync(join(common, basename(loopSessionFile(root)))))) return { writer: true, why: `${WRITER_KEY} is unset and the loop has run a cycle in this checkout` };
-  return { writer: false, why: `${WRITER_KEY} is unset and the loop has never run a cycle in this checkout` };
+  if (existsSync(loopSessionFile(root)) || (common && existsSync(join(common, basename(loopSessionFile(root)))))) return { writer: true, why: `${WRITER_KEY} is unset and the loop has run a cycle in this checkout`, set: false };
+  return { writer: false, why: `${WRITER_KEY} is unset and the loop has never run a cycle in this checkout`, set: false };
 }
 
 /** Set `opsbot.writer` to true where it is unset; an explicit value is left alone. What happened. */

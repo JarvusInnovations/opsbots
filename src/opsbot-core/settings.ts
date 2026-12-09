@@ -4,12 +4,13 @@
  * `validateSettings` refuses an unknown key, a missing required key, a value of
  * the wrong shape, and a cadence value over the cap. A key named "//" is a
  * comment and is allowed anywhere. `streams.<name>` objects belong to the
- * heartbeat scripts and are not checked inside.
+ * heartbeat scripts and are not checked inside, but for the keys in STREAM_ENV.
  *
  * `loadSettings` reads the file as committed at HEAD (what runs is what was
  * reviewed) and fills defaults.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { OLD_TOP_KEYS, oldSettingProblems } from "./legacy.js";
@@ -399,6 +400,13 @@ export function validateSettings(raw: unknown): string[] {
     for (const k of keysOf(streams)) {
       if (!isObj(streams[k])) problems.push(`streams.${k} must be an object`);
     }
+    // the one stream key the core reads: the environment start and the units carry
+    for (const e of STREAM_ENV) {
+      const st = streams[e.stream];
+      if (!isObj(st) || !(e.key in st)) continue;
+      const v = (st as Json)[e.key];
+      if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
+    }
   }
   // `host` belongs to opsbot-host (display, ports); it is checked there, not here, except
   // `host.worktrees`, which the core reads too (worktree get, start)
@@ -757,4 +765,23 @@ export function trySettings(root: string): Settings | null {
   if (head) return head;
   const p = join(root, SETTINGS_FILE);
   return existsSync(p) ? tryText(readFileSync(p, "utf8")) : null;
+}
+
+/**
+ * Stream settings that are environment for every process of the bot: `start` puts them in the
+ * session's environment and `infra install` in every unit's. Today one: the bot's own slack-axi
+ * store, for a bot whose Unix user also holds a person's slack-axi login.
+ */
+export const STREAM_ENV: Array<{ stream: string; key: string; env: string }> = [
+  { stream: "slack", key: "config_dir", env: "SLACK_AXI_CONFIG_DIR" },
+];
+
+/** The environment STREAM_ENV gives for these settings, `~` expanded. */
+export function streamEnvOf(s: { streams: Record<string, Record<string, unknown>> }, home = homedir()): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of STREAM_ENV) {
+    const v = s.streams?.[e.stream]?.[e.key];
+    if (typeof v === "string" && v) out[e.env] = v.startsWith("~/") ? join(home, v.slice(2)) : v;
+  }
+  return out;
 }

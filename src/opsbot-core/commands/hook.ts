@@ -13,8 +13,11 @@
  * ~/.claude/settings.json with the absolute path. Entries are matched by the
  * marker "opsbot-core", so other tools' hooks are never touched.
  *
- * The worktree hooks (PreToolUse on Bash → `worktree guard`, WorktreeCreate, WorktreeRemove) are
- * passed by `start` in its --settings object, never written here; `status` lists them.
+ * `start` passes both of these in its --settings object too, unless a settings file already
+ * carries one (then that one is left to the file, so it never runs twice): a bot that runs as a
+ * person's Unix user, or shares its repo with people's sessions, needs no file at all. The
+ * worktree hooks (PreToolUse on Bash → `worktree guard`, WorktreeCreate, WorktreeRemove) are
+ * passed by `start` only, never written here. `status` lists all five and where each comes from.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,6 +28,9 @@ import { parseArgs, usageError } from "../args.js";
 import { shimPath } from "../invocation.js";
 import { findRoot } from "../repo.js";
 import { WORKTREE_HOOKS_ENV } from "../treehouse.js";
+
+/** The mark `start` sets when it made sure the session has both cold-start hooks. */
+export const KIT_HOOKS_ENV = "OPSBOT_KIT_HOOKS";
 
 /** The three worktree hooks: the event, and what the command runs. */
 export const WORKTREE_HOOKS: Array<{ event: string; sub: string }> = [
@@ -47,12 +53,35 @@ function readQuiet(p: string): HookSettings {
   }
 }
 
-/** Whether the project's or the user's settings file carries all three worktree hooks itself. */
+/** The settings files a session in the repo loads hooks from: the project's, its local file, the user's. */
+export function hookFiles(root: string): string[] {
+  return [join(root, ".claude", "settings.json"), join(root, ".claude", "settings.local.json"), join(homedir(), ".claude", "settings.json")];
+}
+
+/** Whether one settings file the session loads carries all three worktree hooks itself. */
 export function worktreeHooksInFiles(root: string): boolean {
-  return [join(root, ".claude", "settings.json"), join(homedir(), ".claude", "settings.json")].some((p) => {
+  return hookFiles(root).some((p) => {
     const s = readQuiet(p);
     return WORKTREE_HOOKS.every((w) => hasCommand(s, w.event, w.sub));
   });
+}
+
+/** The two cold-start hooks: the event, what the command runs, and its matcher and timeout. */
+export const KIT_HOOKS: Array<{ event: "SessionStart" | "PreToolUse"; sub: string; matcher: string; timeout: number }> = [
+  // 60 seconds: the pack reads the session log, and the first read of a long one after a restart
+  // has been seen to pass 30, which cancels the hook and leaves the session with no pack.
+  { event: "SessionStart", sub: "cold-start --write", matcher: "", timeout: 60 },
+  { event: "PreToolUse", sub: "gate check", matcher: "*", timeout: 10 },
+];
+
+/** Which of the two cold-start hooks a settings file the session loads already carries. */
+export function kitHooksInFiles(root: string): Record<"SessionStart" | "PreToolUse", string | null> {
+  const out: Record<"SessionStart" | "PreToolUse", string | null> = { SessionStart: null, PreToolUse: null };
+  for (const p of hookFiles(root)) {
+    const s = readQuiet(p);
+    for (const k of KIT_HOOKS) if (!out[k.event] && hasCommand(s, k.event, k.sub)) out[k.event] = p;
+  }
+  return out;
 }
 
 export const MARKER = "opsbot-core";
@@ -163,27 +192,32 @@ export function hookCommand(args: string[]): Record<string, unknown> {
   if (sub === "status") {
     const s = found(current, "SessionStart");
     const g = found(current, "PreToolUse");
-    const ok = (have: string | null, want: string) => (have === null ? "missing" : have === want ? "installed" : "differs");
+    // in this file: installed or differs; in another file the session loads: that file; else start passes it
+    const elsewhere = dir ? kitHooksInFiles(dir) : { SessionStart: null, PreToolUse: null };
+    const ok = (have: string | null, want: string, event: "SessionStart" | "PreToolUse") =>
+      have !== null ? (have === want ? "installed" : "differs") : elsewhere[event] && elsewhere[event] !== p ? `in ${elsewhere[event]}` : "start";
     const inSession = process.env.CLAUDECODE ? (process.env[WORKTREE_HOOKS_ENV] === "on" ? "yes (started by start)" : "no: restart with start --continue") : "not run inside a session";
+    const kitInSession = process.env.CLAUDECODE
+      ? process.env[KIT_HOOKS_ENV] === "on" ? "yes (started by start)" : "only if a settings file carries them: restart with start --continue"
+      : "not run inside a session";
     return {
       hook: { scope, file: p },
       hooks: [
-        { event: "SessionStart", state: ok(s, startCmd), command: s ?? startCmd },
-        { event: "PreToolUse", state: ok(g, gateCmd), command: g ?? gateCmd },
+        { event: "SessionStart", state: ok(s, startCmd, "SessionStart"), command: s ?? startCmd },
+        { event: "PreToolUse", state: ok(g, gateCmd, "PreToolUse"), command: g ?? gateCmd },
         ...WORKTREE_HOOKS.map((w) => ({
           event: w.event === "PreToolUse" ? "PreToolUse (Bash)" : w.event,
           state: hasCommand(current, w.event, w.sub) ? "installed" : "start",
           command: `${base} ${w.sub}`,
         })),
       ],
+      cold_start_hooks: `start passes each one no settings file carries (state start); this session has them: ${kitInSession}`,
       worktree_hooks: `passed by start in --settings, not written here; this session has them: ${inSession}`,
     };
   }
 
   if (sub === "install") {
-    // 60 seconds: the pack reads the session log, and the first read of a long one after a restart
-    // has been seen to pass 30, which cancels the hook and leaves the session with no pack.
-    const [a, c1] = computeSessionStartHookUpdate(current, { marker: MARKER, command: startCmd, timeoutSeconds: 60 });
+    const [a, c1] = computeSessionStartHookUpdate(current, { marker: MARKER, command: startCmd, timeoutSeconds: KIT_HOOKS[0]!.timeout });
     const [b, c2] = upsertPreTool(a, gateCmd);
     if (!c1 && !c2) return { hook: `already installed in ${p} (no-op)` };
     writeSettings(p, b);
