@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit, usageError } from "../args.js";
 import { keySeen } from "../backstop.js";
@@ -30,12 +30,13 @@ import {
 } from "../log.js";
 import { git, gitPath, nowIso, nowMs, parseIso, requireRoot, run, trailers } from "../repo.js";
 import { LEDGER_RESERVED, LOG_NAME_RE, loadSettings, type Settings } from "../settings.js";
-import { pidAlive, readLock } from "../state.js";
+import { loopSessionFile, pidAlive, readLock } from "../state.js";
 
 export const APPEND_USAGE = "log append <ledger> | log append posts/<channel>   (JSON on stdin: one object, an array, or one per line)";
 export const STATE_USAGE = "log state get <name> [--json-out <path>] | log state set <name>   (a JSON object on stdin)";
-export const READ_USAGE = "log read <sheet> [--since <ISO time>] [--filter <clause>]... [--repo <path or remote>] [--branch <name>] [--json-out <path>]";
+export const READ_USAGE = "log read <sheet> [--since <ISO time>] [--filter <clause>]... [--repo <path or remote>] [--branch <name>] [--json-out <path>] [--ndjson]";
 export const SEEN_USAGE = "log seen <key>";
+export const WRITER_USAGE = "log writer";
 const MIGRATE_USAGE_TEXT = "log migrate [--dry-run] [--assign <path>=ledger[:<name>]|state[:<name>]|ignore|keep]...";
 
 const UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
@@ -272,7 +273,7 @@ function fetchPeer(root: string, source: string, branch: string): string {
 
 const byAt = (a: Rec, b: Rec) => (String(a.at ?? "") < String(b.at ?? "") ? -1 : String(a.at ?? "") > String(b.at ?? "") ? 1 : 0);
 
-export function logRead(args: string[]): Record<string, unknown> {
+export function logRead(args: string[]): string | Record<string, unknown> {
   // --filter repeats
   const filters: string[] = [];
   const rest: string[] = [];
@@ -285,9 +286,10 @@ export function logRead(args: string[]): Record<string, unknown> {
     } else if (a.startsWith("--filter=")) filters.push(a.slice("--filter=".length));
     else rest.push(a);
   }
-  const { positionals, flags } = parseArgs(rest, { value: ["since", "repo", "branch", "json-out"], maxPositionals: 1 }, READ_USAGE);
+  const { positionals, flags } = parseArgs(rest, { value: ["since", "repo", "branch", "json-out"], bool: ["ndjson"], maxPositionals: 1 }, READ_USAGE);
   const name = positionals[0];
   if (!name) throw usageError("log read needs a sheet", READ_USAGE);
+  if (flags.ndjson && typeof flags["json-out"] === "string") throw usageError("--ndjson and --json-out are two ways to get every record; give one", READ_USAGE);
   const { sheet, key, value } = parseSheet(name);
   let since: string | null = null;
   if (typeof flags.since === "string") {
@@ -328,6 +330,8 @@ export function logRead(args: string[]): Record<string, unknown> {
     return o;
   });
   if (typeof flags["json-out"] === "string") writeJsonOut(flags["json-out"], shown);
+  // every record, one JSON object per line and nothing else, for a shell caller; none prints nothing
+  if (flags.ndjson) return shown.map((r) => JSON.stringify(r)).join("\n");
   const out: Record<string, unknown> = {
     count: `${shown.length} record${shown.length === 1 ? "" : "s"} in ${name}${since ? ` since ${since}` : ""}${peer ? ` · ${peer} ${b}` : ""}`,
   };
@@ -350,6 +354,43 @@ export function logSeen(args: string[]): Record<string, unknown> {
   return { seen: seen ? "yes" : "no" };
 }
 
+// ------------------------------------------------------------------ log writer
+
+/** The git config key that says whether this checkout writes the bot's log (never committed). */
+export const WRITER_KEY = "opsbot.writer";
+
+/**
+ * Whether this checkout is the one that writes the bot's log: `git config opsbot.writer` when set
+ * (`start` and `infra install` set it to true where it is unset); unset, the checkout where the
+ * loop has run a cycle (its git directory holds the loop-session file). A person's clone of the
+ * bot's repo is neither. The log client libraries ask this before an append.
+ */
+export function writerOf(root: string): { writer: boolean; why: string } {
+  const r = git(root, ["config", "--bool", "--get", WRITER_KEY]);
+  const v = r.stdout.trim();
+  if (r.code === 0 && v === "true") return { writer: true, why: `git config ${WRITER_KEY} is true` };
+  if (r.code === 0 && v === "false") return { writer: false, why: `git config ${WRITER_KEY} is false` };
+  // the loop's checkout, or a worktree of it: the file is in the checkout's own git directory
+  const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
+  if (existsSync(loopSessionFile(root)) || (common && existsSync(join(common, basename(loopSessionFile(root)))))) return { writer: true, why: `${WRITER_KEY} is unset and the loop has run a cycle in this checkout` };
+  return { writer: false, why: `${WRITER_KEY} is unset and the loop has never run a cycle in this checkout` };
+}
+
+/** Set `opsbot.writer` to true where it is unset; an explicit value is left alone. What happened. */
+export function markWriter(root: string): "set" | "kept" | "failed" {
+  const r = git(root, ["config", "--get", WRITER_KEY]);
+  if (r.code === 0 && r.stdout.trim()) return "kept";
+  return git(root, ["config", "--local", WRITER_KEY, "true"]).code === 0 ? "set" : "failed";
+}
+
+export function logWriter(args: string[]): Record<string, unknown> {
+  parseArgs(args, {}, WRITER_USAGE);
+  const root = requireRoot();
+  const w = writerOf(root);
+  setExit(w.writer ? 0 : 1);
+  return { writer: w.writer ? "yes" : "no", why: w.why };
+}
+
 export function logUsageHelp(): string[] {
-  return [APPEND_USAGE, STATE_USAGE, READ_USAGE, SEEN_USAGE, "log tail [--n N]", MIGRATE_USAGE_TEXT].map((u) => `${cliInvocation()} ${u}`);
+  return [APPEND_USAGE, STATE_USAGE, READ_USAGE, SEEN_USAGE, WRITER_USAGE, "log tail [--n N]", MIGRATE_USAGE_TEXT].map((u) => `${cliInvocation()} ${u}`);
 }

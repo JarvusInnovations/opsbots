@@ -228,6 +228,19 @@ append-only: something a script edits later is a record on the program branch. `
 `opsbot-core log seen <key>`, and the post commands of opsbot-slack and opsbot-whatsapp write
 their decision log to `posts/<channel>`.
 
+A script uses the library the skill ships instead of calling the core itself:
+`lib/opsbot-log.cjs` (`const log = require(path.join(root, ".agents/skills/opsbot-core/lib/opsbot-log.cjs"))`:
+`log.append(ledger, record)`, `log.read(sheet, {since, filter})` returning parsed records,
+`log.stateGet/stateSet`, `log.seen(key)`) or `lib/opsbot-log.sh` (sourced;
+`opsbot_log_append <ledger>` with records on stdin, `opsbot_log_read <sheet>` printing one JSON
+record per line, and the rest). It drops null fields, stamps `at` with milliseconds, and throws a
+clear error outside a bot's repo. In a checkout that is not the bot's writer (`opsbot-core log
+writer`; a person's clone) an append goes to `.scratch/log/<ledger>.jsonl` and says so, unless
+forced. `log read --ndjson` gives a shell script every record on stdout. A bot's tests put
+`testing/bin/opsbot-core` in place of the core with `OPSBOT_CORE`: appends land in
+`.fake-log/ledgers/<name>.jsonl`, reads come from fixtures there, every call is in
+`.fake-log/calls.jsonl`.
+
 `memory` (optional) is `{dir, review_days}`, defaults `memory` and `7`, or `false`. See
 *Auto memory* below.
 
@@ -494,8 +507,9 @@ record.** They live apart.
 - `scripts/opsbot-core log tail [--n N]` — The last N cycle-log lines (default 10).
 - `scripts/opsbot-core log append <ledger> | posts/<channel>` — Append the JSON record(s) on stdin to a ledger declared in `log.ledgers` (each must carry its declared fields) or to a channel's post log. Inside a cycle it rides the cycle's commit; outside, it is its own commit. Never the working tree.
 - `scripts/opsbot-core log state get <name> [--json-out PATH] | log state set <name>` — Read a baseline, or replace it with the JSON object on stdin (a name declared in `log.state`, carrying its declared fields). An unchanged value writes nothing.
-- `scripts/opsbot-core log read <sheet> [--since ISO] [--filter CLAUSE]... [--repo PATH|REMOTE] [--branch NAME] [--json-out PATH]` — Records of `cycles`, `seen`, `outages`, `routines`, `posts/<channel>` or `ledgers/<name>`, oldest first, staged ones included; `--since` walks only the days from then on; `--repo` fetches another bot's log branch (`opsbot/log`, or `--branch`) into a private copy under the git directory and reads it.
+- `scripts/opsbot-core log read <sheet> [--since ISO] [--filter CLAUSE]... [--repo PATH|REMOTE] [--branch NAME] [--json-out PATH | --ndjson]` — Records of `cycles`, `seen`, `outages`, `routines`, `posts/<channel>` or `ledgers/<name>`, oldest first, staged ones included; `--since` walks only the days from then on; `--repo` fetches another bot's log branch (`opsbot/log`, or `--branch`) into a private copy under the git directory and reads it. `--ndjson` prints every record, one JSON object per line and nothing else (none prints nothing), for a shell caller.
 - `scripts/opsbot-core log seen <key>` — Exit 0 when the key was reported to the session (from the log branch and what is staged for it), 1 when not: the listeners ask this.
+- `scripts/opsbot-core log writer` — Exit 0 when this checkout writes the bot's log, 1 when not: `git config opsbot.writer` when set (`start` and `infra install` set it to true where unset), else whether the loop has run a cycle here. The log client library asks this before an append.
 - `scripts/opsbot-core log migrate [--dry-run] [--assign PATH=ledger[:NAME]|state[:NAME]|ignore|keep]...` — Move a bot from the old log files to the log branch, once: every line of the kit's log files, the files the old settings listed, the post logs and the routine runs become records of the branch in one commit (each keeping its own time; a line it cannot place is a record of ledger `unparsed`), and `opsbot/log-migrate` is prepared from HEAD with one commit that removes those files and the settings only they needed and sets `log.branch`. Nothing on the current branch or in the working tree changes; it prints what to push and the pull request to open. `--dry-run` prints the counts per file and sheet and writes nothing. Stops (exit 1, nothing written) until every tracked file under `logs/` no setting names, and every data file a hook names, is assigned with `--assign`. Refuses (exit 2) a bot whose cycle log shows a release older than the one before this, naming the release to update to first.
 
 ### The record
