@@ -1,8 +1,10 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-09
 depends: [opsbot-google-chat]
 specs:
   - specs/skills/opsbot-google.md
+pr: 180
 ---
 
 # Plan: opsbot-google Chat push, a first DM, refused spaces, and reactions
@@ -116,18 +118,23 @@ creates a second per space ([lim]). A duplicate is not documented; a 409 is trea
 
 ## Validation
 
-- [ ] Settings: the new keys, defaults (`relist_minutes` 2, `new_space_events` on with `"all"`, `poll_seconds` 20, `max_polled` 5, `retry_refused_minutes` 60, reactions off), a named emoji refused; `scopesFor` adds each optional scope only when its setting is on
-- [ ] A first DM: `ensure` makes the user-scoped subscription (`//cloudidentity.googleapis.com/users/<id>`, the membership event, no resource data); a membership event about the account subscribes the space at once and writes one `new-space` line and a backstop; one about another member writes nothing and names no one
-- [ ] Without `chat.memberships.readonly`: the `members` problem at once naming the sign-in, the listener still wakes on messages, the health input fails, `status` says `differs` with the `login` command
-- [ ] The floor: the first listing wakes nothing; a DM new at a later listing wakes once; a named space new at a listing wakes nothing
-- [ ] A 403 refusal: `ensure` exits 0 and says polled (Google's codes, never its message); the listener polls with `createTime >` and a mask without text; a person's message wakes as `dm-polled` once; the bot's own does not; no error logged for a space that stays refused; `status` row `ok … polled`; the health input passes; a later retry that succeeds turns the poll into a subscription
-- [ ] Past `max_polled`: `ensure` exits 1 naming the space, the health input fails
-- [ ] Reactions: the receipt lands on a DM and not on a message not for the bot; `16-chat-push` prints the quiet item (none under a peek); the ack lands only after the key is seen, once; an entry with no reader gets no quiet item and a reason
-- [ ] A failing reaction never holds the wake; three in a row raise `reaction`; without the scope it is raised at once, no call is made, `status` says `differs` with the `login` command
-- [ ] `login --source chat` asks for the memberships scope by default, the reaction scope only with a reaction set, and only the three read-only scopes with both off
-- [ ] The Gmail and Meet suites still pass (the Meet subscription code is now shared); `type-check` and `check` pass
+- [x] Settings: the new keys, defaults (`relist_minutes` 2, `new_space_events` on with `"all"`, `poll_seconds` 20, `max_polled` 5, `retry_refused_minutes` 60, reactions off), a named emoji refused; `scopesFor` adds each optional scope only when its setting is on
+- [x] A first DM: `ensure` makes the user-scoped subscription (`//cloudidentity.googleapis.com/users/<id>`, the membership event, no resource data); a membership event about the account subscribes the space at once and writes one `new-space` line and a backstop; one about another member writes nothing and names no one
+- [x] Without `chat.memberships.readonly`: the `members` problem at once naming the sign-in, the listener still wakes on messages, the health input fails, `status` says `differs` with the `login` command
+- [x] The floor: the first listing wakes nothing; a DM new at a later listing wakes once; a named space new at a listing wakes nothing
+- [x] A 403 refusal: `ensure` exits 0 and says polled (Google's codes, never its message); the listener polls with `createTime >` and a mask without text; a person's message wakes as `dm-polled` once; the bot's own does not; no error logged for a space that stays refused; `status` row `ok … polled`; the health input passes; a later retry that succeeds turns the poll into a subscription
+- [x] Past `max_polled`: `ensure` exits 1 naming the space, the health input fails
+- [x] Reactions: the receipt lands on a DM and not on a message not for the bot; `16-chat-push` prints the quiet item (none under a peek); the ack lands only after the key is seen, once; an entry with no reader gets no quiet item and a reason
+- [x] A failing reaction never holds the wake; three in a row raise `reaction`; without the scope it is raised at once, no call is made, `status` says `differs` with the `login` command
+- [x] `login --source chat` asks for the memberships scope by default, the reaction scope only with a reaction set, and only the three read-only scopes with both off
+- [x] The Gmail and Meet suites still pass (the Meet subscription code is now shared); `type-check` and `check` pass
 
 ## Notes
+
+The tests are in `tests/google-chat.test.ts`: 24 tests (8 new), against the stand-in Google, which
+now also serves `messages.list` with a `createTime` filter, `reactions.create`, a 403 with an
+`ErrorInfo` reason, and membership events. The test core answers `log seen` from a file. The
+Gmail, Meet and shared Google suites pass unchanged.
 
 ## Follow-ups
 
