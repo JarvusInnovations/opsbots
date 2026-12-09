@@ -24,6 +24,7 @@ import { discover } from "../lifecycle.js";
 import { firstLine, requireRoot, run } from "../repo.js";
 import { loadSettings, type Settings } from "../settings.js";
 import { readSleep, sleepStatusLine } from "../sleep.js";
+import { WRITER_KEY, markWriter } from "./logbranch.js";
 
 export const INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
 
@@ -209,6 +210,9 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     steps.push({ step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) });
     const en = systemctl(["enable", "--now", ...timers]);
     steps.push({ step: `enable --now ${timers.join(" ")}`, ok: en.ok, detail: firstLine(en.out) });
+    // the checkout the timers run in is the one that writes the log (an explicit value is kept)
+    const w = markWriter(root);
+    if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
     if (!reload.ok || !en.ok) setExit(1);
     return {
       infra: `${reload.ok && en.ok ? "installed" : "written, but systemctl failed"} · ${units.length} units in ${dir}${stale.length ? ` · removed ${stale.length} no longer wanted` : ""}`,
