@@ -60,7 +60,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       {
         usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
         summary:
-          "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this.",
+          "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. A bot's `bin/start` shim calls this.",
       },
       {
         usage: "cold-start [--write]",
@@ -142,6 +142,31 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     ],
   },
   {
+    group: "Worktrees",
+    commands: [
+      {
+        usage: "worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch]",
+        summary:
+          "The one way to get a git worktree: lease one from the treehouse pool under `host.worktrees.root` for this checkout or the repository at `--repo`, on a new branch with `--branch` (else a detached HEAD at the base), held as `<bot>:<label>`. Prints the path and the lease id, and records the lease in `.git/`. Exit 1 when treehouse is missing or fails.",
+      },
+      {
+        usage: "worktree return <path|lease id> [--force]",
+        summary:
+          "Give a leased worktree back to the pool, only when nothing would be lost: refuses (exit 1, the lease kept) when it has uncommitted changes, commits on no remote branch or a running process, and names them. `--force` discards uncommitted changes and lets treehouse stop the processes there; it still refuses commits that a reset would orphan. The branch is kept.",
+      },
+      {
+        usage: "worktree guard | create-hook | remove-hook",
+        summary:
+          "Hook bodies `start` passes in its --settings: `guard` (PreToolUse on Bash) refuses a command that runs `git worktree add`, naming `worktree get`; `create-hook` (WorktreeCreate) leases a pool worktree for Claude Code's own isolation (`isolation: \"worktree\"`, `--worktree`, EnterWorktree) and prints its path; `remove-hook` (WorktreeRemove) returns it only when nothing would be lost, else exits 1 and keeps it.",
+      },
+      {
+        usage: "worktrees [--prune] [--json-out <path>]",
+        summary:
+          "Fetch origin in each repository the bot has leased from, then list the pool (each slot's status, branch, holder, since when, processes, and `return it` when a leased slot's branch merged or is gone), the strays (every other worktree: branch, merged or gone, uncommitted files, unpushed commits, lock, age, whether --prune removes it), temp clones of the bot's repositories in `/tmp`, `/var/tmp`, `$TMPDIR` or `.scratch/` (with whether they are safe to remove), and every process of this user running from a stray, a clone or `.scratch/`. `--prune` removes the safe strays and runs `treehouse prune --yes` on the pool; it never removes a clone and never stops a process. `--json-out` writes the full lists to a file.",
+      },
+    ],
+  },
+  {
     group: "Liveness (run by system timers)",
     commands: [
       { usage: "watchdog [--dry-run]", summary: "When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps." },
@@ -155,11 +180,6 @@ export const COMMAND_GROUPS: CommandGroup[] = [
           "The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached.",
       },
       {
-        usage: "worktrees [--prune] [--json-out <path>]",
-        summary:
-          "Fetch origin (with prune), then list every worktree of the checkout: branch, whether it is merged into the default branch or gone from origin, uncommitted files, commits on no remote branch, lock (and whether the pid that locked it still runs), age; and every process of this user running from a worktree, from `.scratch/`, or from a folder of the checkout that is gone, with pid, parent, age and command. `--prune` removes only worktrees that are merged or gone, clean, with nothing unpushed and not locked by a running process (unlocking a lock whose holder has ended), and deletes their merged local branches; it never stops a process. `--json-out` writes the full lists to a file.",
-      },
-      {
         usage: "infra install|uninstall|status [--dry-run]",
         summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state.",
       },
@@ -170,7 +190,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     commands: [
       {
         usage: "hook install|uninstall|status [--scope project|global] [--dir PATH]",
-        summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default.",
+        summary: "Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks; project scope by default. `status` also lists the three worktree hooks `start` passes (never written here) and whether this session has them.",
       },
       { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
       { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." },

@@ -18,6 +18,7 @@ import { routinesCommand } from "./commands/routines.js";
 import { wakeCommand } from "./commands/wake.js";
 import { recordCommand } from "./commands/record.js";
 import { worktreesCommand } from "./commands/worktrees.js";
+import { worktreeCommand } from "./commands/worktree.js";
 import { hooksCommand, lockCommand, logCommand, nextDelayCommand, settingsCommand } from "./commands/simple.js";
 
 const CLI = cliInvocation();
@@ -52,6 +53,7 @@ const COMMANDS: Record<string, AxiCliCommand<undefined>> = {
   routines: (a) => routinesCommand(a),
   wake: (a) => wakeCommand(a),
   record: (a) => recordCommand(a),
+  worktree: (a) => worktreeCommand(a),
   worktrees: (a) => worktreesCommand(a),
   // shadows the SDK's npm self-update: this CLI ships inside a skill
   update: () => {

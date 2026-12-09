@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { autocompactTokens, IDLE_COMPACTION_ENV } from "./commands/start.js";
 import { gitPath } from "./repo.js";
 import { MODE_MODEL, type Settings } from "./settings.js";
+import { WORKTREE_HOOKS_ENV } from "./treehouse.js";
 
 export const WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
@@ -26,9 +27,11 @@ export function modelMatches(want: string, have: string): boolean {
 
 /**
  * What differs, as lines; empty when nothing does or when this is not running inside a session
- * (`CLAUDECODE` unset: a timer, a test, a person's shell).
+ * (`CLAUDECODE` unset: a timer, a test, a person's shell). `wt`, when given, adds the worktree
+ * hooks and root: `root` is the expanded root the settings call for, `hooksInFiles` whether the
+ * project or user settings file carries all three hooks itself.
  */
-export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string | null): string[] {
+export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string | null, wt?: { root: string; hooksInFiles: boolean }): string[] {
   if (!env.CLAUDECODE) return [];
   const out: string[] = [];
   const want = autocompactTokens(s.loop.autocompact);
@@ -43,6 +46,14 @@ export function sessionDrift(s: Settings, env: NodeJS.ProcessEnv, model: string 
   const wantModel = s.loop.model ?? MODE_MODEL[s.loop.mode];
   if (model && !modelMatches(wantModel, model)) {
     out.push(`model: this session last replied as ${model}, the ${s.loop.mode} loop calls for ${wantModel}`);
+  }
+  if (wt) {
+    if (env[WORKTREE_HOOKS_ENV] !== "on" && !wt.hooksInFiles) {
+      out.push("worktree hooks: this session was not started with them, so `git worktree add` is not refused and Claude Code's own worktrees are made outside the pool");
+    }
+    if (env.TREEHOUSE_ROOT !== wt.root) {
+      out.push(`worktree root: this session has TREEHOUSE_ROOT ${env.TREEHOUSE_ROOT ? JSON.stringify(env.TREEHOUSE_ROOT) : "unset"}, opsbot.json calls for ${JSON.stringify(wt.root)}`);
+    }
   }
   return out;
 }

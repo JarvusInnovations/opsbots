@@ -48,6 +48,8 @@ import { worktreesDailyLine } from "../worktrees.js";
 import { sessionPointer } from "./coldstart.js";
 import { lastModel, readEvents } from "../transcript.js";
 import { driftReport, sessionDrift } from "../drift.js";
+import { rootFrom } from "../treehouse.js";
+import { worktreeHooksInFiles } from "./hook.js";
 import { basename, grownFiles, readWakeBase, readWakeRecord, recordWakeBase, scheduleLines, wakeCounts, wakeFiles, wakeLines } from "../wake.js";
 import { decideFast } from "../fast.js";
 import { runRecall } from "../record.js";
@@ -113,7 +115,13 @@ function sleepDecision(root: string, s: Settings, text: string, by: SleepState["
 function driftLines(root: string, s: Settings): string[] {
   const ptr = sessionPointer(root);
   const evs = ptr ? readEvents(ptr.transcript_path) : [];
-  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs)), `\`${cliInvocation()} start --continue\``);
+  let wt: { root: string; hooksInFiles: boolean } | undefined;
+  try {
+    wt = { root: rootFrom(s.worktrees.root ?? undefined, root).root, hooksInFiles: worktreeHooksInFiles(root) };
+  } catch {
+    wt = undefined; // a bad root is settings validate's to name
+  }
+  return driftReport(root, ptr?.session_id ?? null, sessionDrift(s, process.env, lastModel(evs), wt), `\`${cliInvocation()} start --continue\``);
 }
 
 export function cycleCommand(args: string[]): Record<string, unknown> {
