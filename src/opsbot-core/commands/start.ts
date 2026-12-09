@@ -51,6 +51,7 @@ import { trySettings } from "../settings.js";
 import { readLoopSession } from "../state.js";
 import { absoluteInvocation } from "../invocation.js";
 import { rootFrom, TREEHOUSE_ENV, WORKTREE_HOOKS_ENV } from "../treehouse.js";
+import { markWriter } from "./logbranch.js";
 
 const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
 
@@ -135,6 +136,8 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
   // the first memory write needs its directory
   if (memory) mkdirSync(memory, { recursive: true });
+  // the checkout the loop runs in is the one that writes the log (an explicit value is kept)
+  markWriter(root);
   // the env vars also go into the process environment: certain to be read at startup
   const window = autocompactTokens(s.loop.autocompact);
   const env: NodeJS.ProcessEnv = { ...process.env, ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root) };

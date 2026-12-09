@@ -76,8 +76,19 @@ function formatError(error: unknown): { output: string; exitCode: number } {
   return { output: `${renderError(message, "UNKNOWN")}\n`, exitCode: 1 };
 }
 
+/**
+ * stdout for the SDK, which ends every command's output with a newline: an output that is empty
+ * (`log read --ndjson` with no records, `start` after the session ends) prints nothing at all, so
+ * a shell caller reading lines gets none.
+ */
+const stdout = {
+  write: (chunk: string) => (chunk === "\n" ? true : process.stdout.write(chunk)),
+  on: (event: string, fn: (...a: unknown[]) => void) => process.stdout.on(event, fn),
+};
+
 export async function main(argv?: string[]): Promise<void> {
   await runAxiCli<undefined>({
+    stdout,
     description: DESCRIPTION,
     version: VERSION,
     ...(argv ? { argv } : {}),
