@@ -47,7 +47,8 @@ commands:
                                  listener's own grant: gmail.metadata and pubsub for Gmail,
                                  meetings.space.readonly and pubsub for Meet,
                                  chat.messages.readonly, chat.spaces.readonly and pubsub for
-                                 Chat. It
+                                 Chat (with chat.memberships.readonly under new_space_events,
+                                 and chat.messages.reactions.create when a reaction is set). It
                                  prints the consent URL and waits on a 127.0.0.1 port for the
                                  redirect; with --paste, paste the redirect's address instead
                                  (a headless host). Writes the token file, 0600
@@ -307,8 +308,13 @@ Optional keys under streams.chat_push: mention_names ([]: plain names that count
 setting them makes the listener read each message's text in memory, never writing it),
 mention_all (false: @all wakes), group_chat_is_dm (false), wake_on_every_message (false, true,
 or a list of space ids), include_edits (false), max_spaces (100), renew_hours (6),
-relist_minutes (10), wake_grace_seconds (20), problem_after_minutes (5), stale_minutes (15),
-token_file, wake_file, state_file.
+relist_minutes (2), new_space_events (true with spaces "all": one more subscription hears the
+account join a space, so a first DM wakes the bot at once; it adds chat.memberships.readonly to
+the sign-in), poll_seconds (20) and max_polled (5) for spaces whose subscription Google refuses,
+retry_refused_minutes (60), receipt_emoji and ack_emoji (unset: no reactions; a Unicode emoji
+each, such as "👀" and "⚙️"; either adds chat.messages.reactions.create to the sign-in),
+ack_timeout_minutes (30), wake_grace_seconds (20), problem_after_minutes (5),
+stale_minutes (15), token_file, wake_file, state_file.
 EOF
   fi
   cat <<EOF

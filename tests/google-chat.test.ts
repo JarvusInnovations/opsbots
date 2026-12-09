@@ -29,10 +29,13 @@ const CREATED = "google.workspace.chat.message.v1.created";
 const UPDATED = "google.workspace.chat.message.v1.updated";
 const G = "https://www.googleapis.com/auth/";
 const SCOPES_CHAT = `${G}chat.messages.readonly ${G}chat.spaces.readonly ${G}pubsub`;
+const MEMBERSHIPS = `${G}chat.memberships.readonly`;
+const REACTIONS = `${G}chat.messages.reactions.create`;
+const MEMBERSHIP_CREATED = "google.workspace.chat.membership.v1.created";
 const SCOPES_GMAIL = `${G}gmail.metadata ${G}pubsub`;
 const SCOPES_MEET = `${G}meetings.space.readonly ${G}pubsub`;
 const MARK = "SECRET-WORDS-9c1d"; // only in a message's text, which must never reach a file or a log
-const SETTINGS = { enabled: true, account: ACCOUNT, user_id: BOT, project: "example-project", topic: "example-chat-topic", subscription: "example-chat-sub", spaces: "all", problem_after_minutes: 0.01 };
+const SETTINGS = { enabled: true, account: ACCOUNT, user_id: BOT, project: "example-project", topic: "example-chat-topic", subscription: "example-chat-sub", spaces: "all", new_space_events: false, problem_after_minutes: 0.01 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => boolean, ms = 15000) => { for (const t = Date.now(); !ok() && Date.now() - t < ms; ) await sleep(50); return ok(); };
@@ -41,7 +44,7 @@ const later = (days: number) => new Date(Date.now() + days * 86400000).toISOStri
 // ------------------------------------------------------------------ the stand-in Google
 
 type Sub = { name: string; state: string; expireTime: string; targetResource: string; eventTypes: string[]; notificationEndpoint: { pubsubTopic: string } };
-type Msg = { name: string; sender: { name: string; type: string }; text: string; annotations?: unknown[]; thread?: { name: string } };
+type Msg = { name: string; sender: { name: string; type: string }; text: string; annotations?: unknown[]; thread?: { name: string }; createTime?: string };
 interface Google {
   url: string;
   requests: Array<{ method: string; path: string; body: any }>;
@@ -49,11 +52,16 @@ interface Google {
   subs: Sub[];
   spaces: Array<{ name: string; spaceType: string }>;
   messages: Record<string, Msg>;
-  refuse: Set<string>; // targets whose create is refused
+  refuse: Set<string>; // targets whose create is refused (400)
+  deny: Set<string>; // targets whose create is denied (403 TARGET_RESOURCE_ACCESS_DENIED)
+  reactions: Array<{ message: string; body: any }>;
+  reactStatus: number;
+  refreshScope: string;
   pullStatus: number;
   onAck: () => void;
   grantScope: string;
   post(name: string, opts?: { event?: string; data?: unknown }): void;
+  joined(space: string, member: string): void;
   lifecycle(kind: "expirationReminder" | "expired" | "suspended", sub: string): void;
   stop(): void;
 }
@@ -75,13 +83,18 @@ function google(): Google {
   let n = 0, made = 0;
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
   const g: Google = {
-    url: "", requests: [], queue: [], subs: [], messages: {}, refuse: new Set(), pullStatus: 200, onAck: () => {}, grantScope: SCOPES_CHAT,
+    url: "", requests: [], queue: [], subs: [], messages: {}, refuse: new Set(), deny: new Set(), reactions: [], reactStatus: 200, refreshScope: SCOPES_CHAT, pullStatus: 200, onAck: () => {}, grantScope: SCOPES_CHAT,
     spaces: [{ name: "spaces/room-1", spaceType: "SPACE" }, { name: "spaces/dm-1", spaceType: "DIRECT_MESSAGE" }],
     post(name, opts = {}) {
       const id = ++n;
       const space = name.split("/").slice(0, 2).join("/");
       const sub = g.subs.find((s) => s.targetResource === `//chat.googleapis.com/${space}`);
       g.queue.push({ ackId: `ack-${id}`, data: b64(opts.data ?? { message: { name } }), attributes: { "ce-type": opts.event ?? CREATED, "ce-subject": `//chat.googleapis.com/${space}`, "ce-source": `//workspaceevents.googleapis.com/${sub?.name || "subscriptions/x"}`, "ce-id": `${space}/spaceEvents/ev-${id}`, "ce-time": new Date().toISOString() } });
+    },
+    joined(space, member) {
+      const id = ++n;
+      const sub = g.subs.find((s) => s.eventTypes.includes(MEMBERSHIP_CREATED));
+      g.queue.push({ ackId: `ack-${id}`, data: b64({ membership: { name: `${space}/members/${member.replace(/^users\//, "")}` } }), attributes: { "ce-type": MEMBERSHIP_CREATED, "ce-subject": `//chat.googleapis.com/${space}`, "ce-source": `//workspaceevents.googleapis.com/${sub?.name || "subscriptions/x"}`, "ce-id": `users/x/userEvents/ev-${id}` } });
     },
     lifecycle(kind, sub) {
       const id = ++n;
@@ -101,7 +114,7 @@ function google(): Google {
       const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
       const operation = (sub: Sub) => json({ name: `operations/op-${made}`, done: true, response: sub });
       if (u.pathname === "/token") {
-        if (body.grant_type === "refresh_token") return json({ access_token: `at-${Date.now()}`, expires_in: 3600, scope: SCOPES_CHAT, token_type: "Bearer" });
+        if (body.grant_type === "refresh_token") return json({ access_token: `at-${Date.now()}`, expires_in: 3600, scope: g.refreshScope, token_type: "Bearer" });
         if (body.grant_type === "authorization_code") return json({ access_token: "at-first", refresh_token: "rt-secret-1", expires_in: 3600, scope: g.grantScope, token_type: "Bearer" });
         return json({ error: "unsupported_grant_type" }, 400);
       }
@@ -114,6 +127,7 @@ function google(): Google {
       }
       if (u.pathname === "/v1/subscriptions" && req.method === "POST") {
         if (g.refuse.has(body.targetResource)) return json({ error: { code: 400, status: "FAILED_PRECONDITION" } }, 400);
+        if (g.deny.has(body.targetResource)) return json({ error: { code: 403, status: "PERMISSION_DENIED", message: `Permission denied on target resource ${body.targetResource}, or the target resource doesn't exist.`, details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "TARGET_RESOURCE_ACCESS_DENIED" }] } }, 403);
         made++;
         const sub: Sub = { name: `subscriptions/made-${made}`, state: "ACTIVE", expireTime: later(7), targetResource: body.targetResource, eventTypes: body.eventTypes, notificationEndpoint: body.notificationEndpoint };
         g.subs.push(sub);
@@ -133,6 +147,18 @@ function google(): Google {
       if (sp) {
         const s = g.spaces.find((x) => x.name === sp[1]);
         return s ? json({ ...s, displayName: `${MARK} room` }) : json({ error: { code: 404 } }, 404);
+      }
+      const rx = /^\/v1\/(spaces\/[^/]+\/messages\/[^/]+)\/reactions$/.exec(u.pathname);
+      if (rx && req.method === "POST") {
+        g.reactions.push({ message: rx[1]!, body });
+        return g.reactStatus === 200 ? json({ name: `${rx[1]}/reactions/r${g.reactions.length}`, emoji: body.emoji }) : json({ error: { code: g.reactStatus, status: "INTERNAL" } }, g.reactStatus);
+      }
+      const ml = /^\/v1\/(spaces\/[^/]+)\/messages$/.exec(u.pathname);
+      if (ml && req.method === "GET") {
+        const after = /createTime > "([^"]+)"/.exec(u.searchParams.get("filter") || "")?.[1] ?? "";
+        const fields = u.searchParams.get("fields") || "";
+        const list = Object.values(g.messages).filter((m) => m.name.startsWith(`${ml[1]}/`) && (m.createTime ?? "") > after).sort((x, y) => (x.createTime ?? "").localeCompare(y.createTime ?? ""));
+        return json({ messages: list.map((m) => ({ name: m.name, createTime: m.createTime, ...(fields.includes("sender") ? { sender: m.sender } : {}), ...(fields.includes("annotations") && m.annotations ? { annotations: m.annotations } : {}), ...(/[(,]text[,)]/.test(fields) ? { text: m.text } : {}) })) });
       }
       const mm = /^\/v1\/(spaces\/[^/]+\/messages\/[^/]+)$/.exec(u.pathname);
       if (mm) {
@@ -169,7 +195,7 @@ function google(): Google {
 
 /** A message the stand-in serves, with the marker in its text. */
 function message(g: Google, name: string, sender: string, annotations?: unknown[], text = `hello ${MARK}`) {
-  g.messages[name] = { name, sender: { name: sender, type: "HUMAN" }, text, ...(annotations ? { annotations } : {}), thread: { name: `${name.split("/").slice(0, 2).join("/")}/threads/t1` } };
+  g.messages[name] = { name, sender: { name: sender, type: "HUMAN" }, text, ...(annotations ? { annotations } : {}), thread: { name: `${name.split("/").slice(0, 2).join("/")}/threads/t1` }, createTime: new Date(Date.now() + 1000).toISOString() };
 }
 
 // ------------------------------------------------------------------ a bot
@@ -191,7 +217,8 @@ function bot(g: Google, chat: Record<string, unknown> = {}, opts: { token?: Reco
     writeFileSync(tokenFile, JSON.stringify(opts.token ?? { client_id: "client-1.apps.example", client_secret: "cs-secret", refresh_token: "rt-secret-1", access_token: "", expires_at: 0, scope: SCOPES_CHAT }), { mode: 0o600 });
   }
   const core = join(dir, "core");
-  writeFileSync(core, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${dir}/core.log"\necho "backstop: nudged after 0s"\n`);
+  // the core: `log seen <key>` answers from a file of seen keys; anything else is a backstop, logged
+  writeFileSync(core, `#!/usr/bin/env bash\nif [ "$1" = log ] && [ "$2" = seen ]; then grep -qxF -- "$3" "${dir}/seen" 2>/dev/null; exit $?; fi\nprintf '%s\\n' "$*" >> "${dir}/core.log"\necho "backstop: nudged after 0s"\n`);
   chmodSync(core, 0o755);
   const bin = join(dir, "pathbin");
   mkdirSync(bin);
@@ -201,7 +228,7 @@ function bot(g: Google, chat: Record<string, unknown> = {}, opts: { token?: Reco
     PATH: `${bin}:${resolve(NODE, "..")}:/usr/bin:/bin`, HOME: dir, OPSBOT_ROOT: root, OPSBOT_CORE: core, OPSBOT_GOOGLE_PUSH: LIB,
     OPSBOT_GOOGLE_AUTH_URL: `${g.url}/auth`, OPSBOT_GOOGLE_TOKEN_URL: `${g.url}/token`, OPSBOT_GOOGLE_PUBSUB_URL: g.url,
     OPSBOT_GOOGLE_EVENTS_URL: g.url, OPSBOT_GOOGLE_CHAT_URL: g.url, OPSBOT_GOOGLE_MEET_URL: g.url, OPSBOT_GOOGLE_GMAIL_URL: g.url,
-    OPSBOT_GOOGLE_BACKOFF_MS: "50", OPSBOT_GOOGLE_SIGNIN_RETRY_MS: "400",
+    OPSBOT_GOOGLE_BACKOFF_MS: "50", OPSBOT_GOOGLE_SIGNIN_RETRY_MS: "400", OPSBOT_GOOGLE_ACK_TICK_MS: "100",
   };
   const lines = (f: string) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean) : []);
   return {
@@ -234,7 +261,7 @@ function bot(g: Google, chat: Record<string, unknown> = {}, opts: { token?: Reco
 type Bot = ReturnType<typeof bot>;
 const mode = (p: string) => statSync(p).mode & 0o777;
 const ready = (b: Bot, l: { out: () => string }) => until(() => l.out().includes("spaces: ") && !!b.readState()?.spaces);
-const creates = (g: Google) => g.requests.filter((r) => r.method === "POST" && r.path === "/v1/subscriptions");
+const creates = (g: Google) => g.requests.filter((r) => r.method === "POST" && r.path === "/v1/subscriptions" && String(r.body.targetResource).startsWith("//chat.googleapis.com/"));
 const messageGets = (g: Google) => g.requests.filter((r) => r.method === "GET" && /\/messages\//.test(r.path));
 const healthyState = (spaces: Record<string, unknown>) => JSON.stringify({ spaces, listed_at: new Date().toISOString(), renewed_at: new Date().toISOString(), last_pull: new Date().toISOString(), problems: {} });
 const okSub = (name: string) => ({ name, state: "ACTIVE", expire_time: later(5), renewed_at: new Date().toISOString() });
@@ -257,7 +284,7 @@ describe("the Chat source: settings and the wake decision", () => {
     expect(s.spaces).toEqual(["spaces/AAA", "spaces/BBB"]);
     expect(s.wakeOnEvery).toEqual(["spaces/CCC"]);
     expect(s.renewMs).toBe(6 * 3600000);
-    expect(s.relistMs).toBe(10 * 60000);
+    expect(s.relistMs).toBe(2 * 60000);
     expect(s.maxSpaces).toBe(100);
     expect(s.wakeFile).toEndWith(".cache/examplebot/chat-push.jsonl");
     const bad = m.chatSettings({ name: "examplebot", streams: { chat_push: { ...SETTINGS, user_id: "users/me", spaces: "some", mention_names: "bot", include_edits: "yes" } } });
@@ -431,7 +458,7 @@ describe("monitor.d/32-chat-push and heartbeat.d/16-chat-push", () => {
     expect(readFileSync(b.wake, "utf8") + readFileSync(b.state, "utf8") + l.out()).not.toContain(MARK);
   });
 
-  test("a new space found at a listing is subscribed without waiting for renew_hours; a lifecycle event makes the listener ensure again and writes no line", async () => {
+  test("a new space found at a listing is subscribed without waiting for renew_hours, and a new DM wakes once (the floor); a lifecycle event makes the listener ensure again and writes no line", async () => {
     const g = google();
     const b = bot(g, { relist_minutes: 0.005 });
     const l = b.listen();
@@ -444,9 +471,15 @@ describe("monitor.d/32-chat-push and heartbeat.d/16-chat-push", () => {
     sub.state = "SUSPENDED";
     g.lifecycle("suspended", sub.name);
     expect(await until(() => g.requests.some((r) => r.path === `/v1/${sub.name}:reactivate`))).toBe(true);
+    // a named space joined since the last listing is subscribed, and wakes nothing
+    g.spaces.push({ name: "spaces/room-9", spaceType: "SPACE" });
+    expect(await until(() => creates(g).some((r) => r.body.targetResource === "//chat.googleapis.com/spaces/room-9"))).toBe(true);
+    await sleep(100);
     await l.stop();
-    expect(b.wakeLines()).toEqual([]);
-    expect(b.backstops()).toEqual([]);
+    // the first listing wakes nothing; the DM opened since does, once, with no text and no sender
+    expect(b.wakeLines()).toEqual([{ key: "gchat:new-space:spaces/dm-2", type: "space", reason: "new-space", account: ACCOUNT, space: "spaces/dm-2", recorded_at: expect.any(String) }]);
+    expect(b.backstops()).toHaveLength(1);
+    expect(b.backstops()[0]).toContain("--key gchat:new-space:spaces/dm-2");
     expect(l.out()).toContain(`subscription ${sub.name} suspended: ENDPOINT_PERMISSION_DENIED`);
   });
 
@@ -620,5 +653,238 @@ describe("scripts/opsbot-google for the Chat source", () => {
     expect(s.out).toContain("sender.name of any message the account posted");
     expect(s.out).toMatch(/^differs +chat wake\.files +.*with 16-chat-push alone/m);
     expect(s.out).toMatch(/^missing +chat spaces/m);
+  });
+});
+
+// ------------------------------------------------------------------ new spaces, refused spaces, reactions
+
+describe("the Chat source: a first DM, a refused space, and reactions", () => {
+  const tokenWith = (scope: string) => ({ client_id: "client-1.apps.example", client_secret: "cs-secret", refresh_token: "rt-secret-1", access_token: "", expires_at: 0, scope });
+
+  test("settings: the new keys, their defaults, and the scopes a sign-in asks for", async () => {
+    const m = await import(LIB);
+    const s = m.chatSettings({ name: "examplebot", streams: { chat_push: { ...SETTINGS, new_space_events: undefined } } });
+    expect(s.newSpaceEvents).toBe(true);
+    expect(s.pollMs).toBe(20000);
+    expect(s.maxPolled).toBe(5);
+    expect(s.retryRefusedMs).toBe(60 * 60000);
+    expect(s.reactions).toBe(false);
+    expect(s.ackTimeoutMs).toBe(30 * 60000);
+    const cfg = (o: Record<string, unknown>) => ({ name: "examplebot", streams: { chat_push: { ...SETTINGS, new_space_events: undefined, ...o } } });
+    expect(m.scopesFor("chat", cfg({}))).toEqual([...SCOPES_CHAT.split(" "), MEMBERSHIPS]);
+    expect(m.scopesFor("chat", cfg({ new_space_events: false }))).toEqual(SCOPES_CHAT.split(" "));
+    expect(m.scopesFor("chat", cfg({ spaces: ["room-1"] }))).toEqual(SCOPES_CHAT.split(" ")); // named spaces: no new-space subscription
+    expect(m.scopesFor("chat", cfg({ receipt_emoji: "👀", ack_emoji: "⚙️" }))).toEqual([...SCOPES_CHAT.split(" "), MEMBERSHIPS, REACTIONS]);
+    const bad = m.chatSettings(cfg({ receipt_emoji: "eyes", ack_emoji: ":gear:", max_polled: -1, poll_seconds: 0, new_space_events: "yes" }));
+    expect(bad.bad.join("\n")).toContain('receipt_emoji "eyes" is not a Unicode emoji');
+    expect(bad.bad.join("\n")).toContain('ack_emoji ":gear:" is not a Unicode emoji');
+    expect(bad.bad.join("\n")).toContain("max_polled");
+    expect(bad.bad.join("\n")).toContain("poll_seconds 0");
+    expect(bad.bad.join("\n")).toContain("new_space_events");
+  });
+
+  test("a first DM: the membership event subscribes the new space at once and wakes the bot; one about another member does not", async () => {
+    const g = google();
+    g.refreshScope = `${SCOPES_CHAT} ${MEMBERSHIPS}`;
+    const b = bot(g, { new_space_events: true }, { token: tokenWith(`${SCOPES_CHAT} ${MEMBERSHIPS}`) });
+    const e = await b.run("bash", [CLI, "ensure", "--source", "chat"]);
+    expect(e.code).toBe(0);
+    expect(e.out).toContain("chat: new spaces (//cloudidentity.googleapis.com/users/100000000000000000001): subscription created: subscriptions/made-3 ACTIVE");
+    const l = b.listen();
+    expect(await until(() => !!b.readState()?.members?.name)).toBe(true);
+    const made = g.requests.find((r) => r.method === "POST" && r.path === "/v1/subscriptions" && r.body.targetResource.startsWith("//cloudidentity"))!;
+    expect(made.body).toEqual({ targetResource: "//cloudidentity.googleapis.com/users/100000000000000000001", eventTypes: [MEMBERSHIP_CREATED], notificationEndpoint: { pubsubTopic: TOPIC }, payloadOptions: { includeResource: false } });
+    // a person opens a DM: Google sends the membership event after the first message
+    g.spaces.push({ name: "spaces/dm-new", spaceType: "DIRECT_MESSAGE" });
+    g.joined("spaces/dm-new", BOT);
+    g.joined("spaces/dm-new", PERSON); // about another member: not ours
+    expect(await until(() => b.wakeLines().length === 1 && g.queue.length === 0)).toBe(true);
+    expect(await until(() => b.backstops().length === 1)).toBe(true);
+    await l.stop();
+    expect(b.wakeLines()).toEqual([{ key: "gchat:new-space:spaces/dm-new", type: "space", reason: "new-space", account: ACCOUNT, space: "spaces/dm-new", recorded_at: expect.any(String) }]);
+    expect(creates(g).map((r) => r.body.targetResource)).toContain("//chat.googleapis.com/spaces/dm-new");
+    expect(b.readState().spaces["spaces/dm-new"]).toMatchObject({ type: "DIRECT_MESSAGE", subscription: { state: "ACTIVE" } });
+    expect(b.backstops()[0]).toContain("--key gchat:new-space:spaces/dm-new");
+    expect(l.out()).toContain("a membership event about another member, not recorded");
+    expect(l.out()).not.toContain(PERSON);
+    const h = await b.health();
+    expect(h.code).toBe(0);
+  });
+
+  test("new_space_events without the memberships scope fails loudly at once, names the sign-in, and the listener still listens", async () => {
+    const g = google();
+    const b = bot(g, { new_space_events: true, problem_after_minutes: 60 });
+    const l = b.listen();
+    expect(await until(() => b.wakeLines().some((x) => x.type === "problem"))).toBe(true);
+    expect(await ready(b, l)).toBe(true);
+    message(g, "spaces/dm-1/messages/m1", PERSON);
+    g.post("spaces/dm-1/messages/m1");
+    expect(await until(() => b.wakeLines().some((x) => x.type === "message"))).toBe(true);
+    await l.stop();
+    expect(b.wakeLines().filter((x) => x.type === "problem").map((x) => x.kind)).toEqual(["members"]);
+    expect(b.readState().problems.members.detail).toContain("lacks chat.memberships.readonly");
+    expect(b.readState().problems.members.detail).toContain("opsbot-google login --source chat");
+    const h = await b.health();
+    expect(h.code).toBe(1);
+    expect(h.err).toContain("the new-space subscription could not be made");
+    const st = await b.run("bash", [CLI, "status", "--source", "chat"]);
+    expect(st.out).toMatch(/^differs +chat new spaces +new_space_events is on, but the token lacks chat\.memberships\.readonly/m);
+  });
+
+  test("a space whose subscription Google refuses (403) is polled: ensure exits 0, a message there wakes as dm-polled, status says polled, and a retry upgrades it to push", async () => {
+    const g = google();
+    g.deny.add("//chat.googleapis.com/spaces/dm-1");
+    const b = bot(g, { poll_seconds: 0.2, retry_refused_minutes: 60 });
+    const r = await b.run("bash", [CLI, "ensure", "--source", "chat"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("chat: spaces/dm-1 (DIRECT_MESSAGE): Google refused its subscription (HTTP 403 PERMISSION_DENIED (TARGET_RESOURCE_ACCESS_DENIED)); the listener polls it every 0.2 s");
+    expect(r.out + r.err).not.toContain("Permission denied on target"); // Google's message is never repeated, only its codes
+    expect(b.readState().spaces["spaces/dm-1"]).toMatchObject({ type: "DIRECT_MESSAGE", polled: { reason: "HTTP 403 PERMISSION_DENIED (TARGET_RESOURCE_ACCESS_DENIED)" } });
+
+    const l = b.listen();
+    expect(await ready(b, l)).toBe(true);
+    expect(await until(() => !!b.readState()?.spaces?.["spaces/dm-1"]?.polled?.last_poll)).toBe(true);
+    message(g, "spaces/dm-1/messages/p1", PERSON);
+    message(g, "spaces/dm-1/messages/p2", BOT); // the bot's own: no wake
+    expect(await until(() => b.wakeLines().length === 1)).toBe(true);
+    await sleep(600); // more polls: the cursor keeps the same message from waking twice
+    expect(b.wakeLines()).toEqual([{ key: "gchat:spaces/dm-1/messages/p1", type: "message", reason: "dm-polled", account: ACCOUNT, space: "spaces/dm-1", message: "spaces/dm-1/messages/p1", recorded_at: expect.any(String) }]);
+    expect(b.backstops()[0]).toContain("--key gchat:spaces/dm-1/messages/p1");
+    const polls = g.requests.filter((q) => q.method === "GET" && q.path.startsWith("/v1/spaces/dm-1/messages?"));
+    expect(polls.length).toBeGreaterThan(1);
+    const q = new URL(`http://x${polls[0]!.path}`).searchParams;
+    expect(q.get("fields")).toBe("messages(name,createTime,sender(name,type)),nextPageToken"); // never the text
+    expect(q.get("filter")).toMatch(/^createTime > "\d{4}-/);
+    // no error is logged for a space that stays refused
+    expect(l.out()).not.toMatch(/^.*! .*dm-1/m);
+    await l.stop();
+    for (const f of [b.wake, b.state]) expect(readFileSync(f, "utf8")).not.toContain(MARK);
+
+    const st = b.readState();
+    st.last_pull = new Date().toISOString();
+    writeFileSync(b.state, JSON.stringify(st), { mode: 0o600 });
+    expect((await b.health()).code).toBe(0);
+    const s = await b.run("bash", [CLI, "status", "--source", "chat"]);
+    expect(s.out).toMatch(/^ok +chat space spaces\/dm-1 +DIRECT_MESSAGE: polled every 0\.2 s, since Google refused its subscription \(HTTP 403 PERMISSION_DENIED \(TARGET_RESOURCE_ACCESS_DENIED\)\)/m);
+
+    // the retry: once Google allows it, the space is pushed and no longer polled
+    g.deny.clear();
+    const c = bot(g, { poll_seconds: 0.2, retry_refused_minutes: 0.002 });
+    writeFileSync(c.tokenFile, readFileSync(b.tokenFile, "utf8"), { mode: 0o600 });
+    mkdirSync(join(c.dir, ".cache/examplebot"), { recursive: true, mode: 0o700 });
+    writeFileSync(c.state, JSON.stringify({ ...st, listed_at: new Date(0).toISOString() }), { mode: 0o600 });
+    const lc = c.listen();
+    expect(await until(() => !!c.readState()?.spaces?.["spaces/dm-1"]?.subscription && !c.readState().spaces["spaces/dm-1"].polled)).toBe(true);
+    await lc.stop();
+  });
+
+  test("polled spaces are capped: past max_polled a refused space is an error, ensure exits 1 and the health input fails", async () => {
+    const g = google();
+    g.deny.add("//chat.googleapis.com/spaces/dm-1");
+    g.deny.add("//chat.googleapis.com/spaces/room-1");
+    const b = bot(g, { max_polled: 1 });
+    const r = await b.run("bash", [CLI, "ensure", "--source", "chat"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("spaces/room-1 (SPACE): Google refused its subscription");
+    expect(r.err).toContain("error: chat: spaces/dm-1 (DIRECT_MESSAGE): Google refused its subscription (HTTP 403 PERMISSION_DENIED (TARGET_RESOURCE_ACCESS_DENIED)), and it is past max_polled (1): neither pushed nor polled");
+    const st = b.readState();
+    st.last_pull = new Date().toISOString();
+    st.spaces["spaces/room-1"].polled.last_poll = new Date().toISOString();
+    writeFileSync(b.state, JSON.stringify(st), { mode: 0o600 });
+    const h = await b.health();
+    expect(h.code).toBe(1);
+    expect(h.err).toContain("1 of 2 Chat space subscription(s) not healthy");
+    expect(h.err).toContain("past max_polled (1)");
+  });
+
+  test("reactions: the receipt lands on arrival; the ack lands once, after the check that ran the reader saw the key; never on a message not for the bot", async () => {
+    const g = google();
+    g.refreshScope = `${SCOPES_CHAT} ${REACTIONS}`;
+    const b = bot(g, { receipt_emoji: "👀", ack_emoji: "⚙️" }, { token: tokenWith(`${SCOPES_CHAT} ${REACTIONS}`) });
+    const l = b.listen();
+    expect(await ready(b, l)).toBe(true);
+    message(g, "spaces/dm-1/messages/r1", PERSON);
+    message(g, "spaces/room-1/messages/r2", PERSON); // not for the bot
+    g.post("spaces/dm-1/messages/r1");
+    g.post("spaces/room-1/messages/r2");
+    expect(await until(() => g.reactions.length === 1)).toBe(true);
+    expect(g.reactions[0]).toEqual({ message: "spaces/dm-1/messages/r1", body: { emoji: { unicode: "👀" } } });
+    expect(b.readState().acks["gchat:spaces/dm-1/messages/r1"]).toMatchObject({ message: "spaces/dm-1/messages/r1" });
+
+    // the check: 16-chat-push hands the key over as a quiet item; nothing under a peek
+    const peek = await b.health({ OPSBOT_PEEK: "1" });
+    expect(peek.out).toBe("");
+    const h = await b.health({ OPSBOT_SINCE: new Date(Date.now() - 600000).toISOString() });
+    expect(h.out.trim().split("\n").map((x) => JSON.parse(x))).toEqual([{ key: "gchat:spaces/dm-1/messages/r1", at: expect.any(String), report: false }]);
+    await sleep(400);
+    expect(g.reactions).toHaveLength(1); // not seen yet: no ack
+    writeFileSync(join(b.dir, "seen"), "gchat:spaces/dm-1/messages/r1\n"); // the check ended: the core says seen
+    expect(await until(() => g.reactions.length === 2)).toBe(true);
+    await sleep(500);
+    await l.stop();
+    expect(g.reactions[1]).toEqual({ message: "spaces/dm-1/messages/r1", body: { emoji: { unicode: "⚙️" } } });
+    expect(g.reactions).toHaveLength(2); // once
+    expect(b.readState().acks).toEqual({});
+    expect(l.out()).toContain("read: gchat:spaces/dm-1/messages/r1");
+    expect(l.out()).not.toContain(MARK);
+
+    // an entry naming no reader: no quiet items, and the input says why
+    const c = bot(g, { receipt_emoji: "👀", ack_emoji: "⚙️" }, { token: tokenWith(`${SCOPES_CHAT} ${REACTIONS}`), wake: [{ file: "~/.cache/examplebot/chat-push.jsonl", inputs: ["16-chat-push"] }] });
+    mkdirSync(join(c.dir, ".cache/examplebot"), { recursive: true, mode: 0o700 });
+    writeFileSync(c.wake, readFileSync(b.wake, "utf8"), { mode: 0o600 });
+    const hc = await c.health();
+    expect(hc.out).toBe("");
+    expect(hc.err).toContain("wake.files names no chat reader beside 16-chat-push");
+  });
+
+  test("a failed reaction never holds the wake: logged without text, raised after three in a row; without the scope it is raised at once and nothing is called; status says so; login asks for it", async () => {
+    const g = google();
+    g.refreshScope = `${SCOPES_CHAT} ${REACTIONS}`;
+    g.reactStatus = 500;
+    const b = bot(g, { receipt_emoji: "👀", problem_after_minutes: 60 }, { token: tokenWith(`${SCOPES_CHAT} ${REACTIONS}`) });
+    const l = b.listen();
+    expect(await ready(b, l)).toBe(true);
+    for (const n of [1, 2, 3]) { message(g, `spaces/dm-1/messages/f${n}`, PERSON); g.post(`spaces/dm-1/messages/f${n}`); }
+    expect(await until(() => b.wakeLines().some((x) => x.type === "problem"))).toBe(true);
+    await l.stop();
+    expect(b.wakeLines().filter((x) => x.type === "message")).toHaveLength(3);
+    expect(b.wakeLines().filter((x) => x.type === "problem").map((x) => x.kind)).toEqual(["reaction"]);
+    expect(b.backstops().length).toBeGreaterThan(0);
+    expect(l.out()).toContain("receipt reaction on spaces/dm-1/messages/f1 failed: HTTP 500 INTERNAL");
+    expect(l.out()).not.toContain(MARK);
+
+    const h = google();
+    const c = bot(h, { receipt_emoji: "👀" });
+    const m = c.listen();
+    expect(await until(() => c.wakeLines().some((x) => x.type === "problem"))).toBe(true);
+    expect(await ready(c, m)).toBe(true);
+    message(h, "spaces/dm-1/messages/n1", PERSON);
+    h.post("spaces/dm-1/messages/n1");
+    expect(await until(() => c.wakeLines().some((x) => x.type === "message"))).toBe(true);
+    await sleep(200);
+    await m.stop();
+    expect(h.reactions).toEqual([]);
+    expect(c.readState().problems.reaction.detail).toContain("lacks chat.messages.reactions.create");
+    const s = await c.run("bash", [CLI, "status", "--source", "chat"]);
+    expect(s.out).toMatch(/^differs +chat reactions +receipt 👀, ack off configured, but the token lacks chat\.messages\.reactions\.create: no reaction lands\n +fix: opsbot-google login --source chat --client <client\.json>$/m);
+    expect(s.out).toMatch(/^differs +chat problem +reaction since .*\n +fix: opsbot-google login --source chat/m);
+  });
+
+  test("login --source chat asks for the memberships scope by default and the reaction scope only when reactions are set; with both off the grant stays read-only", async () => {
+    const g = google();
+    const client = (b: Bot) => { const f = join(b.dir, "client.json"); writeFileSync(f, JSON.stringify({ installed: { client_id: "client-1.apps.example", client_secret: "cs-secret" } })); return f; };
+    const scopeAsked = async (chat: Record<string, unknown>) => {
+      const b = bot(g, chat, { token: null });
+      const child = spawn("bash", [CLI, "login", "--source", "chat", "--client", client(b), "--paste"], { cwd: b.root, env: b.env });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      kids.push({ kill: () => child.kill("SIGKILL") });
+      await until(() => /https?:\/\/\S+\/auth\?\S+/.test(out));
+      child.kill("SIGKILL");
+      return new URL(/(https?:\/\/\S+\/auth\?\S+)/.exec(out)![1]!).searchParams.get("scope")!.split(" ").sort();
+    };
+    expect(await scopeAsked({ new_space_events: undefined })).toEqual([...SCOPES_CHAT.split(" "), MEMBERSHIPS].sort());
+    expect(await scopeAsked({ new_space_events: undefined, receipt_emoji: "👀" })).toEqual([...SCOPES_CHAT.split(" "), MEMBERSHIPS, REACTIONS].sort());
+    expect(await scopeAsked({})).toEqual(SCOPES_CHAT.split(" ").sort());
   });
 });
