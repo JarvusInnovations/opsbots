@@ -1,5 +1,7 @@
 ---
-status: planned
+status: done
+done: 2026-12-08
+pr: 166
 depends: [worktrees-hygiene, host-browser-session, start-idle-compaction]
 specs:
   - specs/skills/opsbot-core.md
@@ -53,21 +55,35 @@ table, Claude Code's worktree hooks, delivery, the one line, moving an existing 
 
 ## Validation
 
-- [ ] Settings: `host.worktrees.root` absolute, `~` expanded, `$` refused, inside the checkout
+- [x] Settings: `host.worktrees.root` absolute, `~` expanded, `$` refused, inside the checkout
       refused, volatile places refused, unknown keys refused.
-- [ ] Host status rows with stubbed `treehouse`, `docker` and `id`: pinned and other versions,
+- [x] Host status rows with stubbed `treehouse`, `docker` and `id`: pinned and other versions,
       missing; the group in the database but not the session; `docker info` failing; the root's
       rows; `host.docker: false` drops the docker rows; `worktrees install --dry-run` writes
       nothing and prints the root-only step for an unwritable parent.
-- [ ] `worktree get` and `worktree return` against the real pinned treehouse binary (v3.1.8) in
+- [x] `worktree get` and `worktree return` against the real pinned treehouse binary (v3.1.8) in
       temporary repositories: lease, record, refuse dirty, unpushed and a running process,
       `--force`, another holder refused, a stray refused; and the `--if-clean` path against a
       treehouse built from its main branch, when one is available.
-- [ ] The guard's table, blocked and allowed.
-- [ ] The create and remove hooks' contract: the path last on stdout, the lease, the branch,
+- [x] The guard's table, blocked and allowed.
+- [x] The create and remove hooks' contract: the path last on stdout, the lease, the branch,
       the refusal keeping the worktree.
-- [ ] `worktrees` lists pool slots, strays and a temporary clone; `--prune` removes a safe stray
+- [x] `worktrees` lists pool slots, strays and a temporary clone; `--prune` removes a safe stray
       and runs treehouse's prune.
-- [ ] `start --dry-run` carries the three hooks and the env in its one `--settings`; drift.
-- [ ] Existing `worktrees`, `cli`, `cycle`, `coldstart`, `drift`, `memory`, `host` tests pass.
-- [ ] `bun run type-check` and `bun run check` clean.
+- [x] `start --dry-run` carries the three hooks and the env in its one `--settings`; drift.
+- [x] Existing `worktrees`, `cli`, `cycle`, `coldstart`, `drift`, `memory`, `host` tests pass.
+- [x] `bun run type-check` and `bun run check` clean.
+
+## Notes
+
+- Treehouse v3.1.8 has no `return --if-clean` (it is on treehouse's main branch, unreleased).
+  The core runs the same three checks itself and then a plain conditional return, and
+  delegates when the installed treehouse has the flag; both paths are tested.
+- Claude Code (2.1.340) runs hooks given in `--settings` alongside those in the settings files,
+  checked with a `-p` session: so `start` passes the worktree hooks and nothing is written to
+  `.claude/settings.json`.
+- `WorktreeRemove` never fires for a subagent's worktree; those stay leased until the bot
+  returns them, and the pack says so.
+- Temp clones are listed with whether they are safe to remove, never removed by `--prune`.
+- A bad root makes the settings fail to load, so `start` stops with exit 1 and names
+  `settings validate`, which says what is wrong.
