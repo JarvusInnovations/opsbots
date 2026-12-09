@@ -139,7 +139,8 @@ whatever is latest. A `treehouse` whose `--version` is another version is replac
 a kit change: a pull request that moves the version and both hashes together, after reading the
 release's notes; then every bot gets it at its next `worktrees install`. Treehouse's own
 `treehouse update` is never used, and `TREEHOUSE_NO_UPDATE_CHECK=1` is set wherever the root
-is, so it does not check for one either.
+is, so it does not check for one either. `OPSBOT_TREEHOUSE_URL` replaces the download URL (tests use a
+`file://` copy of the archive); the hash check still applies.
 
 **The root is authoritative.** Treehouse resolves its root from, highest first: the `--root`
 flag, the `TREEHOUSE_ROOT` environment variable, `root` in a repo's own `treehouse.toml`,

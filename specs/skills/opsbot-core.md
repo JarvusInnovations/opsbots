@@ -485,7 +485,8 @@ worktree (treehouse's own layout). Every treehouse call the core makes passes `-
 the expanded root and runs with `TREEHOUSE_NO_UPDATE_CHECK=1`. A worktree is in the pool when
 its path is inside the pool directory; any other worktree of the bot's repositories is a
 stray. `OPSBOT_VOLATILE_DIRS` (a `:`-separated list) replaces the list of volatile places the
-root may not be in, for tests.
+root may not be in, `OPSBOT_TREEHOUSE` names the treehouse binary, and `OPSBOT_CLONE_DIRS`
+replaces the places temp clones are looked for; all three are for tests.
 
 **`worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>]
 [--no-fetch]`.** Leases a worktree for the bot's checkout, or for the repository at `--repo`
