@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // monitor.d: the Slack listener, installed by the opsbot-slack skill. `opsbot-core infra install`
 // runs it as a user service. It holds a Socket Mode connection on the app-level token and, the
-// moment a DM to the bot, an @mention, a reply in a thread it was @mentioned in or started, a
+// moment a DM to the bot, an @mention, a message in a thread it was tagged into or started, a
 // reaction on one of its messages, or a new member arrives:
 //   1. records it as one JSON line in streams.slack.events_file. That file is in wake.files, so
 //      the session's own bounded monitor wakes on it; the heartbeat reader
@@ -16,38 +16,45 @@
 //      core records when the check reports the item to the model. So the second reaction means "read", by construction, not by promise.
 // The bot's own messages are never items. Its own top-level posts in a channel or group DM are
 // remembered as thread roots in slack-own-threads.jsonl beside the events file (the last 90
-// days), so a later reply under one is kept without a mention. A thread it only replied in
-// counts only through a mention. Under listen_to "trusted", the same file also remembers each
-// group DM an operator posts in (one line with `operator`, refreshed at most daily).
-// A message carrying a bot_id is dropped, with a journal line, unless an operator wrote it: an
-// app posting with an operator's own user token (streams.slack.operators, or anyone but the bot
-// in escalate_dm) is heard exactly like the operator typing. Any other bot is dropped, so two
-// bots never answer each other forever.
-// A peer (streams.slack.peers: another bot the same operator runs) is the one bounded exception:
-// heard only in its own channels, and only on an @mention of this bot or in a thread this bot is
-// in. Its item carries from_peer, gets peer_receipt_emoji (default robot_face), passes
-// listen_to and is never intercepted. Every other peer message is dropped with a journal line.
-// The post command, not this, stops a run of bot turns (peer_turns, peer_posts_per_hour).
-// A channel in streams.slack.watch is read whole: every message there that is not kept above (by
-// anyone but the bot: a person, another app, a peer outside its rules, a non-operator listen_to
-// drops) is one line in slack-watch.jsonl beside the events file, kind "watch". No reaction, no
+// days). Under listen_to "trusted", the same file also remembers each group DM an operator posts
+// in (one line with `operator`, refreshed at most daily).
+// In a channel (public or private; never a DM or a group DM) the rule is the operator's:
+//   - a person's @mention of the bot is heard, whoever the person is, and tags its thread. The
+//     tag is one line in slack-tagged-threads.jsonl beside the events file (the last 90 days),
+//     so it survives a restart; a thread with a person's @mention in the events file counts too;
+//   - in a tagged thread, or a thread the bot started, every message is heard, from anyone: an
+//     operator, any person, a peer, any other app (marked from_bot). No channel list limits it.
+//   - a person who is not an operator, heard there under listen_to "operators" or "trusted", is
+//     marked from_operator: false. listen_to governs only DMs, group DMs, reactions and joins.
+//   - a peer's @mention in a thread no person tagged the bot into is heard only in the peer's
+//     own channels, and only on a mention or in a thread that peer brought the bot into.
+//   - anything else in a channel is dropped, or recorded as a watch line in a watched channel.
+// A message carrying a bot_id is otherwise dropped, with a journal line, unless an operator wrote
+// it: an app posting with an operator's own user token (streams.slack.operators, or anyone but
+// the bot in escalate_dm) is heard exactly like the operator typing.
+// The post command, not this, stops a run of bot turns (peer_turns, peer_posts_per_hour); it
+// counts any other app in a thread as it counts a peer.
+// A channel in streams.slack.watch is read whole: every message there that is not kept above is
+// one line in slack-watch.jsonl beside the events file, kind "watch". No reaction, no
 // intercept, no file save. It wakes the loop at most once per watch_wake_seconds (60): one line
 // with no key on the events file, then the usual wake backstop. The watch file is never in
 // wake.files, so a busy channel cannot wake the session on every line.
+// Each recorded line's journal entry ends with why it was kept: mention, tagged thread, own
+// thread, peer thread, peer, dm, group dm, reaction, team_join, or watch.
 // Three optional steps run on a kept event before it is recorded, in this order:
-//   - listen_to "operators" drops anyone else's event: no record, no reaction, no wake, one
-//     journal line of ids (the sender gets no signal). In a channel in listen_channels, an
-//     @mention or a reply in the bot's thread is kept from anyone, marked from_operator: false;
-//     DMs, reactions, joins and every other channel still follow listen_to. listen_to "trusted"
-//     also keeps a person who is not an operator when they are in `trusted`, or write in a
-//     thread an operator or the bot started or an operator addressed the bot in, or in a group
-//     DM an operator posts in; marked from_operator: false, from_trusted: true, trusted_by.
-//     With report_dropped, a dropped @mention is recorded as ids only (event dropped_mention);
+//   - listen_to "operators" drops anyone else's DM, group DM message, reaction or join: no
+//     record, no reaction, no wake, one journal line of ids (the sender gets no signal).
+//     listen_to "trusted" also keeps a person who is not an operator when they are in `trusted`,
+//     or write in a group DM thread an operator or the bot started or an operator addressed the
+//     bot in, or in a group DM an operator posts in; marked from_operator: false,
+//     from_trusted: true, trusted_by. With report_dropped, a dropped @mention is recorded as ids
+//     only (event dropped_mention). listen_channels is no longer read: it is a no-op;
 //   - files.save downloads the message's files through `slack-axi download` (the bot token stays
 //     in slack-axi's store) to <files.dir>/<conv>/<ts>/<safe name>, and puts each path on the item;
 //   - an intercept rule whose prefix starts the text hands the message to a command (argv, no
 //     shell, JSON on stdin, a timeout). Success: intercept_emoji, nothing recorded, no wake.
-//     Failure: intercept_failed_emoji, and the message is recorded as usual, marked.
+//     Failure: intercept_failed_emoji, and the message is recorded as usual, marked. Never a
+//     peer's, another app's, or a person's marked from_operator: false.
 // No model is called anywhere here.
 // The cycle answers; this only watches. It logs every event type it receives, so a missing
 // scope or subscription shows in the journal. Zero dependencies: Node 22's fetch and WebSocket.
@@ -66,7 +73,8 @@
 //     "events_file": "~/.cache/<bot>/slack-events.jsonl",
 //     "receipt_emoji": "eyes", "ack_emoji": "gear", "ack_timeout_minutes": 30, "wake_grace_seconds": 20,
 //     "team": "<team id, when slack-axi holds more than one workspace>",
-//     "listen_to": "anyone" | "trusted" | "operators", "listen_channels": ["C..."],
+//     "listen_to": "anyone" | "trusted" | "operators",   (DMs, group DMs, reactions, joins)
+//     "listen_channels": ["C..."],   (no longer read: a person who tags the bot is heard in any channel)
 //     "trusted": ["U..."], "report_dropped": false,
 //     "intercept": [{ "prefix": "+ ", "command": ["bin/capture"], "kinds": ["dm"], "timeout_seconds": 30 }],
 //     "intercept_emoji": "white_check_mark", "intercept_failed_emoji": "warning",
@@ -144,23 +152,6 @@ export function watchList(raw) {
 }
 
 /**
- * The usable listen_channels (C… or G… ids, each once) and one problem line per entry that is
- * not one. Pure.
- */
-export function listenChannels(raw) {
-  const channels = [], problems = [];
-  if (raw === undefined || raw === null) return { channels, problems };
-  if (!Array.isArray(raw)) return { channels, problems: ["listen_channels must be a list of channel ids (C... or G...)"] };
-  for (const c of raw) {
-    if (typeof c !== "string" || !CHANNEL_ID.test(c)) problems.push(`not a channel id (C... or G...), never a DM: ${typeof c === "string" ? c : JSON.stringify(c)}`);
-    else if (channels.includes(c)) problems.push(`listed twice: ${c}`);
-    else channels.push(c);
-  }
-  if (raw.length === 0) problems.push("listen_channels is an empty list");
-  return { channels, problems };
-}
-
-/**
  * The usable trusted people (user ids, U… or W…, each once) and one problem line per entry that
  * cannot be used: not a user id, listed twice, the bot itself, or an operator (an operator is
  * heard as one already). Pure.
@@ -201,6 +192,7 @@ export function settings(cfg) {
     tokenFile: expandHome(s.app_token_file || `~/.config/${cfg.name}/slack-app-token`),
     eventsFile,
     ownThreadsFile: join(dirname(eventsFile), "slack-own-threads.jsonl"),
+    taggedFile: join(dirname(eventsFile), "slack-tagged-threads.jsonl"),
     watchFile: join(dirname(eventsFile), "slack-watch.jsonl"),
     watch: watchList(s.watch).channels,
     watchWakeSeconds: watchWakeSeconds(s.watch_wake_seconds) ?? 60,
@@ -214,7 +206,6 @@ export function settings(cfg) {
     wakeGraceSeconds: graceSeconds(s.wake_grace_seconds) ?? 20,
     team: s.team || "",
     listenTo: s.listen_to === "operators" || s.listen_to === "trusted" ? s.listen_to : "anyone",
-    listenChannels: listenChannels(s.listen_channels).channels,
     trusted: trustedList(s.trusted, { botUser: s.bot_user || "", operators: Array.isArray(s.operators) ? s.operators.map(String) : [] }).users,
     reportDropped: s.report_dropped === true,
     intercept: s.intercept,
@@ -282,16 +273,53 @@ export function sender(event, { botUser = "", botIds = [], operators = [], escal
 /** How long the bot's own posts are remembered as thread roots. */
 export const OWN_ROOT_DAYS = 90;
 
+/** How long a tagged thread is remembered, by the ts of the @mention that tagged it. */
+export const TAG_DAYS = 90;
+
+/** A channel's message event: public (`channel`) or private (`group`), never a DM or a group DM. */
+const channelType = (t) => t === "channel" || t === "group";
+
+/**
+ * Whether an event is in a channel or a private channel, where the tagged-thread rule holds,
+ * rather than a DM or a group DM, where listen_to does. A message event says so by its
+ * channel_type. An app_mention carries none: a D… conversation is a DM, one `isGroupDm` knows
+ * (learned from that group DM's own message events, which say "mpim") is a group DM, and any
+ * other is a channel. Pure, given a pure `isGroupDm`.
+ */
+export function inChannel(event, isGroupDm = () => false) {
+  if (!event || typeof event !== "object") return false;
+  const conv = String(event.channel || "");
+  if (!conv || conv.startsWith("D")) return false;
+  if (event.type === "message") return channelType(event.channel_type);
+  if (event.type === "app_mention") return event.channel_type ? channelType(event.channel_type) : !isGroupDm(conv);
+  return false;
+}
+
+/** The reasons a message in a channel is kept, whoever listen_to names. */
+export const CHANNEL_REASONS = ["mention", "tagged thread", "own thread", "peer thread"];
+
+/** Whether an item was kept by the channel rule, which listen_to does not filter. Pure. */
+export const channelHeard = (item) => Boolean(item) && CHANNEL_REASONS.includes(item.heard_as);
+
 /**
  * The line to record for one Events API event, or null when the event is not one the bot
- * keeps. `inMyThread(conv, threadTs)` says whether a thread holds an @mention already
- * recorded, or is rooted on one of the bot's own posts. A reply whose `parent_user_id` is the
- * bot also counts; Slack sets that field on thread replies, but does not document it on
- * message events, so the remembered roots are the record and the field a backstop. A message
- * with a bot_id is kept only when an operator wrote it (see sender()); then it is treated
- * exactly like the operator's own. Pure: no file, no network.
+ * keeps. Each line carries `heard_as`, the reason it was kept.
+ *
+ * In a channel (inChannel): a person's @mention (an operator's, through an app too) is kept as
+ * "mention" whoever the person is; it tags the thread, and `tagged_late` marks one made part-way
+ * through a thread the bot was not in. In a thread `threadState(conv, threadTs)` calls "tagged"
+ * (a person @mentioned the bot there) or "own" (rooted on the bot's own post; Slack's
+ * `parent_user_id` naming the bot counts too), every message is kept, from anyone: a person,
+ * a peer (from_peer), any other app (from_bot). A peer otherwise follows the peer rules
+ * (peerItem). A person's reply in a thread "peer" names (a peer brought the bot in) is kept as
+ * "peer thread". A person's message event that @mentions the bot is left to its app_mention.
+ *
+ * Elsewhere (a DM, a group DM, a reaction, a join): as before. A reply in a group DM thread is
+ * kept when `inMyThread(conv, threadTs)` says the thread holds a recorded item or is rooted on
+ * the bot's own post. A message with a bot_id is kept there only when an operator wrote it (see
+ * sender()); then it is treated exactly like the operator's own. Pure: no file, no network.
  */
-export function classify(event, { botUser = "", botIds = [], operators = [], escalateDm = "", peers = [], inMyThread = () => false } = {}) {
+export function classify(event, { botUser = "", botIds = [], operators = [], escalateDm = "", peers = [], inMyThread = () => false, threadState = () => null, isGroupDm = () => false } = {}) {
   if (!event || typeof event !== "object") return null;
   if (event.type === "team_join") {
     const u = event.user || {};
@@ -299,10 +327,12 @@ export function classify(event, { botUser = "", botIds = [], operators = [], esc
     if (!id) return null;
     const name = typeof u === "object" ? u.real_name || u.name || "" : "";
     const ts = event.event_ts || String(Date.now() / 1000);
-    return { key: `slack:team_join:${id}`, at: tsToIso(ts), event: "team_join", kind: "group", from: id, text: `joined the workspace${name ? `: ${name}` : ""}`, ts };
+    return { key: `slack:team_join:${id}`, at: tsToIso(ts), event: "team_join", kind: "group", from: id, text: `joined the workspace${name ? `: ${name}` : ""}`, ts, heard_as: "team_join" };
   }
   const who = sender(event, { botUser, botIds, operators, escalateDm, peers });
-  if (who === "self" || who === "bot") return null;
+  if (who === "self") return null;
+  if (inChannel(event, isGroupDm)) return channelItem(event, who, { botUser, botIds, peers, inMyThread, threadState });
+  if (who === "bot") return null;
   if (who === "peer") return peerItem(event, { botUser, botIds, peers, inMyThread });
   let item = null;
   if (event.type === "app_mention") {
@@ -313,7 +343,7 @@ export function classify(event, { botUser = "", botIds = [], operators = [], esc
     && event.thread_ts && event.thread_ts !== event.ts
     && !(botUser && (event.text || "").includes(`<@${botUser}>`))
     && ((botUser && event.parent_user_id === botUser) || inMyThread(event.channel, event.thread_ts))) {
-    // A reply in a thread the bot was pulled into or started. One that @mentions it arrives as app_mention.
+    // A reply in a group DM thread the bot was pulled into or started. One that @mentions it arrives as app_mention.
     item = { kind: "group", conv: event.channel, from: event.user, text: event.text || "", ts: event.ts, thread_ts: event.thread_ts };
   } else if (event.type === "reaction_added" && event.item && event.item.type === "message" && botUser && event.item_user === botUser) {
     item = { kind: kindOf(event.item.channel), conv: event.item.channel, from: event.user, text: `:${event.reaction}:`, ts: event.item.ts, thread_ts: null, reaction: event.reaction };
@@ -321,12 +351,95 @@ export function classify(event, { botUser = "", botIds = [], operators = [], esc
   if (!item || !item.conv || !item.ts) return null;
   const key = `slack:${item.conv}:${item.ts}:${item.reaction ? `${item.reaction}:${item.from}` : "msg"}`;
   const files = item.reaction ? null : fileMeta(event);
-  return { key, at: tsToIso(item.ts), event: event.type, ...item, ...(files ? { files } : {}) };
+  const heardAs = item.reaction ? "reaction" : item.kind === "dm" ? "dm" : "group dm";
+  return { key, at: tsToIso(item.ts), event: event.type, ...item, ...(files ? { files } : {}), heard_as: heardAs };
+}
+
+/** classify() for an event in a channel (see there). Pure. */
+function channelItem(event, who, { botUser = "", botIds = [], peers = [], inMyThread = () => false, threadState = () => null } = {}) {
+  const conv = String(event.channel || "");
+  if (!conv || !event.ts) return null;
+  if (event.type === "message" && !plainMessage(event) && event.subtype !== "bot_message") return null;
+  const threadTs = event.thread_ts && event.thread_ts !== event.ts ? String(event.thread_ts) : "";
+  const state = threadTs ? threadState(conv, threadTs) || (botUser && event.parent_user_id === botUser ? "own" : null) : null;
+  const person = who === "person" || who === "operator";
+  const mentions = event.type === "app_mention" || (Boolean(botUser) && String(event.text || "").includes(`<@${botUser}>`));
+  let heardAs;
+  if (person && mentions) {
+    // The tag. Its message event is left to the app_mention, which every @mention also sends.
+    if (event.type !== "app_mention") return null;
+    heardAs = "mention";
+  } else if (state === "tagged" || state === "own") heardAs = `${state} thread`;
+  else if (who === "peer") return peerItem(event, { botUser, botIds, peers, inMyThread });
+  else if (person && state === "peer") heardAs = "peer thread";
+  else return null;
+  const peer = who === "peer" ? peerOf(event, peers, botIds) : null;
+  const user = typeof event.user === "string" ? event.user : "";
+  const from = user || (peer && (peer.user || peer.botId)) || (typeof event.bot_id === "string" ? event.bot_id : "");
+  const files = fileMeta(event);
+  return {
+    key: `slack:${conv}:${event.ts}:msg`, at: tsToIso(event.ts), event: event.type,
+    kind: "group", conv, from, text: event.text || "", ts: event.ts, thread_ts: event.thread_ts || null,
+    ...(files ? { files } : {}),
+    ...(peer ? { from_peer: peer.name } : {}),
+    ...(who === "bot" ? { from_bot: typeof event.bot_id === "string" && event.bot_id ? event.bot_id : "app" } : {}),
+    heard_as: heardAs,
+    ...(heardAs === "mention" && threadTs && state !== "tagged" && state !== "own" ? { tagged_late: true } : {}),
+  };
+}
+
+/**
+ * What a channel thread is to the bot, from its three records: "tagged" when the tags file holds
+ * it, or the events file holds a person's @mention in it (not a peer's, not an app's; this also
+ * covers a thread tagged before the tags file existed); "own" when its root is one of the bot's
+ * own posts; "peer" when the events file holds a peer's item in it; else null. `files` is
+ * `{events, roots, tags}`, each the file's text. Pure.
+ */
+export function threadStateOf(files, conv, threadTs) {
+  const { events = "", roots = "", tags = "" } = files || {};
+  if (!conv || !threadTs) return null;
+  const fromEvents = eventsThread(events, conv, threadTs);
+  if (threadTagged(tags, conv, threadTs) || fromEvents === "tagged") return "tagged";
+  if (rootIsMine(roots, conv, threadTs)) return "own";
+  return fromEvents === "peer" ? "peer" : null;
+}
+
+/** "tagged" when `lines` (the events file) hold a person's @mention in this thread, "peer" when they hold a peer's item, else null. Pure. */
+export function eventsThread(lines, conv, threadTs) {
+  let peer = false;
+  for (const line of lines.split("\n")) {
+    if (!line.includes(conv) || !line.includes(threadTs)) continue;
+    let ev;
+    try { ev = JSON.parse(line); } catch { continue; }
+    if (!ev || ev.conv !== conv || (ev.thread_ts || ev.ts) !== threadTs) continue;
+    if (ev.from_peer) { peer = true; continue; }
+    if (ev.event === "app_mention" && !ev.from_bot) return "tagged";
+  }
+  return peer ? "peer" : null;
+}
+
+/** The line to append to the tags file for a kept @mention in a channel, or null. Pure. */
+export function tagLine(item) {
+  if (!item || item.heard_as !== "mention" || !item.conv || !item.ts) return null;
+  return { conv: item.conv, thread_ts: item.thread_ts || item.ts, ts: item.ts, by: item.from || "" };
+}
+
+/** Whether `lines` (the tags file) hold this thread. Pure. */
+export function threadTagged(lines, conv, threadTs) {
+  for (const line of lines.split("\n")) {
+    if (!line.includes(threadTs)) continue;
+    let r;
+    try { r = JSON.parse(line); } catch { continue; }
+    if (r && r.conv === conv && r.thread_ts === threadTs) return true;
+  }
+  return false;
 }
 
 /**
  * Why a peer's event is not kept, or null when it is: never a DM or a reaction, only in the
- * peer's own channels, and only an @mention of the bot or a reply in a thread the bot is in. Pure.
+ * peer's own channels, and only an @mention of the bot or a reply in a thread the bot is in. This
+ * is the rule for a thread no person tagged the bot into and the bot did not start; in one that
+ * was, classify() keeps the peer from any channel before this is asked. Pure.
  */
 export function peerSkip(event, { botUser = "", botIds = [], peers = [], inMyThread = () => false } = {}) {
   const peer = peerOf(event, peers, botIds);
@@ -353,7 +466,7 @@ export function peerItem(event, ids = {}) {
   const item = { kind: "group", conv: event.channel, from: event.user || peer.user || peer.botId, text: event.text || "", ts: event.ts, thread_ts: event.thread_ts || null };
   if (!item.ts) return null;
   const files = fileMeta(event);
-  return { key: `slack:${item.conv}:${item.ts}:msg`, at: tsToIso(item.ts), event: event.type, ...item, ...(files ? { files } : {}), from_peer: peer.name };
+  return { key: `slack:${item.conv}:${item.ts}:msg`, at: tsToIso(item.ts), event: event.type, ...item, ...(files ? { files } : {}), from_peer: peer.name, heard_as: "peer" };
 }
 
 /** The journal line for a peer's event that was not kept: ids and why, never the text. Pure. */
@@ -369,10 +482,10 @@ export function droppedPeer(event, ids = {}) {
  * The line to record in the watch file for a message in a watched channel, or null. Null when the
  * event is not a `message` in a channel of `watch`; when the bot wrote it; when its subtype is
  * not a post (anything but none, `file_share`, or another app's `bot_message`: an edit, a delete,
- * a join, a thread_broadcast); when classify() keeps it and listen_to hears it (it is recorded as
- * addressed, once); and when it @mentions the bot and a person or operator listen_to hears sent
- * it (its app_mention is recorded as addressed, whichever arrives first). `opts` is classify()'s
- * ids plus `watch`, and `listenTo`, `listenChannels` and `trust` for heard(). Pure.
+ * a join, a thread_broadcast); when classify() keeps it by the channel rule, or keeps it and
+ * listen_to hears it (it is recorded as addressed, once); and when a person or an operator sent
+ * it and it @mentions the bot (its app_mention is recorded as addressed, whichever arrives
+ * first). `opts` is classify()'s ids plus `watch`, and `listenTo` and `trust` for heard(). Pure.
  */
 export function watchItem(event, opts = {}) {
   const { botUser = "", watch = [] } = opts;
@@ -383,9 +496,9 @@ export function watchItem(event, opts = {}) {
   if (who === "self") return null;
   if (!plainMessage(event) && event.subtype !== "bot_message") return null;
   const addressed = classify(event, opts);
-  if (addressed && heard(addressed, opts)) return null;
+  if (addressed && (channelHeard(addressed) || heard(addressed, opts))) return null;
   const mentions = Boolean(botUser) && String(event.text || "").includes(`<@${botUser}>`);
-  if (mentions && (who === "person" || who === "operator") && heard({ event: "app_mention", conv, from: event.user }, opts)) return null;
+  if (mentions && (who === "person" || who === "operator")) return null;
   const peer = who === "peer" ? peerOf(event, opts.peers, opts.botIds) : null;
   const user = typeof event.user === "string" ? event.user : "";
   const item = { kind: "watch", conv, from: user || event.bot_id || (peer && (peer.user || peer.botId)) || "", text: event.text || "", ts: event.ts, thread_ts: event.thread_ts || null };
@@ -399,7 +512,7 @@ export function watchItem(event, opts = {}) {
 }
 
 /** The journal line for a recorded watch line: ids, never the text. Pure. */
-export const watchedLine = (item) => ["watched", item.conv, item.from || "-", ...(item.from_peer ? [`peer ${item.from_peer}`] : []), ...(item.from_bot ? [`bot ${item.from_bot}`] : [])].join(" ");
+export const watchedLine = (item) => ["watched", item.conv, item.from || "-", ...(item.from_peer ? [`peer ${item.from_peer}`] : []), ...(item.from_bot ? [`bot ${item.from_bot}`] : []), "(watch)"].join(" ");
 
 /**
  * The watch file without lines recorded more than `days` before `nowMs`, and without unparseable
@@ -461,19 +574,17 @@ export function listenKind(item) {
  * Why listen_to keeps a kept item, or null when it drops it: "anyone" (listen_to is neither
  * "operators" nor "trusted"), "peer" (the peer list is a second, explicit allow-list),
  * "operator" (an author in `operators`), "escalate_dm" (any event there: the bot's own are never
- * items, so anyone else there is the operator), "channel" (an @mention of the bot, or a kept
- * reply in its thread, in a channel of `listenChannels`, from anyone), or "trusted" (listen_to
- * "trusted" and `trust(item)` gives a reason: see trustedWhy()). A team_join is never an
- * operator's, and a reaction is never kept by a channel. Pure, given a pure `trust`.
+ * items, so anyone else there is the operator), or "trusted" (listen_to "trusted" and
+ * `trust(item)` gives a reason: see trustedWhy()). A team_join is never an operator's. An item
+ * the channel rule kept (channelHeard) is never dropped for a null here: the answer only says
+ * whether to mark it from_operator: false. Pure, given a pure `trust`.
  */
-export function heardWhy(item, { listenTo = "anyone", operators = [], escalateDm = "", listenChannels = [], trust = () => null } = {}) {
+export function heardWhy(item, { listenTo = "anyone", operators = [], escalateDm = "", trust = () => null } = {}) {
   if (listenTo !== "operators" && listenTo !== "trusted") return "anyone";
   if (!item || item.event === "team_join") return null;
   if (item.from_peer) return "peer";
   if (item.from && operators.includes(item.from)) return "operator";
   if (escalateDm && item.conv === escalateDm) return "escalate_dm";
-  const addressed = item.event === "app_mention" || (item.event === "message" && item.kind === "group");
-  if (addressed && !item.reaction && listenChannels.includes(item.conv)) return "channel";
   if (listenTo === "trusted" && trust(item)) return "trusted";
   return null;
 }
@@ -550,7 +661,7 @@ export function groupDmHasOperator(lines, conv, sinceS = 0) {
   return false;
 }
 
-/** Whether listen_to (widened by listen_channels) keeps a kept item. Pure. */
+/** Whether listen_to keeps a kept item outside the channel rule. Pure. */
 export const heard = (item, opts = {}) => heardWhy(item, opts) !== null;
 
 /** The journal line for an event listen_to dropped: ids and the kind, never the text. Pure. */
@@ -606,7 +717,7 @@ export function interceptRules(raw, root) {
  * matches exactly, case-sensitive. Pure.
  */
 export function matchIntercept(item, rules, botUser = "") {
-  if (!item || item.from_peer || item.from_trusted || item.reaction || (item.event !== "message" && item.event !== "app_mention")) return null;
+  if (!item || item.from_peer || item.from_bot || item.from_trusted || item.from_operator === false || item.reaction || (item.event !== "message" && item.event !== "app_mention")) return null;
   const kind = listenKind(item);
   let text = String(item.text || "").replace(/^\s+/, "");
   if (kind === "mention" && botUser && text.startsWith(`<@${botUser}>`)) text = text.slice(botUser.length + 3).replace(/^\s+/, "");
@@ -712,6 +823,16 @@ export function droppedAppPost(event, ids = {}) {
   return ["dropped app post", event.channel || "-", event.user || "-", event.bot_id || "-"].join(" ");
 }
 
+/** The journal line for a recorded item: ids, who, and why it was kept; never the text. Pure. */
+export function recordedLine(item, trustedBy = null) {
+  return ["recorded", item.event, item.kind, item.conv || "", item.from || "",
+    ...(item.from_peer ? [`peer ${item.from_peer}`] : []),
+    ...(item.from_bot ? [`bot ${item.from_bot}`] : []),
+    ...(item.from_operator === false && !trustedBy ? ["not an operator"] : []),
+    ...(trustedBy ? [`heard as trusted (${trustedBy})`] : []),
+    ...(item.heard_as ? [`(${item.heard_as})`] : [])].join(" ");
+}
+
 /** One journal line for every event received, kept or not: the record that shows a missing scope. */
 export function describe(event) {
   if (!event) return "event (empty)";
@@ -736,14 +857,14 @@ export function checkRows(cfg, root) {
   if (raw.listen_to !== undefined) {
     if (!LISTEN_MODES.includes(raw.listen_to)) rows.push(`differs listen_to ${JSON.stringify(raw.listen_to)} is not "operators", "trusted" or "anyone"; the listener treats it as anyone`);
     else if (raw.listen_to !== "anyone" && s.operators.length === 0 && !s.escalateDm) rows.push(`differs listen_to ${raw.listen_to}, but neither operators nor escalate_dm is set: ${raw.listen_to === "operators" ? "every event would be dropped" : "no operator could ever be heard"}`);
-    else if (raw.listen_to === "operators") rows.push(`ok listen_to operators: ${owners()}`);
-    else if (raw.listen_to === "trusted") rows.push(`ok listen_to trusted: ${owners()}; and, marked from_trusted, ${s.trusted.length ? `${s.trusted.length} trusted user${s.trusted.length === 1 ? "" : "s"}, ` : ""}anyone in a thread an operator or the bot started or an operator addressed the bot in, and anyone in a group DM an operator posts in`);
+    else if (raw.listen_to === "operators") rows.push(`ok listen_to operators: DMs, group DMs and reactions from ${owners()} only; in a channel, any person who tags the bot is heard, and everyone in that thread, marked not from the operator`);
+    else if (raw.listen_to === "trusted") rows.push(`ok listen_to trusted: DMs, group DMs and reactions from ${owners()}; and, marked from_trusted, ${s.trusted.length ? `${s.trusted.length} trusted user${s.trusted.length === 1 ? "" : "s"}, ` : ""}anyone in a group DM thread an operator or the bot started or an operator addressed the bot in, and anyone in a group DM an operator posts in; in a channel, any person who tags the bot is heard, and everyone in that thread`);
     else rows.push("ok listen_to anyone");
   }
   if (raw.trusted !== undefined) {
     const { users, problems } = trustedList(raw.trusted, { botUser: s.botUser, operators: s.operators });
     if (problems.length) rows.push(`differs trusted ${problems.join("; ")}`);
-    else if (s.listenTo === "trusted") rows.push(`ok trusted ${users.length} user${users.length === 1 ? "" : "s"}: ${users.join(", ")}; heard anywhere, marked from_trusted, never the operator's word`);
+    else if (s.listenTo === "trusted") rows.push(`ok trusted ${users.length} user${users.length === 1 ? "" : "s"}: ${users.join(", ")}; heard in DMs and group DMs, marked from_trusted, never the operator's word`);
     else rows.push(`ok trusted ${users.length} user${users.length === 1 ? "" : "s"}: ${users.join(", ")}; listen_to is not trusted, so it changes nothing`);
   }
   if (raw.report_dropped !== undefined) {
@@ -753,10 +874,8 @@ export function checkRows(cfg, root) {
     else rows.push("ok report_dropped on: an @mention listen_to drops is recorded as ids only, never the text");
   }
   if (raw.listen_channels !== undefined) {
-    const { channels, problems } = listenChannels(raw.listen_channels);
-    if (problems.length) rows.push(`differs listen_channels ${problems.join("; ")}`);
-    else if (s.listenTo !== "anyone") rows.push(`ok listen_channels ${channels.length} channel${channels.length === 1 ? "" : "s"}: ${channels.join(", ")}; anyone's @mention or reply in the bot's thread there is heard, marked from_operator: false`);
-    else rows.push(`ok listen_channels ${channels.length} channel${channels.length === 1 ? "" : "s"}: ${channels.join(", ")}; listen_to is anyone, so it changes nothing`);
+    // Still accepted, so an existing opsbot.json validates; it changes nothing now.
+    rows.push("ok listen_channels is no longer needed and changes nothing: a person who tags the bot is heard in any channel it is in, and so is everyone in that thread; remove the key");
   }
   if (raw.wake_grace_seconds !== undefined) {
     if (graceSeconds(raw.wake_grace_seconds) === null) rows.push(`differs wake_grace_seconds ${JSON.stringify(raw.wake_grace_seconds)} is not a whole number of seconds, 0 or more; the listener uses 20`);
@@ -768,7 +887,6 @@ export function checkRows(cfg, root) {
       try { accessSync(r.argv[0], constants.X_OK); if (!statSync(r.argv[0]).isFile()) throw new Error(); } catch { problems.push(`rule ${r.n}: command is not an executable file: ${r.argv[0]}`); }
     }
     const who = s.listenTo === "anyone" ? "anyone who can message the bot can trigger them"
-      : s.listenChannels.length ? "only operators can trigger them, and anyone in listen_channels a mention or reply rule"
       : "only operators can trigger them";
     if (problems.length) rows.push(`differs intercept ${problems.join("; ")}`);
     else rows.push(`ok intercept ${rules.length} rule${rules.length === 1 ? "" : "s"}; ${who}`);
@@ -780,7 +898,7 @@ export function checkRows(cfg, root) {
     }
     if (raw.peers !== undefined && peers.length === 0 && problems.length === 0) problems.push("peers is an empty list");
     if (problems.length) rows.push(`differs peers ${problems.join("; ")}`);
-    else if (peers.length) rows.push(`ok peers ${peers.map((p) => `${p.name} (${p.user || p.botId}) in ${p.channels.join(", ")}`).join("; ")}; at most ${s.peerTurns} turns between bots, ${s.peerPostsPerHour} posts to peers an hour a channel`);
+    else if (peers.length) rows.push(`ok peers ${peers.map((p) => `${p.name} (${p.user || p.botId}) in ${p.channels.join(", ")}`).join("; ")}, and in any thread a person tagged the bot into or the bot started; at most ${s.peerTurns} turns between bots, ${s.peerPostsPerHour} posts to bots an hour a channel`);
   }
   if (raw.watch !== undefined || raw.watch_wake_seconds !== undefined) {
     const { channels, problems } = watchList(raw.watch);
@@ -837,7 +955,7 @@ function main() {
   const rawSlack = (cfg.streams && cfg.streams.slack) || {};
   for (const p of peerList(rawSlack.peers, { botUser: s.botUser, botId: s.botId, operators: s.operators }).problems) log("!", "peers", p, "(never heard)");
   for (const p of watchList(rawSlack.watch).problems) log("!", "watch", p, "(never watched)");
-  for (const p of listenChannels(rawSlack.listen_channels).problems) log("!", "listen_channels", p, "(not listened to)");
+  if (rawSlack.listen_channels !== undefined) log("!", "streams.slack.listen_channels is no longer needed and changes nothing: a person who tags the bot is heard in any channel; remove it");
   for (const p of trustedList(rawSlack.trusted, { botUser: s.botUser, operators: s.operators }).problems) log("!", "trusted", p, "(not trusted)");
   if (rawSlack.report_dropped !== undefined && typeof rawSlack.report_dropped !== "boolean") log("!", `streams.slack.report_dropped ${JSON.stringify(rawSlack.report_dropped)} is not true or false; treated as false`);
   if (watchWakeSeconds(rawSlack.watch_wake_seconds) === null) log("!", `streams.slack.watch_wake_seconds ${JSON.stringify(rawSlack.watch_wake_seconds)} is not a whole number 0 or more; using 60`);
@@ -920,6 +1038,20 @@ function main() {
   const isSeen = (key) => new Promise((done) => execFile(core, ["log", "seen", key], { cwd: root, timeout: 60000, env: { ...process.env, OPSBOT_ROOT: root } }, (e) => done(!e)));
   const readEvents = () => { try { return readFileSync(s.eventsFile, "utf8"); } catch (e) { log("!", "events file:", e.message); return ""; } };
   const readRoots = () => { try { return readFileSync(s.ownThreadsFile, "utf8"); } catch { return ""; } };
+  const readTags = () => { try { return readFileSync(s.taggedFile, "utf8"); } catch { return ""; } };
+  // Group DMs and channels, learned from their message events (channel_type); see inChannel().
+  const groupDms = new Set(), channels = new Set();
+  /** A tagged thread, on disk, so a restart keeps it; tags whose ts is over TAG_DAYS old are pruned. */
+  function rememberTag(tag) {
+    appendFileSync(s.taggedFile, JSON.stringify({ ...tag, recorded_at: new Date().toISOString() }) + "\n");
+    const all = readTags();
+    const kept = pruneRoots(all, Date.now(), TAG_DAYS);
+    if (kept === all) return;
+    const tmpFile = `${s.taggedFile}.tmp`;
+    writeFileSync(tmpFile, kept);
+    renameSync(tmpFile, s.taggedFile);
+    log("tagged threads pruned to", kept.split("\n").length - 1);
+  }
   function rememberRoot(root) {
     appendFileSync(s.ownThreadsFile, JSON.stringify({ ...root, recorded_at: new Date().toISOString() }) + "\n");
     const all = readRoots();
@@ -1015,6 +1147,21 @@ function main() {
       return;
     }
     const inMyThread = (c, t) => rootIsMine(readRoots(), c, t) || threadIsMine(readEvents(), c, t);
+    const threadState = (c, t) => threadStateOf({ events: readEvents(), roots: readRoots(), tags: readTags() }, c, t);
+    const isGroupDm = (c) => groupDms.has(c);
+    if (event && event.type === "message" && event.channel) {
+      if (event.channel_type === "mpim") groupDms.add(event.channel);
+      else if (channelType(event.channel_type)) channels.add(event.channel);
+    }
+    // An app_mention carries no channel type. Under operators or trusted, a person who is not an
+    // operator is heard in a channel but not in a group DM, so when the conversation is not known
+    // yet, wait briefly for the message event Slack sends for the same post to say which it is.
+    if (event && event.type === "app_mention" && s.listenTo !== "anyone" && event.channel && !String(event.channel).startsWith("D")
+      && !groupDms.has(event.channel) && !channels.has(event.channel) && sender(event, ids()) === "person" && !s.operators.includes(event.user)) {
+      const until = Date.now() + 2 * tick;
+      while (Date.now() < until && !groupDms.has(event.channel) && !channels.has(event.channel)) await sleep(Math.max(25, tick / 10));
+      if (!groupDms.has(event.channel) && !channels.has(event.channel)) log("conversation type not seen for", event.channel, "- heard as a channel");
+    }
     // listen_to "trusted": why a person who is not an operator is heard, from this event.
     const trust = () => (s.listenTo !== "trusted" ? null : trustedWhy(event, {
       botUser: s.botUser, operators: s.operators, trusted: s.trusted,
@@ -1022,9 +1169,10 @@ function main() {
       operatorInThread: (c, t) => operatorInThread(readEvents(), c, t, s.operators),
       operatorInGroupDm: (c) => groupDmHasOperator(readRoots(), c),
     }));
-    const listen = { listenTo: s.listenTo, listenChannels: s.listenChannels, operators: s.operators, escalateDm: s.escalateDm, trust };
-    const item = classify(event, { ...ids(), inMyThread });
-    const watched = s.watch.length ? watchItem(event, { ...ids(), inMyThread, watch: s.watch, ...listen }) : null;
+    const listen = { listenTo: s.listenTo, operators: s.operators, escalateDm: s.escalateDm, trust };
+    const opts = { ...ids(), inMyThread, threadState, isGroupDm };
+    const item = classify(event, opts);
+    const watched = s.watch.length ? watchItem(event, { ...opts, watch: s.watch, ...listen }) : null;
     if (watched) {
       // Not addressed, or addressed by someone listen_to drops: read, never answered.
       if (item) log(droppedNonOperator(item));
@@ -1032,14 +1180,20 @@ function main() {
       return;
     }
     if (!item) {
-      const dropped = droppedPeer(event, { ...ids(), inMyThread }) || droppedAppPost(event, ids());
+      const dropped = droppedPeer(event, opts) || droppedAppPost(event, ids());
       if (dropped) log(dropped);
       return;
     }
-    // A peer's @mention can arrive twice (app_mention and the channel message): record it once.
-    if (item.from_peer && keyRecorded(readEvents(), item.key)) { log("peer message already recorded", item.key); return; }
+    // A bot's @mention can arrive twice (app_mention and the channel message): record it once.
+    if ((item.from_peer || item.from_bot) && keyRecorded(readEvents(), item.key)) { log("bot message already recorded", item.key); return; }
+    // A person's @mention in a channel tags its thread, whatever happens to the message next.
+    const tag = tagLine(item);
+    if (tag && !threadTagged(readTags(), tag.conv, tag.thread_ts)) {
+      try { rememberTag(tag); log("tagged thread", tag.conv, tag.thread_ts, tag.by || "-", ...(item.tagged_late ? ["part-way"] : [])); } catch (e) { log("!", "tagged threads file:", e.message); }
+    }
     const why = heardWhy(item, listen);
-    if (!why) {
+    const byChannel = channelHeard(item);
+    if (!why && !byChannel) {
       log(droppedNonOperator(item));
       const dropped = s.reportDropped ? droppedMention(item) : null;
       if (dropped && !keyRecorded(readEvents(), dropped.key)) {
@@ -1048,9 +1202,10 @@ function main() {
       }
       return;
     }
-    // Heard only because of the channel: not the operator's word, and the item says so.
-    if (why === "channel") item.from_operator = false;
-    // Heard only because listen_to "trusted" trusts them here: never the operator's word either.
+    // Heard only because they tagged the bot or wrote in its thread in a channel: a person
+    // listen_to would not hear, so not the operator's word, and the item says so.
+    if (!why && !item.from_bot) item.from_operator = false;
+    // Heard as listen_to "trusted" trusts them here: never the operator's word either.
     const trustedBy = why === "trusted" ? trust() : null;
     if (trustedBy) Object.assign(item, { from_operator: false, from_trusted: true, trusted_by: trustedBy });
     if (item.files && s.files.save) await saveFiles(item);
@@ -1067,10 +1222,10 @@ function main() {
       await run(axi, ["react", item.conv, item.ts, `:${s.interceptFailedEmoji}:`, ...teamArgs]);
     }
     appendFileSync(s.eventsFile, JSON.stringify({ ...item, recorded_at: new Date().toISOString() }) + "\n");
-    log("recorded", item.event, item.kind, item.conv || "", item.from || "", ...(item.from_peer ? [`peer ${item.from_peer}`] : []), ...(why === "channel" ? ["heard in listen_channels"] : []), ...(trustedBy ? [`heard as trusted (${trustedBy})`] : []));
+    log(recordedLine(item, trustedBy));
     const message = item.event === "app_mention" || item.event === "message";
     if (message) {
-      await run(axi, ["react", item.conv, item.ts, `:${item.from_peer ? s.peerReceiptEmoji : s.receiptEmoji}:`, ...teamArgs]);
+      await run(axi, ["react", item.conv, item.ts, `:${item.from_peer || item.from_bot ? s.peerReceiptEmoji : s.receiptEmoji}:`, ...teamArgs]);
       ackWhenSeen(item.conv, item.ts, item.key).catch((e) => log("!", "ack:", e.message));
     }
     waker.add(item.key, `slack ${item.event} from ${item.from}${item.conv ? ` in ${item.conv}` : ""}`);

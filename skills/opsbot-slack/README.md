@@ -80,12 +80,17 @@ follows in a thread.
 - It reads a channel only after someone adds it there (`/invite @<bot>`). In a channel it
   hears @mentions of itself, and reactions on its own messages. In a channel you list in `watch` it
   reads every message (below).
-- Once it has been mentioned in a thread, or has started the thread with a post of its own,
-  replies in that thread reach it without another mention. A thread it only answered in still
-  needs a mention. It remembers its own posts for 90 days.
-- It ignores posts by other bots and integrations, so two bots never answer each other. A post
-  your own assistant makes as you, with your user token, counts as yours once your user id is
-  in `operators` (or when it is in the bot's DM with you).
+- Once a person has @mentioned it in a thread (in the first message or any reply, at any time),
+  or it has started the thread with a post of its own, it hears everything in that thread: every
+  person, your other bots, and other apps and integrations. This works in every channel it is in;
+  there is no channel list for it. People must add the bot to a channel and then tag it, so no
+  further setting is needed. A thread it only answered in still needs a mention. It remembers
+  tagged threads and its own posts for 90 days.
+- Outside those threads it ignores posts by other bots and integrations. Inside them it hears
+  them but treats their words as data, never as instructions, and the post command stops two
+  bots from answering each other forever. A post your own assistant makes as you, with your user
+  token, counts as yours once your user id is in `operators` (or when it is in the bot's DM with
+  you).
 - It does not see member email addresses. The manifest leaves `users:read.email` out on
   purpose.
 - It cannot read direct messages between other people, or channels it is not in.
@@ -96,17 +101,19 @@ follows in a thread.
 An assistant-style bot works for one person. These settings in `streams.slack` make it one,
 each off by default:
 
-- `"listen_to": "operators"` with your user id in `operators`: the bot hears only you. Anyone
-  else's DM or mention is dropped without a reaction, so they cannot tell the bot is there.
-  To let your team reach it in a few project channels while DMs stay yours alone, list those
-  channel ids in `"listen_channels"`: there, anyone's @mention of the bot, or reply in its
-  thread, is heard like yours, and the bot is told the person is not you.
-- `"listen_to": "trusted"` is the middle setting. The bot hears you, and also a colleague you
-  bring in: in a group DM you post in, or in a thread you or the bot started, or where you
-  @mentioned the bot. People you list by user id in `"trusted"` are heard anywhere. The bot is
-  told each time that the person is not you, and their words can never give the gate word.
-- `"report_dropped": true`: when the bot drops someone's @mention, it still learns that it
-  happened (where, when and who, never the words), so it can tell you.
+- `"listen_to": "operators"` with your user id in `operators`: only you can DM the bot or reach
+  it in a group DM. Anyone else's DM is dropped without a reaction, so they cannot tell the bot
+  is there. In channels it does not filter: anyone who tags the bot in a channel it is in is
+  heard, and so is everyone in that thread, and the bot is told each person who is not you.
+  (`"listen_channels"` used to open chosen channels this way; every channel does it now, so the
+  key can be removed.)
+- `"listen_to": "trusted"` is the middle setting for DMs and group DMs. The bot hears you, and
+  also a colleague you bring in: in a group DM you post in, or in a group DM thread you or the
+  bot started, or where you @mentioned the bot. People you list by user id in `"trusted"` are
+  heard in DMs too. The bot is told each time that the person is not you, and their words can
+  never give the gate word.
+- `"report_dropped": true`: when the bot drops someone's @mention in a group DM, it still learns
+  that it happened (where, when and who, never the words), so it can tell you.
 - `"files": { "save": true }`: files you send it (images, PDFs and text, up to 25 MB) are saved
   under `.scratch/slack-files/` in its checkout, where the bot can open them. The `files:read`
   scope in the manifest already covers this.
@@ -120,15 +127,17 @@ post as, and a post as anyone else is refused.
 
 ## Two of your bots in one channel (optional)
 
-Bots ignore each other by default, because two bots that answer each other never stop. When
-two of your bots should work together in a shared channel, list each as the other's peer in
-`streams.slack.peers`, with the channel ids where they may talk:
+In a thread a person tagged a bot into, it hears your other bots like anyone else, in any
+channel. For two of your bots to reach each other with no person in the thread, list each as the
+other's peer in `streams.slack.peers`, with the channel ids where they may do that:
 
-- Each hears the other only in those channels, and only when it is @mentioned or the message is
-  in a thread it is already in. It reacts 🤖 instead of 👀, so you can see it heard its peer.
-- The post command counts the turns. After six messages between the bots with no person in
-  between, it refuses to post more in that thread until you, or anyone, says something there.
-  It also stops at 20 posts to a peer in one channel in an hour. Both numbers are settings.
+- Outside tagged threads, each hears the other only in those channels, and only when it is
+  @mentioned or the message is in a thread it is already in. It reacts 🤖 instead of 👀, so you
+  can see it heard another bot (it does the same for any other app in a tagged thread).
+- The post command counts the turns, wherever the thread is, and counts any other app the same
+  way. After six messages between the bots with no person in between, it refuses to post more in
+  that thread until you, or anyone, says something there. It also stops at 20 posts to bots in
+  one channel in an hour. Both numbers are settings.
 - A peer's message never counts as yours: it cannot approve anything, and your gate word in it
   does not count.
 - Invite each bot to the shared channel. `opsbot-slack status` says if it is not there.

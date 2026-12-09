@@ -15,13 +15,15 @@
 #   channels:join      the bot joins a public channel itself; without it a person adds it
 #   chat:write.public  the bot posts in a public channel it has not been added to
 #
-# The message.channels, message.groups and message.mpim events below are what let a reply in a
+# The message.channels, message.groups and message.mpim events below are what let a message in a
 # thread reach the bot without a new @mention, and what deliver the channels in
 # streams.slack.watch. With them, every message in a channel the bot is in reaches the listener,
-# which keeps replies in a thread that began with a mention of the bot or that the bot started,
-# records every message in a watched channel to read, and drops the rest unrecorded. Remove the
-# three lines for a bot that should hear only direct messages and @mentions; people will then
-# have to mention it on every reply, and a watch list hears nothing.
+# which keeps every message, from anyone (people, other bots, apps), in a thread a person tagged
+# the bot into (at the root or in any reply) or that the bot started, records every message in a
+# watched channel to read, and drops the rest unrecorded. message.mpim also tells the listener
+# which conversations are group DMs. Remove the three lines for a bot that should hear only
+# direct messages and @mentions; people will then have to mention it on every reply, and a watch
+# list hears nothing.
 display_information:
   name: "<Bot name>"
   description: "<One line: what the bot does>. It is an AI."
@@ -60,7 +62,7 @@ settings:
     bot_events:
       - app_mention          # someone @mentions the bot
       - message.im           # a direct message to the bot
-      - message.channels     # a reply in a thread it was mentioned in or started, and every message in a watched channel (public channels it is in)
+      - message.channels     # every message in a thread it was tagged into or started, and every message in a watched channel (public channels it is in)
       - message.groups       # the same, in private channels it has been invited to
       - message.mpim         # and in group direct messages
       - reaction_added       # a reaction (the listener keeps only those on its own messages)
