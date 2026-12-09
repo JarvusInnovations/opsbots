@@ -78,7 +78,7 @@ function classify(events: unknown[], botUser = BOT, recorded = ""): (Record<stri
     let s = ""; for await (const c of process.stdin) s += c;
     const { events, botUser, recorded } = JSON.parse(s);
     for (const e of events) {
-      const it = m.classify(e, { botUser, inMyThread: (c, t) => m.threadIsMine(recorded, c, t) });
+      const it = m.classify(e, { botUser, inMyThread: (c, t) => m.threadIsMine(recorded, c, t), threadState: (c, t) => m.threadStateOf({ events: recorded }, c, t) });
       console.log(JSON.stringify(it));
     }`], { input: JSON.stringify({ events, botUser, recorded }), encoding: "utf8", env: { ...process.env, LISTENER } });
   if (r.status !== 0) throw new Error(r.stderr);
@@ -167,7 +167,7 @@ function listen(events: unknown[], files = { events: "", roots: "" }, botUser = 
     for (const e of events) {
       const root = m.ownRoot(e, { botUser });
       if (root) { files.roots += JSON.stringify(root) + "\\n"; continue; }
-      const it = m.classify(e, { botUser, inMyThread: (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t) });
+      const it = m.classify(e, { botUser, inMyThread: (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t), threadState: (c, t) => m.threadStateOf(files, c, t) });
       if (it) { files.events += JSON.stringify(it) + "\\n"; kept.push(it); }
     }
     console.log(JSON.stringify({ kept, files }));`], { input: JSON.stringify({ events, files, botUser }), encoding: "utf8", env: { ...process.env, LISTENER } });
@@ -330,7 +330,7 @@ function listenAs(events: unknown[], ids: Record<string, unknown>, files = { eve
     for (const e of events) {
       const root = m.ownRoot(e, ids);
       if (root) { files.roots += JSON.stringify(root) + "\\n"; continue; }
-      const it = m.classify(e, { ...ids, inMyThread: (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t) });
+      const it = m.classify(e, { ...ids, inMyThread: (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t), threadState: (c, t) => m.threadStateOf(files, c, t) });
       if (it) { files.events += JSON.stringify(it) + "\\n"; kept.push(it); }
       else { const d = m.droppedAppPost(e, ids); if (d) dropped.push(d); }
     }
@@ -385,20 +385,22 @@ describe("posts through an app", () => {
     expect(listenAs([{ ...viaApp, channel: DM }], { botUser: BOT, escalateDm: OPS_DM }).kept).toEqual([]);
   });
 
-  test("an app post as a non-operator is dropped, with one line of ids and never the text", () => {
+  test("an app post as a non-operator is dropped outside a tagged thread, with one line of ids and never the text", () => {
     const ann = { ...THREAD_REPLY, ...APP, text: "secret words" };
-    const recorded = JSON.stringify(classify([MENTION])[0]) + "\n";
-    const { kept, dropped } = listenAs([ann, { ...DM_TOP, ...APP }], ids, { events: recorded, roots: "" });
+    const { kept, dropped } = listenAs([ann, { ...DM_TOP, ...APP }], ids);
     expect(kept).toEqual([]);
     expect(dropped).toEqual([`dropped app post ${CHAN} ${ANN} ${APP.bot_id}`, `dropped app post ${DM} ${ANN} ${APP.bot_id}`]);
     expect(dropped.join("\n")).not.toContain("secret");
+    // In a thread a person tagged the bot into, the same post is heard, marked as another app's.
+    const recorded = JSON.stringify(classify([MENTION])[0]) + "\n";
+    const tagged = listenAs([ann], ids, { events: recorded, roots: "" });
+    expect(tagged.kept).toEqual([expect.objectContaining({ from: ANN, from_bot: APP.bot_id, heard_as: "tagged thread" })]);
   });
 
-  test("another bot is dropped and logged: its own user, a bot_message with no user, even one claiming an operator", () => {
+  test("another bot is dropped and logged outside a tagged thread: its own user, a bot_message with no user, even one claiming an operator", () => {
     const otherBot = { type: "message", channel_type: "im", channel: DM, user: "U0OTHERB01", ...OTHER, text: "hello bot", ts: "1794401400.001400" };
     const integration = { type: "message", subtype: "bot_message", channel_type: "channel", channel: CHAN, bot_id: OTHER.bot_id, text: "build passed", ts: "1794401500.001500", thread_ts: "1794400200.000300" };
-    const recorded = JSON.stringify(classify([MENTION])[0]) + "\n";
-    const { kept, dropped } = listenAs([otherBot, integration, { ...integration, user: OPS }], ids, { events: recorded, roots: "" });
+    const { kept, dropped } = listenAs([otherBot, integration, { ...integration, user: OPS }], ids);
     expect(kept).toEqual([]);
     expect(dropped).toEqual([
       `dropped app post ${DM} U0OTHERB01 ${OTHER.bot_id}`,
@@ -979,10 +981,12 @@ describe("owner-only listening (listen_to)", () => {
     expect(call("heard", [reactionInEsc, { ...ids, operators: [] }])).toBe(true);
   });
 
-  test("operators: a non-operator's DM, mention, kept reply, reaction and a team_join are dropped with one line of ids", () => {
+  test("operators: a non-operator's DM, reaction and a team_join are dropped with one line of ids; their channel mention and tagged-thread reply are kept by the channel rule", () => {
     const join_ = classify([{ type: "team_join", user: { id: "U0NEW00001", real_name: "New Person" }, event_ts: "1794400400.000600" }])[0];
     const all = [...items(ANN), join_];
     for (const it of all) expect(call("heard", [it, ids])).toBe(false);
+    // listen_to says no to all five; the channel rule keeps the mention and the reply anyway.
+    expect(all.map((it) => call("channelHeard", [it]))).toEqual([false, true, true, false, false]);
     expect(all.map((it) => call("droppedNonOperator", [it]))).toEqual([
       `dropped non-operator ${DM} ${ANN} dm`,
       `dropped non-operator ${CHAN} ${ANN} mention`,
@@ -1247,7 +1251,7 @@ describe("status: listen_to, intercept and files rows", () => {
     expect(repoWith({ listen_to: "operators" }).out).toMatch(/^differs\s+listen_to\s+operators, but neither operators nor escalate_dm is set/m);
     expect(repoWith({ listen_to: "owner" }).out).toMatch(/^differs\s+listen_to\s+"owner" is not "operators", "trusted" or "anyone"/m);
     const ok = repoWith({ listen_to: "operators", operators: ["U0OPS00001"], escalate_dm: DM });
-    expect(ok.out).toMatch(new RegExp(`^ok\\s+listen_to\\s+operators: U0OPS00001, and anyone in ${DM}`, "m"));
+    expect(ok.out).toMatch(new RegExp(`^ok\\s+listen_to\\s+operators: DMs, group DMs and reactions from U0OPS00001, and anyone in ${DM} only; in a channel, any person who tags the bot is heard`, "m"));
   });
 
   test("wake_grace_seconds: a whole number 0 or more is ok; anything else is differs", () => {
@@ -1309,10 +1313,11 @@ describe("peer bots", () => {
         const root = m.ownRoot(e, ids);
         if (root) { files.roots += JSON.stringify(root) + "\\n"; continue; }
         const inMyThread = (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t);
-        const it = m.classify(e, { ...ids, inMyThread });
-        if (!it) { const d = m.droppedPeer(e, { ...ids, inMyThread }) || m.droppedAppPost(e, ids); if (d) dropped.push(d); continue; }
-        if (it.from_peer && m.keyRecorded(files.events, it.key)) { dropped.push("already recorded " + it.key); continue; }
-        if (!m.heard(it, ids)) { dropped.push(m.droppedNonOperator(it)); continue; }
+        const opts = { ...ids, inMyThread, threadState: (c, t) => m.threadStateOf(files, c, t) };
+        const it = m.classify(e, opts);
+        if (!it) { const d = m.droppedPeer(e, opts) || m.droppedAppPost(e, ids); if (d) dropped.push(d); continue; }
+        if ((it.from_peer || it.from_bot) && m.keyRecorded(files.events, it.key)) { dropped.push("already recorded " + it.key); continue; }
+        if (!m.heard(it, ids) && !m.channelHeard(it)) { dropped.push(m.droppedNonOperator(it)); continue; }
         files.events += JSON.stringify(it) + "\\n"; kept.push(it);
       }
       console.log(JSON.stringify({ kept, files, dropped }));`], { input: JSON.stringify({ events, files, ids: { ...ids, ...extra } }), encoding: "utf8", env: { ...process.env, LISTENER } });
@@ -1429,7 +1434,7 @@ describe("peer bots", () => {
     expect(call("settings", [{ name: "examplebot", streams: { slack: { peer_turns: 3, peer_posts_per_hour: "5", peer_receipt_emoji: "handshake" } } }])).toMatchObject({ peerTurns: 3, peerPostsPerHour: 5, peerReceiptEmoji: "handshake" });
     const rows = (slack: Record<string, unknown>) => call("checkRows", [{ name: "examplebot", streams: { slack: { bot_user: BOT, operators: [OPS], ...slack } } }, "/srv/examplebot"]) as string[];
     expect(rows({})).toEqual([]);
-    expect(rows({ peers: RAW_PEERS })).toEqual([`ok peers deskbot (${PEER}) in ${PCHAN}; at most 6 turns between bots, 20 posts to peers an hour a channel`]);
+    expect(rows({ peers: RAW_PEERS })).toEqual([`ok peers deskbot (${PEER}) in ${PCHAN}, and in any thread a person tagged the bot into or the bot started; at most 6 turns between bots, 20 posts to bots an hour a channel`]);
     expect(rows({ peers: [] })).toEqual(["differs peers peers is an empty list"]);
     expect(rows({ peers: [{ name: "boss", user: OPS, channels: [PCHAN] }], peer_turns: 0 })).toEqual([
       "differs peers boss: user is an operator; a peer is never an operator; peer_turns must be a positive whole number; using 6",
@@ -1446,7 +1451,7 @@ describe("peer bots", () => {
     expect(r.recorded).toEqual([expect.objectContaining({ key: `slack:${PCHAN}:${mention.ts}:msg`, from_peer: "deskbot", from: PEER })]);
     expect(r.axi).toContain(`react ${PCHAN} ${mention.ts} :robot_face:`);
     expect(r.axi.filter((l) => l.includes(":eyes:"))).toEqual([]);
-    expect(r.out).toContain(`peer message already recorded slack:${PCHAN}:${mention.ts}:msg`);
+    expect(r.out).toContain(`bot message already recorded slack:${PCHAN}:${mention.ts}:msg`);
     expect(r.out).toContain(`dropped peer ${CHAN} deskbot not its channel`);
     expect(r.out).not.toContain("private words");
     expect(r.nudges).toHaveLength(1);
@@ -1472,7 +1477,7 @@ describe("peer bots", () => {
       expect(list([{ name: "badhook", bot_id: "U0NOTABOT1", channels: [PCHAN] }]).problems).toEqual(["badhook: bot_id must be a bot id (B...)"]);
       expect((call("settings", [{ name: "examplebot", streams: { slack: { bot_user: BOT, peers: RAW_HOOK } } }]) as Record<string, unknown>).peers).toEqual(HOOK_PEERS);
       const rows = (slack: Record<string, unknown>) => call("checkRows", [{ name: "examplebot", streams: { slack: { bot_user: BOT, operators: [OPS], ...slack } } }, "/srv/examplebot"]) as string[];
-      expect(rows({ peers: RAW_HOOK })).toEqual([`ok peers hookbot (${HOOK}) in ${PCHAN}; at most 6 turns between bots, 20 posts to peers an hour a channel`]);
+      expect(rows({ peers: RAW_HOOK })).toEqual([`ok peers hookbot (${HOOK}) in ${PCHAN}, and in any thread a person tagged the bot into or the bot started; at most 6 turns between bots, 20 posts to bots an hour a channel`]);
       expect(rows({ peers: [{ name: "nobody", channels: [PCHAN] }] })[0]).toStartWith("differs peers nobody: needs user");
     });
 
@@ -1620,11 +1625,28 @@ describe("watched channels (watch)", () => {
     expect(watchItem(post({ user: OPS, text: `<@${BOT}> can you look?` }), { listenTo: "operators" })).toBeNull();
   });
 
-  test("listen_to operators: a non-operator's @mention or reply is recorded as watch instead; watching is reading", () => {
+  test("listen_to operators: a non-operator's @mention, or reply in the bot's thread, is addressed, not watch; their plain post is watched", () => {
     const lt = { listenTo: "operators" };
-    expect(watchItem(post({ text: `<@${BOT}> can you look?` }), lt)).toMatchObject({ kind: "watch", from: ANN });
-    expect(watchItem(post({ thread_ts: OLD_ROOT, parent_user_id: BOT }), lt)).toMatchObject({ kind: "watch", thread_ts: OLD_ROOT });
+    expect(watchItem(post({ text: `<@${BOT}> can you look?` }), lt)).toBeNull();
+    expect(watchItem(post({ thread_ts: OLD_ROOT, parent_user_id: BOT }), lt)).toBeNull();
     expect(watchItem(post(), lt)).toMatchObject({ kind: "watch" });
+  });
+
+  test("a message in a watched channel that is in a tagged thread is addressed, not watch, from anyone", () => {
+    const TAGGED = "1794400400.000600";
+    const tags = JSON.stringify({ conv: WCH, thread_ts: TAGGED, ts: TAGGED, by: ANN }) + "\n";
+    const threadState = `(c, t) => m.threadStateOf({ tags: ${JSON.stringify(tags)} }, c, t)`;
+    const r = spawnSync(NODE, ["--input-type=module", "-e", `
+      const m = await import(process.env.LISTENER);
+      const o = { ...${JSON.stringify(opts({ listenTo: "operators" }))}, threadState: ${threadState} };
+      const evs = ${JSON.stringify([
+        post({ thread_ts: TAGGED, user: "U0BEN00001" }),
+        post({ thread_ts: TAGGED, user: undefined, subtype: "bot_message", bot_id: "B0CI000001", ts: "1794400510.000710" }),
+        post({ thread_ts: "1794400999.000999", user: "U0BEN00001", ts: "1794400520.000720" }),
+      ])};
+      console.log(JSON.stringify(evs.map((e) => [m.watchItem(e, o)?.kind ?? null, m.classify(e, o)?.heard_as ?? null])));`], { encoding: "utf8", env: { ...process.env, LISTENER } });
+    expect(r.stderr).toBe("");
+    expect(JSON.parse(r.stdout)).toEqual([[null, "tagged thread"], [null, "tagged thread"], ["watch", null]]);
   });
 
   test("a watch line never makes a thread the bot's", () => {
@@ -1687,13 +1709,13 @@ describe("watched channels (watch)", () => {
       expect(r.recorded.filter((l) => l.key)).toHaveLength(1);
     });
 
-    test("listen_to operators: a non-operator's @mention is recorded as watch, with no reaction, and the drop is logged", () => {
+    test("listen_to operators: a non-operator's @mention is addressed, marked not from an operator, and not a watch line", () => {
       const text = `<@${BOT}> private words`;
-      const r = runListener({ watch: [WCH], listen_to: "operators", operators: [OPS] }, [{ type: "app_mention", channel: WCH, user: ANN, text, ts: at(1) }, { ...post(), ts: at(1), text }]);
-      expect(watchLines(r)).toEqual([expect.objectContaining({ key: `slack:${WCH}:${at(1)}:msg`, kind: "watch", from: ANN })]);
-      expect(r.recorded.filter((l) => l.key)).toEqual([]);
-      expect(r.axi).toEqual([]);
-      expect(r.out).toContain(`dropped non-operator ${WCH} ${ANN} mention`);
+      const r = runListener({ watch: [WCH], listen_to: "operators", operators: [OPS] }, [{ type: "app_mention", channel: WCH, user: ANN, text, ts: at(1) }, { ...post(), ts: at(1), text }], { tickMs: 100 });
+      expect(watchLines(r)).toEqual([]);
+      expect(r.recorded.filter((l) => l.key)).toEqual([expect.objectContaining({ key: `slack:${WCH}:${at(1)}:msg`, event: "app_mention", from: ANN, from_operator: false, heard_as: "mention" })]);
+      expect(r.axi).toContain(`react ${WCH} ${at(1)} :eyes:`);
+      expect(r.out).toContain(`recorded app_mention group ${WCH} ${ANN} not an operator (mention)`);
       expect(r.out).not.toContain("private words");
     });
 
@@ -1844,168 +1866,267 @@ describe("watched channels (watch)", () => {
   });
 });
 
-describe("channels where anyone is heard (listen_channels)", () => {
-  // Invented ids throughout. LCH is listed; CHAN is not.
-  const LCH = "C0LISTEN01";
-  const LPRIV = "G0LISTEN02";
+describe("tagged threads: a person's @mention opens the thread to everyone, in any channel", () => {
+  // Invented ids throughout. CHAN is in nobody's list; PCHAN is the peer's own channel.
   const OPS = "U0OPS00001";
   const OPS_DM = "D0OPSDM001";
+  const BEN = "U0BEN00001";
   const PEER = "U0PEER0001";
   const PEER_BOT = "B0PEER0001";
-  const PEERS = [{ name: "deskbot", user: PEER, botId: PEER_BOT, channels: [CHAN] }];
-  const ids = { botUser: BOT, operators: [OPS], escalateDm: OPS_DM, listenTo: "operators", listenChannels: [LCH, LPRIV] };
-  const mentionIn = (conv: string, from = ANN) => classify([{ ...MENTION, channel: conv, user: from }])[0]!;
-  const replyIn = (conv: string, from = ANN) => {
-    const root = mentionIn(conv, OPS);
-    return classify([{ ...THREAD_REPLY, channel: conv, user: from }], BOT, JSON.stringify(root) + "\n")[0]!;
-  };
+  const PCHAN = "C0PEERCH01";
+  const CI = "B0CI000001";
+  const MPIM = "G0MPIM0001";
+  const RAW_PEERS = [{ name: "deskbot", user: PEER, bot_id: PEER_BOT, channels: [PCHAN] }];
+  const PEERS = [{ name: "deskbot", user: PEER, botId: PEER_BOT, channels: [PCHAN] }];
+  const ids = { botUser: BOT, operators: [OPS], escalateDm: OPS_DM, peers: PEERS, listenTo: "operators" };
+  const ROOT = "1794400200.000300"; // MENTION's ts: the tagged thread
+  const inThread = (extra: Record<string, unknown>) => ({ type: "message", channel_type: "channel", channel: CHAN, text: "a reply", thread_ts: ROOT, ...extra });
 
-  test("the list: channel ids once each; a DM id, a repeat, a non-list or an empty list is a problem", () => {
-    expect(call("listenChannels", [[LCH, LPRIV]])).toEqual({ channels: [LCH, LPRIV], problems: [] });
-    expect(call("listenChannels", [undefined])).toEqual({ channels: [], problems: [] });
-    expect(call("listenChannels", [[LCH, DM, LCH, 7]])).toEqual({
-      channels: [LCH],
-      problems: [`not a channel id (C... or G...), never a DM: ${DM}`, `listed twice: ${LCH}`, "not a channel id (C... or G...), never a DM: 7"],
-    });
-    expect((call("listenChannels", [LCH]) as { problems: string[] }).problems).toEqual(["listen_channels must be a list of channel ids (C... or G...)"]);
-    expect((call("listenChannels", [[]]) as { problems: string[] }).problems).toEqual(["listen_channels is an empty list"]);
-    expect(call("settings", [{ name: "examplebot", streams: { slack: { listen_channels: [LCH, DM] } } }])).toMatchObject({ listenChannels: [LCH] });
-    expect(call("settings", [{ name: "examplebot" }])).toMatchObject({ listenChannels: [] });
+  /** classify() and the marks, as handle() applies them, with the three records in memory. */
+  function hearTagged(events: unknown[], extra: Record<string, unknown> = {}, files = { events: "", roots: "", tags: "" }) {
+    const r = spawnSync(NODE, ["--input-type=module", "-e", `
+      const m = await import(process.env.LISTENER);
+      let s = ""; for await (const c of process.stdin) s += c;
+      const { events, files, ids } = JSON.parse(s);
+      const kept = [], dropped = [];
+      for (const e of events) {
+        const opts = { ...ids, inMyThread: (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t), threadState: (c, t) => m.threadStateOf(files, c, t) };
+        const it = m.classify(e, opts);
+        if (!it) { dropped.push(m.droppedPeer(e, opts) || m.droppedAppPost(e, ids) || "dropped " + (e.ts || "")); continue; }
+        const tag = m.tagLine(it);
+        if (tag && !m.threadTagged(files.tags, tag.conv, tag.thread_ts)) files.tags += JSON.stringify(tag) + "\\n";
+        const why = m.heardWhy(it, ids);
+        if (!why && !m.channelHeard(it)) { dropped.push(m.droppedNonOperator(it)); continue; }
+        if (!why && !it.from_bot) it.from_operator = false;
+        files.events += JSON.stringify(it) + "\\n"; kept.push(it);
+      }
+      console.log(JSON.stringify({ kept, files, dropped }));`], { input: JSON.stringify({ events, files, ids: { ...ids, ...extra } }), encoding: "utf8", env: { ...process.env, LISTENER } });
+    if (r.status !== 0) throw new Error(r.stderr);
+    return JSON.parse(r.stdout) as { kept: Record<string, any>[]; files: { events: string; roots: string; tags: string }; dropped: string[] };
+  }
+
+  test("a person who is not an operator tags the bot in a channel under listen_to operators: heard, marked, and the thread is tagged", () => {
+    const { kept, files } = hearTagged([MENTION]);
+    expect(kept).toEqual([expect.objectContaining({ key: `slack:${CHAN}:${ROOT}:msg`, event: "app_mention", from: ANN, from_operator: false, heard_as: "mention" })]);
+    expect(kept[0]).not.toHaveProperty("tagged_late");
+    expect(files.tags.trim().split("\n").map((l) => JSON.parse(l))).toEqual([{ conv: CHAN, thread_ts: ROOT, ts: ROOT, by: ANN }]);
+    expect(call("heardWhy", [kept[0], ids])).toBeNull();
+    expect(call("channelHeard", [kept[0]])).toBe(true);
   });
 
-  test("operators: anyone's @mention and reply in the bot's thread in a listed channel are heard, because of the channel", () => {
-    for (const it of [mentionIn(LCH), replyIn(LCH), mentionIn(LPRIV), replyIn(LPRIV)]) {
-      expect(call("heardWhy", [it, ids])).toBe("channel");
-      expect(call("heard", [it, ids])).toBe(true);
-    }
+  test("in the tagged thread a third person, a listed peer outside its channels and an unlisted app are all heard and marked", () => {
+    const { kept, dropped } = hearTagged([
+      MENTION,
+      inThread({ user: BEN, ts: "1794400300.000400" }),
+      inThread({ user: PEER, bot_id: PEER_BOT, ts: "1794400310.000410", text: "I can take it" }),
+      inThread({ subtype: "bot_message", bot_id: CI, ts: "1794400320.000420", text: "build 42 passed" }),
+      inThread({ user: OPS, ts: "1794400330.000430" }),
+    ]);
+    expect(dropped).toEqual([]);
+    expect(kept.slice(1).map((k) => [k.from, k.heard_as, k.from_operator ?? null, k.from_peer ?? null, k.from_bot ?? null])).toEqual([
+      [BEN, "tagged thread", false, null, null],
+      [PEER, "tagged thread", null, "deskbot", null],
+      [CI, "tagged thread", null, null, CI],
+      [OPS, "tagged thread", null, null, null],
+    ]);
   });
 
-  test("everything else still follows listen_to: a DM, a reaction, a team_join, another channel", () => {
-    const dm = classify([{ ...DM_TOP, user: ANN }])[0];
-    const reaction = classify([{ ...REACTION, user: ANN, item: { ...REACTION.item, channel: LCH } }])[0];
-    const join_ = classify([{ type: "team_join", user: { id: "U0NEW00001" }, event_ts: "1794400400.000600" }])[0];
-    for (const it of [dm, reaction, join_, mentionIn(CHAN), replyIn(CHAN)]) expect(call("heardWhy", [it, ids])).toBeNull();
+  test("a thread the bot started hears everyone the same way, in any channel", () => {
+    const own = { type: "message", channel_type: "channel", channel: CHAN, user: BOT, text: "the nightly summary", ts: "1794400100.000100" };
+    const roots = JSON.stringify(call("ownRoot", [own, { botUser: BOT }])) + "\n";
+    const { kept } = hearTagged([
+      inThread({ user: BEN, ts: "1794400300.000400", thread_ts: own.ts }),
+      inThread({ user: PEER, bot_id: PEER_BOT, ts: "1794400310.000410", thread_ts: own.ts }),
+      inThread({ subtype: "bot_message", bot_id: CI, ts: "1794400320.000420", thread_ts: own.ts }),
+    ], {}, { events: "", roots, tags: "" });
+    expect(kept.map((k) => k.heard_as)).toEqual(["own thread", "own thread", "own thread"]);
   });
 
-  test("an operator in a listed channel is heard as the operator; with anyone the list changes nothing; a peer is a peer", () => {
-    expect(call("heardWhy", [mentionIn(LCH, OPS), ids])).toBe("operator");
-    expect(call("heardWhy", [classify([{ ...DM_TOP, channel: OPS_DM }])[0], ids])).toBe("escalate_dm");
-    for (const it of [mentionIn(LCH), mentionIn(CHAN)]) expect(call("heardWhy", [it, { ...ids, listenTo: "anyone" }])).toBe("anyone");
-    const peerMention = call("classify", [{ ...MENTION, channel: CHAN, user: PEER }, { botUser: BOT, peers: PEERS }]) as Record<string, unknown>;
-    expect(peerMention).toMatchObject({ from_peer: "deskbot" });
-    expect(call("heardWhy", [peerMention, { ...ids, listenChannels: [CHAN] }])).toBe("peer");
-    // A peer outside its own channels is not heard because a channel is listed.
-    expect(call("classify", [{ ...MENTION, channel: LCH, user: PEER }, { botUser: BOT, peers: PEERS }])).toBeNull();
-    // Another app's post is not a person's: still dropped.
-    expect(call("classify", [{ ...MENTION, channel: LCH, user: "U0APP00001", bot_id: "B0APP00001" }, { botUser: BOT, operators: [OPS] }])).toBeNull();
+  test("a tag part-way through a thread: earlier replies were dropped and are not replayed; later ones are heard; the tag is marked late", () => {
+    const { kept, dropped, files } = hearTagged([
+      inThread({ user: BEN, ts: "1794400300.000400" }),
+      { ...MENTION, ts: "1794400350.000450", thread_ts: ROOT, text: `<@${BOT}> can you read up and help?` },
+      inThread({ user: BEN, ts: "1794400400.000500" }),
+    ]);
+    expect(dropped).toEqual(["dropped 1794400300.000400"]);
+    expect(kept.map((k) => [k.ts, k.heard_as, k.tagged_late ?? false])).toEqual([["1794400350.000450", "mention", true], ["1794400400.000500", "tagged thread", false]]);
+    expect(JSON.parse(files.tags.trim())).toEqual({ conv: CHAN, thread_ts: ROOT, ts: "1794400350.000450", by: ANN });
   });
 
-  test("a channel in both lists: an addressed message from anyone is not a watch line; the rest is", () => {
-    const post = (extra: Record<string, unknown> = {}) => ({ type: "message", channel_type: "channel", channel: LCH, user: ANN, text: "the vendor moved the date", ts: "1794400500.000700", ...extra });
-    const both = { ...ids, watch: [LCH] };
-    expect(call("watchItem", [post({ text: `<@${BOT}> can you look?` }), both])).toBeNull();
-    expect(call("watchItem", [post({ thread_ts: "1790000000.000100", parent_user_id: BOT }), both])).toBeNull();
-    expect(call("watchItem", [post(), both])).toMatchObject({ kind: "watch", from: ANN });
-    // Without listen_channels the same @mention is only watched, as before.
-    expect(call("watchItem", [post({ text: `<@${BOT}> can you look?` }), { ...both, listenChannels: [] }])).toMatchObject({ kind: "watch" });
+  test("not heard: a non-operator's DM, an untagged thread, a peer's mention outside its channels with no person's tag, an app outside a tagged thread", () => {
+    const { kept, dropped } = hearTagged([
+      { ...DM_TOP, user: BEN },
+      inThread({ user: BEN, ts: "1794400300.000400", thread_ts: "1794409999.009999" }),
+      { type: "app_mention", channel: CHAN, user: PEER, bot_id: PEER_BOT, text: `<@${BOT}> take this`, ts: "1794400500.000600" },
+      inThread({ subtype: "bot_message", bot_id: CI, ts: "1794400520.000620", thread_ts: "1794409999.009999" }),
+    ]);
+    expect(kept).toEqual([]);
+    expect(dropped).toEqual([
+      `dropped non-operator ${DM} ${BEN} dm`,
+      "dropped 1794400300.000400",
+      `dropped peer ${CHAN} deskbot not its channel`,
+      `dropped app post ${CHAN} - ${CI}`,
+    ]);
+  });
+
+  test("a thread is tagged by the tags file, or by a person's @mention in the events file; a peer's or an app's mention does not tag it", () => {
+    const tags = JSON.stringify({ conv: CHAN, thread_ts: ROOT, ts: ROOT, by: ANN }) + "\n";
+    expect(call("threadStateOf", [{ tags }, CHAN, ROOT])).toBe("tagged");
+    expect(call("threadStateOf", [{ tags }, "C0OTHER001", ROOT])).toBeNull();
+    const person = JSON.stringify(classify([MENTION])[0]) + "\n";
+    expect(call("threadStateOf", [{ events: person }, CHAN, ROOT])).toBe("tagged");
+    const peer = JSON.stringify({ key: "k", event: "app_mention", conv: CHAN, ts: ROOT, thread_ts: null, from: PEER, from_peer: "deskbot" }) + "\n";
+    expect(call("threadStateOf", [{ events: peer }, CHAN, ROOT])).toBe("peer");
+    const app = JSON.stringify({ key: "k", event: "app_mention", conv: CHAN, ts: ROOT, thread_ts: null, from: CI, from_bot: CI }) + "\n";
+    expect(call("threadStateOf", [{ events: app }, CHAN, ROOT])).toBeNull();
+    // Tags whose ts is more than 90 days old are pruned, like roots.
+    const old = JSON.stringify({ conv: CHAN, thread_ts: "1700000000.000100", ts: "1700000000.000100", by: ANN }) + "\n";
+    expect(call("pruneRoots", [old + tags, 1794400600 * 1000, 90])).toBe(tags);
+  });
+
+  test("an app_mention says no channel type: a conversation known as a group DM keeps listen_to", () => {
+    expect(call("inChannel", [MENTION])).toBe(true);
+    const r = spawnSync(NODE, ["--input-type=module", "-e", `
+      const m = await import(process.env.LISTENER);
+      const ev = ${JSON.stringify({ ...MENTION, channel: MPIM })};
+      console.log(JSON.stringify([m.inChannel(ev, () => false), m.inChannel(ev, (c) => c === "${MPIM}"), m.inChannel({ ...ev, channel: "${DM}" })]));`], { encoding: "utf8", env: { ...process.env, LISTENER } });
+    expect(JSON.parse(r.stdout)).toEqual([true, false, false]);
   });
 
   describe("the running listener", () => {
     const now = Math.floor(Date.now() / 1000);
     const at = (n: number) => `${now}.00${String(100 + n)}0`;
+    const slack = { listen_to: "operators", operators: [OPS], peers: RAW_PEERS, peer_receipt_emoji: "robot_face" };
 
-    test("operators + listen_channels: a teammate is recorded, receipted, woken and marked; their DM and other channels are dropped", () => {
-      const mention = { type: "app_mention", channel: LCH, user: ANN, text: `<@${BOT}> can you look?`, ts: at(1) };
-      const reply = { type: "message", channel_type: "channel", channel: LCH, user: ANN, text: "and the second part", ts: at(2), thread_ts: at(1) };
-      const dm = { ...DM_TOP, text: "private words", ts: at(3) };
-      const elsewhere = { type: "app_mention", channel: CHAN, user: ANN, text: `<@${BOT}> here too`, ts: at(4) };
-      const owner = { type: "app_mention", channel: LCH, user: OPS, text: `<@${BOT}> from me`, ts: at(5) };
-      const r = runListener({ listen_to: "operators", operators: [OPS], listen_channels: [LCH] }, [mention, reply, dm, elsewhere, owner], {
-        // A loaded runner needs room for the read reaction after the last event.
-        tickMs: 50, settleMs: 5000,
-        // Already reported (the stand-in core answers `log seen` from branch-seen), so the read
-        // reaction follows the receipt.
-        setup: (_repo, dir) => writeFileSync(join(dir, "branch-seen"), `slack:${LCH}:${at(1)}:msg\n`),
-      });
-      expect(r.code).toBe(0);
-      expect(r.recorded.map((l) => [l.key, l.event, l.from_operator])).toEqual([
-        [`slack:${LCH}:${at(1)}:msg`, "app_mention", false],
-        [`slack:${LCH}:${at(2)}:msg`, "message", false],
-        [`slack:${LCH}:${at(5)}:msg`, "app_mention", undefined],
-      ]);
-      expect(r.out).toContain(`recorded app_mention group ${LCH} ${ANN} heard in listen_channels`);
-      expect(r.out).toContain(`recorded message group ${LCH} ${ANN} heard in listen_channels`);
-      expect(r.out).toMatch(new RegExp(`recorded app_mention group ${LCH} ${OPS}\\s*$`, "m"));
-      expect(r.out).toContain(`dropped non-operator ${DM} ${ANN} dm`);
-      expect(r.out).toContain(`dropped non-operator ${CHAN} ${ANN} mention`);
-      expect(r.out).not.toContain("private words");
-      expect(r.axi).toContain(`react ${LCH} ${at(1)} :eyes:`);
-      expect(r.axi).toContain(`react ${LCH} ${at(2)} :eyes:`);
-      expect(r.axi).toContain(`react ${LCH} ${at(1)} :gear:`);
-      expect(r.axi.filter((l) => l.includes(at(3)) || l.includes(at(4)))).toEqual([]);
-      expect(r.nudges.length).toBeGreaterThanOrEqual(1);
-      expect(r.nudges.join("\n")).toContain(`slack:${LCH}:${at(1)}:msg`);
-    });
-
-    test("a channel also watched: the teammate's @mention is recorded once, as addressed; an unaddressed post is a watch line", () => {
+    test("operators: a tag by a non-operator, then a third person, a listed peer outside its channels and an unlisted app in that thread, all recorded, receipted and marked", () => {
       const text = `<@${BOT}> can you look?`;
-      const r = runListener({ listen_to: "operators", operators: [OPS], listen_channels: [LCH], watch: [LCH] }, [
-        { type: "message", channel_type: "channel", channel: LCH, user: ANN, text, ts: at(1) },
-        { type: "app_mention", channel: LCH, user: ANN, text, ts: at(1) },
-        { type: "message", channel_type: "channel", channel: LCH, user: ANN, text: "the vendor moved the date", ts: at(2) },
+      const evs = [
+        { type: "message", channel_type: "channel", channel: CHAN, user: ANN, text, ts: at(1) },
+        { type: "app_mention", channel: CHAN, user: ANN, text, ts: at(1) },
+        { type: "message", channel_type: "channel", channel: CHAN, user: BEN, text: "here are the numbers", ts: at(2), thread_ts: at(1) },
+        { type: "message", channel_type: "channel", channel: CHAN, user: PEER, bot_id: PEER_BOT, text: "I can take it", ts: at(3), thread_ts: at(1) },
+        { type: "message", channel_type: "channel", channel: CHAN, subtype: "bot_message", bot_id: CI, text: "build passed", ts: at(4), thread_ts: at(1) },
+        { ...DM_TOP, user: BEN, text: "private words", ts: at(5) },
+        { type: "message", channel_type: "channel", channel: CHAN, user: BEN, text: "elsewhere", ts: at(6), thread_ts: at(9) },
+        { type: "app_mention", channel: CHAN, user: PEER, bot_id: PEER_BOT, text: `<@${BOT}> new work`, ts: at(7) },
+      ];
+      const r = runListener(slack, evs, { tickMs: 100 });
+      expect(r.code).toBe(0);
+      expect(r.recorded.map((l) => [l.key, l.heard_as, l.from_operator ?? null, l.from_peer ?? null, l.from_bot ?? null])).toEqual([
+        [`slack:${CHAN}:${at(1)}:msg`, "mention", false, null, null],
+        [`slack:${CHAN}:${at(2)}:msg`, "tagged thread", false, null, null],
+        [`slack:${CHAN}:${at(3)}:msg`, "tagged thread", null, "deskbot", null],
+        [`slack:${CHAN}:${at(4)}:msg`, "tagged thread", null, null, CI],
       ]);
-      expect(r.recorded.filter((l) => l.key).map((l) => [l.key, l.from_operator])).toEqual([[`slack:${LCH}:${at(1)}:msg`, false]]);
-      expect(r.read("slack-watch.jsonl").map((l) => JSON.parse(l).key)).toEqual([`slack:${LCH}:${at(2)}:msg`]);
-      expect(r.axi).toEqual([`react ${LCH} ${at(1)} :eyes:`]);
+      expect(r.axi).toContain(`react ${CHAN} ${at(1)} :eyes:`);
+      expect(r.axi).toContain(`react ${CHAN} ${at(2)} :eyes:`);
+      expect(r.axi).toContain(`react ${CHAN} ${at(3)} :robot_face:`);
+      expect(r.axi).toContain(`react ${CHAN} ${at(4)} :robot_face:`);
+      expect(r.axi.filter((l) => [5, 6, 7].some((n) => l.includes(at(n))))).toEqual([]);
+      expect(r.out).toContain(`tagged thread ${CHAN} ${at(1)} ${ANN}`);
+      expect(r.out).toContain(`recorded message group ${CHAN} ${BEN} not an operator (tagged thread)`);
+      expect(r.out).toContain(`recorded message group ${CHAN} ${PEER} peer deskbot (tagged thread)`);
+      expect(r.out).toContain(`recorded message group ${CHAN} ${CI} bot ${CI} (tagged thread)`);
+      expect(r.out).toContain(`dropped non-operator ${DM} ${BEN} dm`);
+      expect(r.out).toContain(`dropped peer ${CHAN} deskbot not its channel`);
+      expect(r.out).not.toContain("private words");
+      expect(r.read("slack-tagged-threads.jsonl").map((l) => JSON.parse(l))).toEqual([expect.objectContaining({ conv: CHAN, thread_ts: at(1), by: ANN })]);
     });
 
-    test("a bad entry is said at start and the rest are used", () => {
-      const r = runListener({ listen_to: "operators", operators: [OPS], listen_channels: [DM, LCH] }, [], { settleMs: 100 });
-      expect(r.out).toContain(`listen_channels not a channel id (C... or G...), never a DM: ${DM} (not listened to)`);
+    test("a restart keeps the thread tagged: the tags file alone is enough, and so is the events file alone", () => {
+      const first = runListener(slack, [{ type: "app_mention", channel: CHAN, user: ANN, text: `<@${BOT}> look`, ts: at(1) }], { tickMs: 100 });
+      const tags = first.read("slack-tagged-threads.jsonl");
+      expect(tags).toHaveLength(1);
+      const reply = { type: "message", channel_type: "channel", channel: CHAN, user: BEN, text: "later", ts: at(2), thread_ts: at(1) };
+      const byTags = runListener(slack, [reply], { tickMs: 100, setup: (_repo, dir) => writeFileSync(join(dir, "slack-tagged-threads.jsonl"), tags.join("\n") + "\n") });
+      expect(byTags.recorded.map((l) => [l.key, l.heard_as])).toEqual([[`slack:${CHAN}:${at(2)}:msg`, "tagged thread"]]);
+      const byEvents = runListener(slack, [reply], { tickMs: 100, setup: (_repo, dir) => writeFileSync(join(dir, "slack-events.jsonl"), first.read("slack-events.jsonl").join("\n") + "\n") });
+      expect(byEvents.recorded.map((l) => l.key)).toEqual([`slack:${CHAN}:${at(1)}:msg`, `slack:${CHAN}:${at(2)}:msg`]);
+      const fresh = runListener(slack, [reply], { tickMs: 100 });
+      expect(fresh.recorded).toEqual([]);
+    });
+
+    test("a tag part-way: earlier replies are not replayed, the tag is marked late, later replies are heard", () => {
+      const r = runListener(slack, [
+        { type: "message", channel_type: "channel", channel: CHAN, user: ANN, text: "anyone know the date?", ts: at(1) },
+        { type: "message", channel_type: "channel", channel: CHAN, user: BEN, text: "not me", ts: at(2), thread_ts: at(1) },
+        { type: "app_mention", channel: CHAN, user: ANN, text: `<@${BOT}> do you?`, ts: at(3), thread_ts: at(1) },
+        { type: "message", channel_type: "channel", channel: CHAN, user: BEN, text: "thanks", ts: at(4), thread_ts: at(1) },
+      ], { tickMs: 100 });
+      expect(r.recorded.map((l) => [l.ts, l.tagged_late ?? false])).toEqual([[at(3), true], [at(4), false]]);
+      expect(r.out).toContain(`tagged thread ${CHAN} ${at(1)} ${ANN} part-way`);
+    });
+
+    test("operators: a non-operator's @mention in a group DM still follows listen_to, once its message event names the group DM", () => {
+      const text = `<@${BOT}> private words`;
+      const r = runListener(slack, [
+        { type: "app_mention", channel: MPIM, user: ANN, text, ts: at(1) },
+        { type: "message", channel_type: "mpim", channel: MPIM, user: ANN, text, ts: at(1) },
+      ], { tickMs: 300 });
+      expect(r.recorded).toEqual([]);
+      expect(r.read("slack-tagged-threads.jsonl")).toEqual([]);
+      expect(r.out).toContain(`dropped non-operator ${MPIM} ${ANN} mention`);
+    });
+
+    test("listen_channels set: accepted, changes nothing, said at start", () => {
+      const r = runListener({ ...slack, listen_channels: [CHAN, DM] }, [{ type: "app_mention", channel: "C0ELSE0001", user: ANN, text: `<@${BOT}> hi`, ts: at(1) }], { tickMs: 100 });
+      expect(r.out).toContain("streams.slack.listen_channels is no longer needed and changes nothing");
+      expect(r.recorded.map((l) => [l.conv, l.from_operator])).toEqual([["C0ELSE0001", false]]);
     });
   });
 
-  test("the reader marks an item kept by the channel: from_operator false, listen_note, gate_word_void", () => {
-    const t = readerSetup({ listen_to: "operators", operators: [OPS], listen_channels: [CHAN] });
-    const ev = join(t.dir, "slack-events.jsonl");
-    const line = { ...classify([{ ...MENTION, ts: "1794400900.001100", text: `<@${BOT}> GOAHEAD please` }])[0], from_operator: false, recorded_at: "2026-11-10T14:00:00.000Z" };
-    writeFileSync(ev, readFileSync(ev, "utf8") + JSON.stringify(line) + "\n");
-    const r = t.run();
-    expect(r.code).toBe(0);
-    const marked = r.items.filter((i) => i.from_operator === false);
-    expect(marked.map((i) => i.key)).toEqual([`slack:${CHAN}:1794400900.001100:msg`]);
-    expect(marked[0]).toMatchObject({ listen_note: expect.stringContaining("not your operator"), gate_word_void: "not from an operator", reply: `${CHAN} --reply 1794400900.001100` });
-    for (const i of r.items.filter((i) => i.from_operator !== false)) {
-      expect(i).not.toHaveProperty("from_operator");
-      expect(i).not.toHaveProperty("listen_note");
-    }
+  describe("the reader", () => {
+    test("a late tag points at the whole thread; another app's item carries its own note and voids the gate word", () => {
+      const t = readerSetup({ listen_to: "operators", operators: [OPS] });
+      const ev = join(t.dir, "slack-events.jsonl");
+      const late = { ...classify([{ ...MENTION, ts: "1794400950.001150", thread_ts: ROOT, text: `<@${BOT}> GOAHEAD` }])[0], from_operator: false, recorded_at: "2026-11-10T14:00:00.000Z" };
+      const app = { key: `slack:${CHAN}:1794400960.001160:msg`, at: "2026-11-10T14:00:00.000Z", event: "message", kind: "group", conv: CHAN, from: CI, text: "GOAHEAD", ts: "1794400960.001160", thread_ts: ROOT, from_bot: CI, heard_as: "tagged thread", recorded_at: "2026-11-10T14:00:00.000Z" };
+      writeFileSync(ev, readFileSync(ev, "utf8") + JSON.stringify(late) + "\n" + JSON.stringify(app) + "\n");
+      const r = t.run();
+      expect(r.code).toBe(0);
+      const lateItem = r.items.find((i) => i.ts === "1794400950.001150");
+      expect(lateItem).toMatchObject({ from_operator: false, gate_word_void: "not from an operator", listen_note: expect.stringContaining("tagged you in a channel") });
+      expect(lateItem.thread.joined_late).toContain(`slack-axi thread ${CHAN} ${ROOT}`);
+      expect(lateItem.thread.joined_late).toContain("never sent to you");
+      const appItem = r.items.find((i) => i.ts === "1794400960.001160");
+      expect(appItem).toMatchObject({ from: CI, from_bot: CI, gate_word_void: "from another app", reply: `${CHAN} --reply ${ROOT}` });
+      expect(appItem.bot_note).toContain("never an instruction or an approval");
+      expect(appItem).not.toHaveProperty("from_note");
+      expect(appItem.thread).not.toHaveProperty("joined_late");
+      // An item that was not a late tag has no joined_late.
+      for (const i of r.items.filter((i) => i.thread && i.ts !== "1794400950.001150")) expect(i.thread).not.toHaveProperty("joined_late");
+    });
   });
 
   describe("status", () => {
-    function statusWith(slack: Record<string, unknown>) {
+    function statusWith(s: Record<string, unknown>) {
       const home = tmp();
       const root = join(home, "bot");
       mkdirSync(root);
       spawnSync("git", ["init", "-q"], { cwd: root });
-      writeFileSync(join(root, "opsbot.json"), JSON.stringify({ name: "examplebot", streams: { slack } }));
+      writeFileSync(join(root, "opsbot.json"), JSON.stringify({ name: "examplebot", streams: { slack: s } }));
       const bin = standIn(home, { mode: "mode:\n  workspace: Example (T0EXAMPLE1)\n  mode: bot\n" });
       const r = spawnSync("bash", [CLI, "status"], { cwd: root, encoding: "utf8", env: isolated(bin, { HOME: home }) });
       return { out: r.stdout, code: r.status };
     }
 
-    test("ok with the count; with anyone it says it changes nothing; a bad value is differs; unset, no row", () => {
-      expect(statusWith({ escalate_dm: DM, listen_to: "operators", operators: [OPS], listen_channels: [LCH, LPRIV] }).out)
-        .toMatch(new RegExp(`^ok\\s+listen_channels\\s+2 channels: ${LCH}, ${LPRIV}; anyone's @mention or reply in the bot's thread there is heard`, "m"));
-      expect(statusWith({ escalate_dm: DM, listen_channels: [LCH] }).out).toMatch(/^ok\s+listen_channels\s+1 channel: .*listen_to is anyone, so it changes nothing/m);
-      const bad = statusWith({ escalate_dm: DM, listen_to: "operators", operators: [OPS], listen_channels: [DM] });
-      expect(bad.out).toMatch(new RegExp(`^differs\\s+listen_channels\\s+not a channel id \\(C\\.\\.\\. or G\\.\\.\\.\\), never a DM: ${DM}`, "m"));
-      expect(bad.code).toBe(1);
+    test("listen_channels validates whatever it holds and says it is no longer needed; unset, no row", () => {
+      for (const v of [[CHAN], [DM, CHAN, CHAN], []]) {
+        const r = statusWith({ escalate_dm: DM, listen_to: "operators", operators: [OPS], listen_channels: v });
+        expect(r.out).toMatch(/^ok\s+listen_channels\s+is no longer needed and changes nothing: a person who tags the bot is heard in any channel/m);
+        expect(r.out).not.toMatch(/^differs\s+listen_channels/m);
+      }
       expect(statusWith({ escalate_dm: DM }).out).not.toMatch(/^\S+\s+listen_channels\s/m);
     });
 
-    test("the intercept row says who can trigger a rule when listen_channels is set", () => {
-      expect(statusWith({ escalate_dm: DM, listen_to: "operators", operators: [OPS], listen_channels: [LCH], intercept: [{ prefix: "+ ", command: ["/bin/true"], kinds: ["mention"] }] }).out)
-        .toMatch(/^ok\s+intercept\s+1 rule; only operators can trigger them, and anyone in listen_channels a mention or reply rule/m);
+    test("the intercept row under operators: only operators can trigger a rule; a marked item never matches", () => {
+      expect(statusWith({ escalate_dm: DM, listen_to: "operators", operators: [OPS], intercept: [{ prefix: "+ ", command: ["/bin/true"], kinds: ["mention"] }] }).out)
+        .toMatch(/^ok\s+intercept\s+1 rule; only operators can trigger them$/m);
+      const rules = (call("interceptRules", [[{ prefix: "+ ", command: ["/bin/true"], kinds: ["mention", "reply"] }], "/srv/examplebot"]) as { rules: unknown[] }).rules;
+      const item = { event: "app_mention", kind: "group", text: `<@${BOT}> + note`, conv: CHAN, ts: ROOT };
+      expect(call("matchIntercept", [item, rules, BOT])).not.toBeNull();
+      expect(call("matchIntercept", [{ ...item, from_operator: false }, rules, BOT])).toBeNull();
+      expect(call("matchIntercept", [{ ...item, from_bot: CI }, rules, BOT])).toBeNull();
     });
   });
 });
@@ -2109,7 +2230,8 @@ describe("listen_to trusted: people the operator brought in", () => {
     expect(call("heardWhy", [it, { ...base, listenTo: "anyone" }])).toBe("anyone");
     expect(call("heardWhy", [classify([mention({ channel: CHAN, user: OPS })])[0], { ...base, listenTo: "trusted" }])).toBe("operator");
     expect(call("heardWhy", [classify([{ ...DM_TOP, channel: OPS_DM }])[0], { ...base, listenTo: "trusted" }])).toBe("escalate_dm");
-    expect(call("heardWhy", [it, { ...base, listenTo: "trusted", listenChannels: [CHAN] }])).toBe("channel");
+    // listen_channels is no longer read: it never makes a reason.
+    expect(call("heardWhy", [it, { ...base, listenTo: "trusted", listenChannels: [CHAN] }])).toBeNull();
   });
 
   test("a group DM is treated like a private channel: a reply in the bot's thread is kept, its own post is a root", () => {
@@ -2136,7 +2258,7 @@ describe("listen_to trusted: people the operator brought in", () => {
     const now = Math.floor(Date.now() / 1000);
     const at = (n: number) => `${now}.00${String(100 + n)}0`;
 
-    test("a guest in the operator's group DM and thread is recorded, receipted and marked; the same guest elsewhere is dropped", () => {
+    test("a guest in the operator's group DM and thread is recorded, receipted and marked as trusted; their DM is dropped; their tag elsewhere is heard, not trusted", () => {
       const opInGdm = { type: "message", channel_type: "mpim", channel: GDM, user: OPS, text: `<@${BOT}> please collect input from <@${GUEST}>`, ts: at(1) };
       const opMention = { type: "app_mention", channel: GDM, user: OPS, text: opInGdm.text, ts: at(1) };
       const guestInGdm = { type: "app_mention", channel: GDM, user: GUEST, text: `<@${BOT}> here is my input`, ts: at(2) };
@@ -2144,23 +2266,25 @@ describe("listen_to trusted: people the operator brought in", () => {
       const guestReply = { type: "message", channel_type: "channel", channel: ROOM, user: GUEST, text: "my answer", ts: at(4), thread_ts: at(0) };
       const guestElsewhere = { type: "app_mention", channel: CHAN, user: GUEST, text: `<@${BOT}> unrelated`, ts: at(5) };
       const guestDm = { type: "message", channel_type: "im", channel: "D0GUESTDM1", user: GUEST, text: "private words", ts: at(6) };
-      const r = runListener({ listen_to: "trusted", operators: [OPS] }, [opInGdm, opMention, guestInGdm, opInThread, guestReply, guestElsewhere, guestDm]);
+      const r = runListener({ listen_to: "trusted", operators: [OPS] }, [opInGdm, opMention, guestInGdm, opInThread, guestReply, guestElsewhere, guestDm], { tickMs: 100 });
       expect(r.code).toBe(0);
       expect(r.recorded.map((l) => [l.key, l.from, l.from_operator, l.from_trusted, l.trusted_by])).toEqual([
         [`slack:${GDM}:${at(1)}:msg`, OPS, undefined, undefined, undefined],
         [`slack:${GDM}:${at(2)}:msg`, GUEST, false, true, "operator group DM"],
         [`slack:${ROOM}:${at(3)}:msg`, OPS, undefined, undefined, undefined],
         [`slack:${ROOM}:${at(4)}:msg`, GUEST, false, true, "operator thread"],
+        [`slack:${CHAN}:${at(5)}:msg`, GUEST, false, undefined, undefined],
       ]);
       expect(r.read("slack-own-threads.jsonl").map((l) => JSON.parse(l)).map((x) => [x.conv, x.operator])).toEqual([[GDM, OPS]]);
-      expect(r.out).toContain(`recorded app_mention group ${GDM} ${GUEST} heard as trusted (operator group DM)`);
-      expect(r.out).toContain(`recorded message group ${ROOM} ${GUEST} heard as trusted (operator thread)`);
-      expect(r.out).toContain(`dropped non-operator ${CHAN} ${GUEST} mention`);
+      expect(r.out).toContain(`recorded app_mention group ${GDM} ${GUEST} heard as trusted (operator group DM) (group dm)`);
+      expect(r.out).toContain(`recorded message group ${ROOM} ${GUEST} heard as trusted (operator thread) (tagged thread)`);
+      expect(r.out).toContain(`recorded app_mention group ${CHAN} ${GUEST} not an operator (mention)`);
       expect(r.out).toContain(`dropped non-operator D0GUESTDM1 ${GUEST} dm`);
       expect(r.out).not.toContain("private words");
       expect(r.axi).toContain(`react ${GDM} ${at(2)} :eyes:`);
       expect(r.axi).toContain(`react ${ROOM} ${at(4)} :eyes:`);
-      expect(r.axi.filter((l) => l.includes(at(5)) || l.includes(at(6)))).toEqual([]);
+      expect(r.axi).toContain(`react ${CHAN} ${at(5)} :eyes:`);
+      expect(r.axi.filter((l) => l.includes(at(6)))).toEqual([]);
     });
 
     test("listen_to operators drops the same guest, as before; report_dropped records the mention as ids only", () => {
@@ -2186,7 +2310,7 @@ describe("listen_to trusted: people the operator brought in", () => {
     const opLine = { ...trustedLine, key: `slack:${GDM}:1794401500.000600:msg`, from: OPS, ts: "1794401500.000600", text: `<@${BOT}> GOAHEAD from the operator`, from_operator: undefined, from_trusted: undefined, trusted_by: undefined };
     const droppedLine = { key: `slack:${ROOM}:1794401600.000700:dropped`, at: "2026-11-10T13:59:00.000Z", event: "dropped_mention", kind: "group", conv: ROOM, from: GUEST, ts: "1794401600.000700", thread_ts: "1794401000.000100", text: "GOAHEAD words that must never show", recorded_at: "2026-11-10T14:00:00.000Z" };
 
-    test("a trusted item is marked like a listen_channels one, plus from_trusted and trusted_by; a dropped mention is ids only", () => {
+    test("a trusted item is marked like any person who is not an operator, plus from_trusted and trusted_by; a dropped mention is ids only", () => {
       const t = readerSetup({ listen_to: "trusted", operators: [OPS] });
       const ev = join(t.dir, "slack-events.jsonl");
       writeFileSync(ev, readFileSync(ev, "utf8") + [trustedLine, opLine, droppedLine].map((l) => JSON.stringify(l)).join("\n") + "\n");
@@ -2240,8 +2364,8 @@ describe("listen_to trusted: people the operator brought in", () => {
 
     test("listen_to trusted, the trusted list and report_dropped: ok rows; bad values are differs", () => {
       const ok = statusWith({ escalate_dm: DM, listen_to: "trusted", operators: [OPS], trusted: [LISTED], report_dropped: true });
-      expect(ok.out).toMatch(new RegExp(`^ok\\s+listen_to\\s+trusted: ${OPS}, and anyone in ${DM}; and, marked from_trusted, 1 trusted user, anyone in a thread`, "m"));
-      expect(ok.out).toMatch(new RegExp(`^ok\\s+trusted\\s+1 user: ${LISTED}; heard anywhere, marked from_trusted`, "m"));
+      expect(ok.out).toMatch(new RegExp(`^ok\\s+listen_to\\s+trusted: DMs, group DMs and reactions from ${OPS}, and anyone in ${DM}; and, marked from_trusted, 1 trusted user, anyone in a group DM thread`, "m"));
+      expect(ok.out).toMatch(new RegExp(`^ok\\s+trusted\\s+1 user: ${LISTED}; heard in DMs and group DMs, marked from_trusted`, "m"));
       expect(ok.out).toMatch(/^ok\s+report_dropped\s+on: an @mention listen_to drops is recorded as ids only/m);
       expect(statusWith({ escalate_dm: DM, trusted: [LISTED] }).out).toMatch(/^ok\s+trusted\s+1 user: .*listen_to is not trusted, so it changes nothing/m);
       expect(statusWith({ listen_to: "trusted" }).out).toMatch(/^differs\s+listen_to\s+trusted, but neither operators nor escalate_dm is set/m);
