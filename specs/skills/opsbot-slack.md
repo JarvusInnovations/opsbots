@@ -20,7 +20,8 @@ skills/opsbot-slack/
   templates/monitor.d/10-slack-listener  node 22, no dependencies
   templates/heartbeat.d/20-slack-events  node 22, no dependencies
   templates/escalate.d/10-slack-dm       bash, calls node for opsbot.json
-  templates/screen/screen                node 22, no dependencies: a reference screen command
+  templates/screen/screen                node 22, no dependencies: a reference screen command (API key)
+  templates/screen/screen-cli            node 22, no dependencies: a reference screen command (Claude CLI)
   templates/screen/policy-*.md           starting points for the two policy files
 ```
 
@@ -931,6 +932,22 @@ API key in its environment, a metered gateway). Its contract:
 - **stdout**, one JSON object: `{"verdict": "pass"}` or `{"verdict": "block", "passage":
   "<the words that must not go>", "reason": "<why, against the policy>"}`.
 - It runs from the repo root with the bot's environment. Exit 0 is required.
+
+Two reference commands ship in `templates/screen/`; the bot copies one into its repo:
+
+| Template | Fits | How it reaches a model | Environment |
+| --- | --- | --- | --- |
+| `screen` | a bot with an API key of its own (its own account or a metered gateway) | one Anthropic Messages API call | `ANTHROPIC_API_KEY` (required), `OPSBOT_SCREEN_MODEL`, `OPSBOT_SCREEN_EFFORT` |
+| `screen-cli` | a bot that runs under its operator's Claude Code login and has no API key | one headless `claude -p` call | `OPSBOT_SCREEN_CLAUDE` (the CLI, default `claude`), `OPSBOT_SCREEN_MODEL` (default `haiku`), `OPSBOT_SCREEN_TIMEOUT_MS` (default 25000) |
+
+`screen-cli` keeps the screen's isolation with the CLI's own switches: it runs in an empty
+temporary directory (no `CLAUDE.md`, no repo) with `--tools ""`, `--setting-sources ""`,
+`--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, a fixed
+`--system-prompt`, and `--json-schema` for the verdict; the draft goes in on stdin, never in
+argv. Its own timeout sits under the kit's `timeout_seconds` so it says why before the kit kills
+it; a bot that raises one raises both. Any failure is a non-zero exit with nothing on stdout.
+Each screened post spends the operator's own Claude Code session allowance: one small-model call
+per post to an `internal` or `external` destination.
 
 What the post command does with it:
 

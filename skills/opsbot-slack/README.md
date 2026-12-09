@@ -178,9 +178,16 @@ DM about it.
 
 To turn it on:
 
-1. Copy `templates/screen/screen` into the bot's repo (for example `bin/slack-screen`) and make
-   it executable. It calls Claude with an API key in `ANTHROPIC_API_KEY` in the bot's
-   environment. Replace it with your own command if the bot reaches a model another way.
+1. Copy one of the two reference commands into the bot's repo (for example `bin/slack-screen`)
+   and make it executable:
+   - `templates/screen/screen` calls Claude with an API key in `ANTHROPIC_API_KEY` in the
+     bot's environment. Use it when the bot has a key of its own.
+   - `templates/screen/screen-cli` calls Claude through the Claude Code CLI the bot already
+     runs under. Use it when the bot runs on your Claude Code login and has no API key. Each
+     screened post is one small model call on that login, so it counts against your own
+     Claude Code usage.
+
+   Replace it with your own command if the bot reaches a model another way.
 2. Copy the two `templates/screen/policy-*.md` files into the repo and make them specific:
    the internal one lists what even your own team should not read from the bot, the external
    one what no one outside may read.

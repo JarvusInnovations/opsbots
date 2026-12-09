@@ -33,7 +33,7 @@ bot user, never as a person.
 | `templates/escalate.d/10-slack-dm` | `opsbot.d/escalate.d/` | when the core must reach the operator: one DM |
 | `templates/manifest.yaml` | the bot's repo, by hand | the Slack app: bot user, scopes, events, Socket Mode |
 | `scripts/opsbot-slack` | stays in the skill | `install`, `status`, and `post` and `classify` (through `scripts/slack-post.mjs`) |
-| `templates/screen/` | the bot's repo, by hand, if it screens | a reference screen command and two policy starting points |
+| `templates/screen/` | the bot's repo, by hand, if it screens | two reference screen commands (`screen` with an API key, `screen-cli` through the Claude CLI) and two policy starting points |
 
 ## Setup, in order
 
@@ -288,9 +288,15 @@ The class is cached for `cache_seconds` beside the events file (`slack-classes.j
 - A timeout, a non-zero exit, output that is not JSON or another verdict: nothing is posted
   (exit 4). The operator hears once per outage through `opsbot.d/escalate.d/`; the marker is
   `.git/opsbot-slack-screen`, cleared by the next verdict.
-- `templates/screen/screen` is a reference command: one Anthropic Messages API call with the
-  key in `ANTHROPIC_API_KEY` (model `OPSBOT_SCREEN_MODEL`, default `claude-opus-5-5`). Copy it
-  into the repo with the two `policy-*.md` files and make each policy specific to the bot.
+- Two reference commands; copy one into the repo with the two `policy-*.md` files and make
+  each policy specific to the bot:
+  - `templates/screen/screen`, for a bot with its own API key: one Anthropic Messages API call
+    with the key in `ANTHROPIC_API_KEY` (model `OPSBOT_SCREEN_MODEL`, default `claude-opus-5-5`).
+  - `templates/screen/screen-cli`, for a bot that runs under its operator's Claude Code login
+    and has no API key: one headless, tool-less `claude -p` in an empty temporary directory,
+    draft on stdin (`OPSBOT_SCREEN_CLAUDE`, `OPSBOT_SCREEN_MODEL` default `haiku`,
+    `OPSBOT_SCREEN_TIMEOUT_MS` default 25000, under `timeout_seconds`' 30; raise both
+    together). Each screened post spends the operator's own Claude Code session allowance.
 - Every attempt is a record of `posts/slack` on the log branch (`opsbot-core log read
   posts/slack`): class, why, verdict, reason, a SHA-256 of the draft. Never the draft.
 
