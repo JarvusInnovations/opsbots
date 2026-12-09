@@ -31,7 +31,7 @@ skills/opsbot-google/
   templates/monitor.d/30-gmail-push         the Gmail listener
   templates/monitor.d/35-meet-transcripts   the Meet listener
   templates/monitor.d/32-chat-push          the Chat listener
-  templates/heartbeat.d/16-chat-push        health of the Chat push; prints no items
+  templates/heartbeat.d/16-chat-push        health of the Chat push; no items the model sees
   templates/heartbeat.d/15-gmail-push       health of the Gmail push; prints no items
   templates/heartbeat.d/25-meet-transcripts items for transcripts, and the Meet push's health
   templates/infra/gmail/, meet/, chat/      an OpenTofu module per source for the cloud objects, no defaults
@@ -70,7 +70,10 @@ comes back, so an email alias is refused), `spaces` (required: `"all"`, every sp
 and direct message the account is a member of, listed again every `relist_minutes`; or a list
 of space ids), `mention_names` (`[]`), `mention_all` (`false`), `group_chat_is_dm` (`false`),
 `wake_on_every_message` (`false`, `true` or a list of space ids), `include_edits` (`false`),
-`max_spaces` (100), `renew_hours` (6) and `relist_minutes` (10).
+`max_spaces` (100), `renew_hours` (6), `relist_minutes` (2), `new_space_events` (`true`; only
+with `spaces: "all"`), `poll_seconds` (20), `max_polled` (5), `retry_refused_minutes` (60),
+`receipt_emoji` and `ack_emoji` (unset; a Unicode emoji each, a name such as `eyes` refused) and
+`ack_timeout_minutes` (30).
 
 Nothing is hard-coded: a missing required key makes the listener refuse to start and `status`
 show `missing` with the key.
@@ -86,7 +89,9 @@ another tool's token store.
   listens on a loopback port for the redirect, or takes the pasted redirect URL with
   `--paste` on a headless host, and writes the token file. It asks for exactly:
   `gmail.metadata` and `pubsub` for Gmail; `meetings.space.readonly` and `pubsub` for Meet;
-  `chat.messages.readonly`, `chat.spaces.readonly` and `pubsub` for Chat. `--source` takes one
+  `chat.messages.readonly`, `chat.spaces.readonly` and `pubsub` for Chat, plus
+  `chat.memberships.readonly` when `new_space_events` is on and `chat.messages.reactions.create`
+  when `receipt_emoji` or `ack_emoji` is set. `--source` takes one
   source, `both` (Gmail and Meet), `all`, or a comma list. All sources share one token file by
   default, and a sign-in that would drop an enabled source's scopes is refused, naming the list.
 - The listener refreshes the access token itself and rewrites the file in place. A missing
@@ -99,6 +104,11 @@ another tool's token store.
   what it asks instead: each lookup asks for the sender and the mentions only, and for the text
   only when `mention_names` are set, matched in memory. Nothing of a message but its resource
   name is ever written.
+- The two optional Chat scopes are never needed to listen. A token without them still pulls,
+  looks up and wakes; the missing scope is its own problem (`members` or `reaction`), raised at
+  once with the `login` command, and `status` shows it. With neither setting on, the Chat grant is
+  read-only. `chat.messages.reactions.create` is the narrowest scope `reactions.create` takes: it
+  can add a reaction and nothing else ([create reactions][cr]).
 
 ## The cloud objects
 
@@ -141,12 +151,42 @@ changes one.
    data would cap it at four hours). Found by one paged list of the account's subscriptions for
    the event type, then by target and endpoint; created, reactivated (`SUSPENDED`) or extended
    (`ttl` 0). A listing ensures new spaces and unhealthy ones; every `renew_hours` every space is
-   extended. A space Google refuses is recorded with its error, raised as `watch`, retried at
-   each listing, and fails the health input: it never fails silently, and never stops the others.
-   A subscription delivering elsewhere is never touched; one of ours for a space no longer wanted
-   lapses. The user-scoped target `//chat.googleapis.com/spaces/-` (all spaces, user auth only)
-   exists but is not used: nothing Google publishes says it covers direct messages, and a
+   extended. A space whose subscription fails is recorded with its error, raised as `watch`,
+   retried at each listing, and fails the health input: it never fails silently, and never stops
+   the others. A subscription delivering elsewhere is never touched; one of ours for a space no
+   longer wanted lapses. The user-scoped target `//chat.googleapis.com/spaces/-` (all spaces, user
+   auth only) exists but is not used: Google does not say which event types it delivers, and a
    per-space create says at once whether a space can be subscribed.
+   **A refusal is polled, not a standing failure.** Google answers some creates with HTTP 403
+   `PERMISSION_DENIED` (reason `TARGET_RESOURCE_ACCESS_DENIED`) for a space the account is a member
+   of and can read: seen on a direct message with a person in another Workspace organization;
+   Google's pages do not name the cause. Such a space is polled every `poll_seconds`:
+   `spaces.messages.list` with `filter=createTime > "<the newest time seen>"`, `pageSize` 25 and
+   `fields=messages(name,createTime,sender(name,type)),nextPageToken` (plus
+   `annotations(type,userMention)` outside a direct message), never the text, so `mention_names`
+   do not apply to a polled space. The first poll starts from when the refusal was recorded. A
+   message wakes by the same rules, as `dm-polled` or `mention-polled`. The subscription is retried
+   every `retry_refused_minutes`, without a log line, and a success ends the poll. At most
+   `max_polled` spaces are polled, the longest-polled first; one past the cap is an error as above.
+   Only a 403 that does not name a scope is a refusal; every other error stays an error.
+   **New spaces.** With `spaces: "all"` and `new_space_events`, one subscription on
+   `//cloudidentity.googleapis.com/users/<id>` for `google.workspace.chat.membership.v1.created`,
+   without resource data, delivered to the same topic, kept as the Meet subscription is (found by
+   event type and target, then endpoint; created, reactivated or extended; at start, every
+   `renew_hours`, after a lifecycle event, and at a listing while it is unhealthy). Google sends
+   that event for a new direct message or unnamed group chat only after its first message is
+   posted ([events-chat][ec2]); the message itself came before any subscription to the space and is
+   never pushed. On an event whose `membership.name` (`spaces/<id>/members/<id>`) names `user_id`
+   for a space not yet known, the listener reads the space's type, subscribes it at once (or polls
+   it) and writes `{key: "gchat:new-space:<space>", type: "space", reason: "new-space", account,
+   space, recorded_at}`, for any type of space. A membership of anyone else is logged and not
+   recorded; one that names no membership is `unchecked` and the `payload` problem.
+   **The floor.** Whatever happens to that subscription, a listing that finds a space not in the
+   previous listing (never at the first) writes the same `new-space` line when the space's
+   messages wake the bot without a mention (a direct message, a group chat under
+   `group_chat_is_dm`, a space `wake_on_every_message` covers). A first DM waits at most
+   `relist_minutes` (2: `spaces.list` is one call per page against Chat's 3,000 space reads a
+   minute per project, and no per-user quota covers it ([limits][lim2])).
 3. **Per message** (a batch event names several) in a wanted space: one `spaces.messages.get`
    with the `fields` system parameter (`name,sender(name,type),annotations(type,userMention),
    thread(name)`, plus `text` with `mention_names`). It wakes for a direct message (a group chat
@@ -157,16 +197,32 @@ changes one.
 4. **One line per wake**: `{key: "gchat:<message name>", type: "message", reason:
    "dm"|"mention"|"space"|"unchecked", account, space, message, recorded_at}`; an edit's key adds
    `:edit:<event id>`. Then the state, then the acknowledgement, then the backstop (`--reason
-   chat`).
+   chat`), then the receipt.
 5. **The unknown is loud.** An event that names no message, or a lookup that names no sender,
    is a wake with `reason: "unchecked"`, and the first raises the `payload` problem at once. A
    lifecycle event writes no line; it is logged with its reason and makes the listener ensure
    every space again.
+6. **Reactions, as the Slack listener's.** `receipt_emoji` on a `dm` or `mention` line, pushed or
+   polled, after the backstop has started, never awaited. `ack_emoji` once `$OPSBOT_CORE log seen
+   <key>` says the line's key is seen, asked every 2 seconds, for at most `ack_timeout_minutes`.
+   The key becomes seen through `16-chat-push` (below), so the ack means a check that ran the
+   bot's chat reader ended after the message was recorded. Pending acks are kept in the state
+   file (`acks`), so a restart keeps them; a key is taken off before its reaction, so a message is
+   acked once. Each is `POST spaces/<id>/messages/<id>/reactions` with `{"emoji": {"unicode":
+   …}}`; a 409 is done. A failure is logged with the message's name and the HTTP status, never
+   its text, and the third in a row raises `reaction`; a grant without the scope raises it at
+   once (at start, too) and no call is made. A success clears it.
 
-**`heartbeat.d/16-chat-push`** prints no items. It fails, from the state file alone, when: there
-is no state; a problem stands; no space is on record; a space's subscription is missing, not
-`ACTIVE`, lapsed or could not be made; spaces were left past `max_spaces`; or the last pull is
-older than `stale_minutes`.
+**`heartbeat.d/16-chat-push`** prints no item the model sees. It fails, from the state file
+alone, when: there is no state; a problem stands; no space is on record; a space's subscription is
+missing, not `ACTIVE`, lapsed or could not be made; a polled space has no poll within
+`stale_minutes` or three `poll_seconds`, whichever is longer; spaces were left past `max_spaces`;
+with `new_space_events`, the new-space subscription is missing, failed, not `ACTIVE` or lapsed; or
+the last pull is older than `stale_minutes`. With `ack_emoji` it prints one `{key, at, report:
+false}` item per wake line for a `dm` or `mention` (pushed or polled) recorded since
+`OPSBOT_SINCE`, keyed as the line, so the core records the key as seen when the check ends, after
+every input it ran. Under a peek it prints none; when the wake file's entry names no input beside
+`16-chat-push`, none, and it fails saying no ack is given. It never calls Google.
 
 **The reader is the bot's.** The Chat wake file's `wake.files` entry names `16-chat-push` and the
 bot's own chat reader, so a wake runs a fast check of both; the reader finds the message as at any
@@ -308,7 +364,7 @@ Google call and writes no cache: it prints one unresolved item per line.
 ## Problems, once each
 
 A failure is counted by kind (`sign-in`, `watch`, `pull`, `history`, `write`; for Chat also
-`spaces`, `lookup` and `payload`). When a kind has
+`spaces`, `members`, `lookup`, `payload`, `poll` and `reaction`). When a kind has
 failed for `problem_after_minutes`, or at once for `sign-in` and (Chat) `payload`, the listener appends
 `{key: "<source>:problem:<kind>:<since>", type: "problem", kind, recorded_at}` to the wake
 file, once, and records the detail in the state file. The next success clears it. The standing
@@ -339,8 +395,8 @@ it too.
 | --- | --- | --- |
 | `install [--source gmail\|gmail-read\|meet\|chat\|both\|all\|<list>] [--admin] [--dry-run] [--force]` | copies that source's scripts into `opsbot.d/` (`gmail`: the push listener, its heartbeat and the two readers; `gmail-read`: the readers alone), and with `--admin` the mailbox-admin scripts into `bin/`; prints the settings blocks (`streams.gmail` with the first account it knows), the `wake.files` entries in `{file, inputs}` form (the Gmail entry naming `15-gmail-push` and `10-gmail-inbox`), and the next commands. Never writes `opsbot.json` | 0 · 2 |
 | `login --source … --client <file> [--paste]` | [The credential](#the-credential) | 0 · 1 · 2 |
-| `ensure [--source …] [--dry-run]` | creates or renews the watch and the subscriptions now (for Chat, one line per space; 1 when any space failed) | 0 · 1 |
-| `status` | one row each, `ok`, `missing` or `differs` with the fix: settings complete; token file present, 0600, with the scopes; the Pub/Sub objects reachable; the watch or subscription and its expiry; last pull; standing problems; each script matching its template; the units active; each wake file in `wake.files` with inputs. For the readers (under `gmail-read`, or under `gmail` when `streams.gmail` is set or a reader is installed): the settings; each account readable (one `gws-axi gmail search --limit 1`); each reader, and each installed admin script, matching its template. For Chat, one row per space: its type and whether its subscription is `ACTIVE` and not lapsed, or the error that kept it from one | 0 · 1 |
+| `ensure [--source …] [--dry-run]` | creates or renews the watch and the subscriptions now (for Chat, one line per space, a refused one as polled, and one for the new-space subscription; 1 when a space is neither subscribed nor polled, or the new-space subscription failed) | 0 · 1 |
+| `status` | one row each, `ok`, `missing` or `differs` with the fix: settings complete; token file present, 0600, with the scopes; the Pub/Sub objects reachable; the watch or subscription and its expiry; last pull; standing problems; each script matching its template; the units active; each wake file in `wake.files` with inputs. For the readers (under `gmail-read`, or under `gmail` when `streams.gmail` is set or a reader is installed): the settings; each account readable (one `gws-axi gmail search --limit 1`); each reader, and each installed admin script, matching its template. For Chat, one row per space: its type and whether its subscription is `ACTIVE` and not lapsed, `ok` and polled (naming Google's refusal), or the error that kept it from either; `chat new spaces` (with `new_space_events`: the subscription, or a token without `chat.memberships.readonly`, `differs` with the `login` command); `chat reactions` (when a reaction is set: `differs` with the `login` command while the token lacks `chat.messages.reactions.create`) | 0 · 1 |
 
 ## Rules
 
@@ -350,6 +406,11 @@ it too.
 - The listener's grant cannot read mail bodies or transcript text. Why: the piece that runs all
   day should hold the least. Chat is the exception Google forces (a message subscription needs a
   message scope): there the listener asks for the least per lookup and writes only names.
+- A Chat space Google will not push is polled, never left to the next check. Why: a refusal is
+  not something the operator can fix, and a person writing to the bot from another organization
+  would otherwise wait for the next check every time.
+- The Chat ack waits for the seen key, never for a promise. Why: as in Slack, a second reaction
+  that lands before a check read the message says "read" when nothing was.
 - A Chat wake is a wake, not an item. Why: the bot already reads its chat with care (who may
   instruct it, what to answer); a second reader in the kit would be a second place for that to
   go wrong.
@@ -364,7 +425,7 @@ it too.
 - `install` prints settings and never writes them.
 - Listens and reads; never sends. No listener, reader or heartbeat sends, drafts, labels,
   archives, marks read or deletes, and the readers' one `gws-axi` wrapper refuses anything but a
-  read. Why: a bot that reads mail every few minutes must not be one bad line away from changing
+  read. The one write is a Chat reaction, opt-in, under a scope that can do nothing else. Why: a bot that reads mail every few minutes must not be one bad line away from changing
   the mailbox; a guard in code holds where a rule in prose does not.
 - Sender addresses are cut to the domain unless `privacy` is `"full"`. Why: an item goes into the
   session, the log and every digest; a domain is enough to triage by, and a body is opt-in.
@@ -380,3 +441,7 @@ it too.
 **Inherited** from [principles](../principles.md): a failed check is said out loud; a guard in
 code beats a rule in prose; the schedule is not the bot's to keep (the backstop); nothing here
 is public; own identity (the bot's own grant).
+
+[cr]: https://developers.google.com/workspace/chat/create-reactions
+[ec2]: https://developers.google.com/workspace/events/guides/events-chat
+[lim2]: https://developers.google.com/workspace/chat/limits
