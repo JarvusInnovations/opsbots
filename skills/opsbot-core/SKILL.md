@@ -383,6 +383,17 @@ narrate. `14-record.md` says where the rest goes: what the bot must still know a
 compaction is a row in a gitsheet (`.gitsheets/<sheet>.toml`), never a free-text notes file
 and never the memory directory, and every sheet has a recall.
 
+**The ask check** holds the console rule in code for a bot whose asks live in a sheet: with
+`"console": {"ask_check": {"sheet": "asks"}}` in `opsbot.json`, `start` adds a `Stop` hook
+(`ask-check --hook`). When the turn's last reply ends in a question or an offer to the operator
+("Shall I…", "Want me to…", "Should I…", "Let me know…", "Need input", or a `?`) and its
+paragraph names no open ask by id, the stop is blocked once: file the ask as a row of the
+sheet, say it in the operator's channel with the post command, restate the reply naming the
+ask, or say it as a statement. It never blocks twice in a row (what it lets through is a record
+of the kit ledger `console-asks`), never in a turn a person typed in, and never without the
+sheet. `open`, `id_field`, `id_pattern`, `tells` and `operator` tune it; `ask-check --transcript
+<jsonl>` tries a reply by hand.
+
 A **recall** is code putting rows back in front of the session at the right moment. List them
 in `opsbot.json`:
 
@@ -551,6 +562,7 @@ record.** They live apart.
 ### Setup
 
 - `scripts/opsbot-core hook install|uninstall|status [--scope project|global] [--dir PATH]` — Register the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks in a settings file; project scope by default. Optional: without it `start` passes both. `status` lists all five hooks, where each comes from (this file, another settings file, or `start`), and whether this session has them.
+- `scripts/opsbot-core ask-check [--hook] [--transcript PATH]` — With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0.
 - `scripts/opsbot-core hooks list [--point P]` — Every script that will run at each lifecycle point, in order, with its source.
 - `scripts/opsbot-core settings validate [--head]` — Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal).
 

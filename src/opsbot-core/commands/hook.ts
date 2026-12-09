@@ -74,6 +74,14 @@ export const KIT_HOOKS: Array<{ event: "SessionStart" | "PreToolUse"; sub: strin
   { event: "PreToolUse", sub: "gate check", matcher: "*", timeout: 10 },
 ];
 
+/** The ask check's Stop hook, passed by `start` only when `console.ask_check` is set. */
+export const ASK_HOOK = { event: "Stop", sub: "ask-check --hook", timeout: 30 };
+
+/** The settings file the session loads that carries the ask check's Stop hook, or null. */
+export function askHookInFiles(root: string): string | null {
+  return hookFiles(root).find((p) => hasCommand(readQuiet(p), ASK_HOOK.event, "ask-check")) ?? null;
+}
+
 /** Which of the two cold-start hooks a settings file the session loads already carries. */
 export function kitHooksInFiles(root: string): Record<"SessionStart" | "PreToolUse", string | null> {
   const out: Record<"SessionStart" | "PreToolUse", string | null> = { SessionStart: null, PreToolUse: null };
@@ -205,6 +213,7 @@ export function hookCommand(args: string[]): Record<string, unknown> {
       hooks: [
         { event: "SessionStart", state: ok(s, startCmd, "SessionStart"), command: s ?? startCmd },
         { event: "PreToolUse", state: ok(g, gateCmd, "PreToolUse"), command: g ?? gateCmd },
+        { event: "Stop (ask check)", state: hasCommand(current, "Stop", "ask-check") ? "installed" : dir && askHookInFiles(dir) ? `in ${askHookInFiles(dir)}` : "start, when console.ask_check is set", command: `${base} ${ASK_HOOK.sub}` },
         ...WORKTREE_HOOKS.map((w) => ({
           event: w.event === "PreToolUse" ? "PreToolUse (Bash)" : w.event,
           state: hasCommand(current, w.event, w.sub) ? "installed" : "start",

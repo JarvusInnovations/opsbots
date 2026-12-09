@@ -67,6 +67,7 @@ The bot's own files the skill reads and writes:
 | `sleep` | optional and, until a week's trial on a working bot is read, a trial setting; absent, the bot never sleeps. `{after_minutes, probe_minutes, max_minutes, compact}`: how long the loop must be quiet before it sleeps (60), how often the outside probe looks at the streams while it sleeps (10; 60 at most, so the compaction on the way down lands while the one-hour cache is warm), the longest one sleep may last (480), and whether the session is compacted on the way down (`true`). Requires `loop.schedule: "monitor"`; see *Sleep* below |
 | `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle` and `prompt`. The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name |
 | `streams.<name>` | per-stream values a heartbeat script reads (postures, ids, lookbacks); the script is found by name in `opsbot.d/heartbeat.d/`, not listed here |
+| `console` | optional; `{ask_check: {sheet, open, id_field, id_pattern, tells, operator}}`: the Stop hook that refuses a question put to the operator only in the terminal; see *The console, and the record* |
 | `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
 | `repo_sync` | `pull` (default), `sync` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
 | `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/`, `.claude/` or `.scratch/`). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
@@ -308,6 +309,54 @@ every turn ([principles](../principles.md#nobody-reads-the-terminal)).
 >   If nothing would ever show you a row again, the sheet is not finished.
 > - **Close what you open.** A row has a state. Mark it done, with what settled it, in the
 >   cycle that settles it.
+
+**The ask check.** "A question goes in a record and a channel, never only in the terminal"
+failed in prose alone on one bot, again and again, so the kit holds it in code too: a `Stop`
+hook that reads the turn's last reply. Off by default; on with one settings key:
+
+```json
+"console": { "ask_check": { "sheet": "asks" } }
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `sheet` | the gitsheet that holds the bot's asks (`.gitsheets/<sheet>.toml`); required | |
+| `open` | the gitsheets filter an open ask matches | `status=open` |
+| `id_field` | the field that holds an ask's id | `id` |
+| `id_pattern` | a regular expression whose first matching capture group is an ask's id in the reply | `#190`, `ask 190`, `asks 190, 191 and 192`; `PR #7`, `issue #8` and `pull #9` are never asks |
+| `tells` | regular expressions (case-blind) that make a sentence an offer or a question without a `?`; replaces the defaults | `say so if`, `let me know`, `say … and I'll`, `want me to`, `should I`, `shall I`, `would you like me to`, `need input` |
+| `operator` | how the message names the operator | `the operator` |
+
+`start` passes the hook (`ask-check --hook`, timeout 30 s) in its `--settings` when
+`console.ask_check` is set, unless a settings file the session loads carries it. The rule:
+
+- **What is flagged.** A sentence of the last reply that ends in `?` or holds a tell, outside
+  code blocks, `>` quotes, inline code, link targets and quoted words. A list item, a heading
+  and a table row are each a paragraph of their own.
+- **What covers it.** Its paragraph names the id of an ask that is open: a row of `sheet`
+  matching `open` whose `id_field` equals the id. A closed ask, a missing one, or an ask named
+  in another paragraph does not.
+- **A hit blocks the stop once**, with a message that quotes up to three sentences and says to
+  file the ask as a row of the sheet, say it in the operator's channel with the post command,
+  and restate the reply naming the ask by its id, or say it as a statement if it was not for
+  the operator.
+- **It never loops.** When the hook input has `stop_hook_active`, or a flagged sentence was
+  flagged in the turn before too, the stop goes through and one record is appended to the
+  kit's own ledger `console-asks` on the log branch (`{at, session_id, let_through,
+  sentences}`; no `log.ledgers` entry needed; `log read ledgers/console-asks`).
+- **It never blocks while a person is typing.** When the turn was opened by a person's message,
+  or a person wrote in it mid-turn, an answer in the terminal is a conversation, not an ask.
+  The loop's prompt, a wake built on it, a notification, a compaction summary and Claude Code's
+  own entries are not a person. (The source bot's check had only the rule in prose: "it may
+  answer a question the operator typed in the terminal in that turn".)
+- **No ask sheet, no block.** With `sheet` missing from `.gitsheets/`, a hit is let through and
+  recorded with `let_through: "no ask sheet (…)"`.
+- **It never stops a session by failing.** Bad hook input, a missing transcript or a failed
+  query is one line on stderr and exit 0. A let-through record that cannot be written is one
+  line on stderr; the stop still goes through.
+
+`ask-check --transcript <jsonl>` without `--hook` prints the flagged sentences and exits 1 when
+there are any, for trying a reply by hand.
 
 **Recalls in code.** `opsbot.json` may carry `record.recall`, a list:
 

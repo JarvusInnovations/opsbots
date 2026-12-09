@@ -19,6 +19,7 @@ import { shimPath } from "./invocation.js";
 import { isValidTimeZone, showHead } from "./repo.js";
 import { recallEntries, recordProblems, type Recall } from "./record.js";
 import { hostWorktreesProblems } from "./treehouse.js";
+import { DEFAULT_TELLS } from "./askcheck.js";
 
 export const SETTINGS_FILE = "opsbot.json";
 
@@ -171,6 +172,9 @@ export interface Settings {
   /** The short tags the bot writes issue and pull request references with, tag to
    * `owner/repo`, in the order written; empty when unset. */
   references: { repos: Record<string, string> };
+  /** `console.ask_check`: the Stop hook that refuses a question put to the operator only in the
+   * terminal; null when unset (off). */
+  console: { ask_check: AskCheck | null };
   /** `host.worktrees` (opsbot-host's block, which the core also reads): the treehouse root as
    * written, `~/` unexpanded; null when unset (the home directory). */
   worktrees: { root: string | null };
@@ -305,6 +309,7 @@ export function validateSettings(raw: unknown): string[] {
     "record",
     "log",
     "references",
+    "console",
   ]);
   str(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
   str(raw, "mark", "", true);
@@ -472,6 +477,7 @@ export function validateSettings(raw: unknown): string[] {
     }
   }
   if (raw.references !== undefined) problems.push(...referenceProblems(raw.references));
+  if (raw.console !== undefined) problems.push(...consoleProblems(raw.console));
   const sleep = obj(raw, "sleep", "", false);
   if (sleep) {
     allow(sleep, "sleep.", ["after_minutes", "probe_minutes", "max_minutes", "compact"]);
@@ -658,6 +664,7 @@ export function withDefaults(raw: Json, root?: string): Settings {
       state: logNames(isObj(raw.log) ? raw.log.state : undefined),
     },
     references: { repos: referenceRepos(raw.references) },
+    console: { ask_check: askCheckOf(raw.console) },
     worktrees: { root: worktreesRoot(raw.host) },
   };
 }
@@ -784,4 +791,73 @@ export function streamEnvOf(s: { streams: Record<string, Record<string, unknown>
     if (typeof v === "string" && v) out[e.env] = v.startsWith("~/") ? join(home, v.slice(2)) : v;
   }
   return out;
+}
+
+/** `console.ask_check`, with its defaults filled. */
+export interface AskCheck {
+  /** The gitsheet that holds the asks (`.gitsheets/<sheet>.toml`). */
+  sheet: string;
+  /** The gitsheets filter clauses an open ask matches; default `status=open`. */
+  open: string[];
+  /** The field that holds an ask's id; default `id`. */
+  id_field: string;
+  /** A regular expression whose first matching capture group is an ask's id; null: the default
+   * (`#190`, `ask 190`, `asks 190 and 191`, never `PR #7`). */
+  id_pattern: string | null;
+  /** The tells, regular expressions matched case-blind: the defaults, or the list given. */
+  tells: string[];
+  /** How the message names the operator; default "the operator". */
+  operator: string;
+}
+
+const ASK_KEYS = ["sheet", "open", "id_field", "id_pattern", "tells", "operator"];
+
+function regexProblem(v: unknown, where: string, needGroup = false): string | null {
+  if (typeof v !== "string" || !v) return `${where} must be a regular expression as a string`;
+  try {
+    const r = new RegExp(v, "i");
+    if (needGroup && new RegExp(`${r.source}|`).exec("")!.length < 2) return `${where} needs a capture group around the id`;
+  } catch (e) {
+    return `${where} is not a valid regular expression: ${(e as Error).message}`;
+  }
+  return null;
+}
+
+/** `console`: an object with only `ask_check`, which needs `sheet` (specs/skills/opsbot-core.md,
+ * The console, and the record). */
+export function consoleProblems(v: unknown): string[] {
+  if (!isObj(v)) return ["console must be an object ({ask_check})"];
+  const problems: string[] = [];
+  for (const k of keysOf(v)) if (k !== "ask_check") problems.push(`unknown key console.${k}`);
+  const a = v.ask_check;
+  if (a === undefined) return problems;
+  if (!isObj(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
+  for (const k of keysOf(a)) if (!ASK_KEYS.includes(k)) problems.push(`unknown key console.ask_check.${k}`);
+  if (typeof a.sheet !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(a.sheet)) problems.push("console.ask_check.sheet must name the gitsheet that holds the asks");
+  if (a.open !== undefined && (typeof a.open !== "string" || !a.open.trim())) problems.push("console.ask_check.open must be a gitsheets filter such as \"status=open\"");
+  if (a.id_field !== undefined && (typeof a.id_field !== "string" || !a.id_field)) problems.push("console.ask_check.id_field must be a field name");
+  if (a.id_pattern !== undefined) {
+    const p = regexProblem(a.id_pattern, "console.ask_check.id_pattern", true);
+    if (p) problems.push(p);
+  }
+  if (a.tells !== undefined) {
+    if (!Array.isArray(a.tells) || a.tells.length === 0) problems.push("console.ask_check.tells must be a list of regular expressions");
+    else a.tells.forEach((t, i) => { const p = regexProblem(t, `console.ask_check.tells[${i}]`); if (p) problems.push(p); });
+  }
+  if (a.operator !== undefined && (typeof a.operator !== "string" || !a.operator.trim())) problems.push("console.ask_check.operator must be a name");
+  return problems;
+}
+
+/** The ask check as configured, or null when it is off (unset, or unusable: validate says why). */
+export function askCheckOf(v: unknown): AskCheck | null {
+  if (!isObj(v) || !isObj(v.ask_check) || consoleProblems(v).length) return null;
+  const a = v.ask_check;
+  return {
+    sheet: a.sheet as string,
+    open: typeof a.open === "string" ? a.open.trim().split(/\s+/) : ["status=open"],
+    id_field: typeof a.id_field === "string" ? a.id_field : "id",
+    id_pattern: typeof a.id_pattern === "string" ? a.id_pattern : null,
+    tells: Array.isArray(a.tells) ? (a.tells as string[]) : DEFAULT_TELLS,
+    operator: typeof a.operator === "string" ? a.operator.trim() : "the operator",
+  };
 }
