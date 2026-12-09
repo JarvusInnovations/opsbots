@@ -1,28 +1,33 @@
 #!/usr/bin/env node
 // google-push.mjs: the opsbot-google skill's one library, Node 22, no dependencies. OAuth with the
-// skill's own grant, Pub/Sub pull, and the two sources: Gmail (mail reached the inbox) and Meet
-// (a transcript was written).
+// skill's own grant, Pub/Sub pull, and the three sources: Gmail (mail reached the inbox), Meet
+// (a transcript was written) and Chat (a direct message to the account, or a mention of it).
 //
-//   node google-push.mjs listen gmail|meet       a listener (monitor.d/30-gmail-push, 35-meet-transcripts)
-//   node google-push.mjs heartbeat gmail|meet    the Gmail push's health (heartbeat.d/15-gmail-push);
+//   node google-push.mjs listen gmail|meet|chat  a listener (monitor.d/30-gmail-push, 35-meet-transcripts,
+//                                                32-chat-push)
+//   node google-push.mjs heartbeat gmail|meet|chat  the Gmail push's health (heartbeat.d/15-gmail-push);
 //                                                the Meet transcripts as items, and its health
-//                                                (heartbeat.d/25-meet-transcripts)
-//   node google-push.mjs login --source gmail|meet|both --client <file> [--paste]
+//                                                (heartbeat.d/25-meet-transcripts); the Chat push's
+//                                                health (heartbeat.d/16-chat-push)
+//   node google-push.mjs login --source gmail|meet|chat|both|all|<list> --client <file> [--paste]
 //   node google-push.mjs ensure [--source …] [--dry-run]
 //   node google-push.mjs status-rows [--source …]   one TSV row per check: state, piece, detail, fix
 //
-// Settings are streams.gmail_push and streams.meet_push in opsbot.json (OPSBOT_CONFIG, else
+// Settings are streams.gmail_push, streams.meet_push and streams.chat_push in opsbot.json (OPSBOT_CONFIG, else
 // <OPSBOT_ROOT>/opsbot.json). Nothing here has a default naming a project, an address or a zone.
 //
 // What reaches a file or a log: the account, history ids, counts, transcript and conference
 // resource names, problem kinds and HTTP statuses. Never a sender, a subject, a snippet, a thread
 // id or a message id: the Gmail grant (gmail.metadata) cannot read a body, and what it can read is
 // used only to count. Never a transcript's text: the Meet grant (meetings.space.readonly) can read
-// transcript entries, and nothing here asks for them.
+// transcript entries, and nothing here asks for them. Never a Chat message's text or sender: the
+// Chat grant (chat.messages.readonly) can read messages, and the listener asks Google only for a
+// message's sender and mentions (and its text, in memory, when mention_names are set) to decide
+// whether it wakes the bot; the line names the message, never what it says or who sent it.
 //
 // Test-only environment (never set on a running bot): OPSBOT_GOOGLE_AUTH_URL, OPSBOT_GOOGLE_TOKEN_URL,
-// OPSBOT_GOOGLE_GMAIL_URL, OPSBOT_GOOGLE_PUBSUB_URL, OPSBOT_GOOGLE_EVENTS_URL and
-// OPSBOT_GOOGLE_MEET_URL point the endpoints at a stand-in; OPSBOT_GOOGLE_BACKOFF_MS (5000) is the
+// OPSBOT_GOOGLE_GMAIL_URL, OPSBOT_GOOGLE_PUBSUB_URL, OPSBOT_GOOGLE_EVENTS_URL,
+// OPSBOT_GOOGLE_MEET_URL and OPSBOT_GOOGLE_CHAT_URL point the endpoints at a stand-in; OPSBOT_GOOGLE_BACKOFF_MS (5000) is the
 // first retry delay (doubling to 60 times it); OPSBOT_GOOGLE_SIGNIN_RETRY_MS (1 800 000) the wait
 // between tries while the sign-in problem stands.
 import { execFileSync, spawn } from "node:child_process";
@@ -44,6 +49,7 @@ export const endpoints = () => ({
   pubsub: base("OPSBOT_GOOGLE_PUBSUB_URL", "https://pubsub.googleapis.com"),
   events: base("OPSBOT_GOOGLE_EVENTS_URL", "https://workspaceevents.googleapis.com"),
   meet: base("OPSBOT_GOOGLE_MEET_URL", "https://meet.googleapis.com"),
+  chat: base("OPSBOT_GOOGLE_CHAT_URL", "https://chat.googleapis.com"),
 });
 
 const G = "https://www.googleapis.com/auth/";
@@ -56,9 +62,13 @@ const G = "https://www.googleapis.com/auth/";
 export const SCOPES = {
   gmail: [`${G}gmail.metadata`, `${G}pubsub`],
   meet: [`${G}meetings.space.readonly`, `${G}pubsub`],
+  // Chat: chat.messages.readonly covers the message event subscriptions (create, renew and
+  // reactivate need a scope for each event type) and the one message lookup per event;
+  // chat.spaces.readonly lists the account's spaces and reads a named space's type.
+  chat: [`${G}chat.messages.readonly`, `${G}chat.spaces.readonly`, `${G}pubsub`],
 };
 /** The sources this build can run. */
-export const SOURCES = ["gmail", "meet"];
+export const SOURCES = ["gmail", "meet", "chat"];
 const short = (s) => s.replace(G, "");
 
 const envMs = (name, def) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : def; };
@@ -146,12 +156,77 @@ export function meetSettings(cfg) {
   };
 }
 
-const settingsFor = (source, cfg) => (source === "meet" ? meetSettings(cfg) : gmailSettings(cfg));
-/** The sign-in command for a source; `both` when the other source shares its token file and is in use. */
+const SPACE_NAME = /^spaces\/[A-Za-z0-9_-]+$/;
+const CHAT_USER = /^users\/[A-Za-z0-9_-]+$/;
+
+/**
+ * streams.chat_push with its defaults, as gmailSettings. `spaces` is "all" (every space, group
+ * chat and direct message the account is a member of, listed again every relist_minutes) or a
+ * list of space names (`spaces/<id>`, or the bare id). `user_id` is the account's Chat user
+ * (`users/<id>`, or the bare id): a message from it never wakes, a mention of it does. Pure.
+ */
+export function chatSettings(cfg) {
+  const { s, raw, str, num, bad } = commonSettings(cfg, "chat_push", "chat-push", ["account", "user_id", "project", "topic", "subscription"]);
+  let userId = str("user_id");
+  if (userId && !userId.startsWith("users/")) userId = `users/${userId}`;
+  if (userId && !CHAT_USER.test(userId)) bad.push(`user_id ${JSON.stringify(str("user_id"))} is not a Chat user id (users/<id>)`);
+  if (userId === "users/me" || userId === "users/all" || userId === "users/app") bad.push(`user_id ${JSON.stringify(str("user_id"))} is an alias, not the account's id`);
+  const spaceName = (v) => (typeof v === "string" && v.trim() ? (v.trim().startsWith("spaces/") ? v.trim() : `spaces/${v.trim()}`) : "");
+  let spaces = null;
+  const missing = [...s.missing];
+  if (raw.spaces === undefined || raw.spaces === null || raw.spaces === "") missing.push("spaces");
+  else if (raw.spaces === "all") spaces = "all";
+  else if (Array.isArray(raw.spaces) && raw.spaces.length && raw.spaces.every((v) => SPACE_NAME.test(spaceName(v)))) spaces = [...new Set(raw.spaces.map(spaceName))];
+  else bad.push(`spaces ${JSON.stringify(raw.spaces)} is neither "all" nor a list of space ids (spaces/<id>)`);
+  let names = [];
+  if (raw.mention_names !== undefined) {
+    if (Array.isArray(raw.mention_names) && raw.mention_names.every((n) => typeof n === "string" && n.trim())) names = raw.mention_names.map((n) => n.trim());
+    else bad.push(`mention_names ${JSON.stringify(raw.mention_names)} is not a list of names`);
+  }
+  let every = false;
+  const w = raw.wake_on_every_message;
+  if (w === true || w === false || w === undefined) every = w === true;
+  else if (Array.isArray(w) && w.every((v) => SPACE_NAME.test(spaceName(v)))) every = w.map(spaceName);
+  else bad.push(`wake_on_every_message ${JSON.stringify(w)} is neither true, false nor a list of space ids`);
+  const bool = (k) => {
+    if (raw[k] === undefined) return false;
+    if (typeof raw[k] === "boolean") return raw[k];
+    bad.push(`${k} ${JSON.stringify(raw[k])} is not true or false`);
+    return false;
+  };
+  const maxSpaces = raw.max_spaces === undefined ? 100 : Number.isInteger(raw.max_spaces) && raw.max_spaces > 0 ? raw.max_spaces : (bad.push(`max_spaces ${JSON.stringify(raw.max_spaces)} is not a whole number above 0`), 100);
+  return {
+    ...s,
+    missing,
+    userId,
+    spaces,
+    mentionNames: names,
+    mentionAll: bool("mention_all"),
+    groupChatIsDm: bool("group_chat_is_dm"),
+    includeEdits: bool("include_edits"),
+    wakeOnEvery: every,
+    maxSpaces,
+    renewMs: num("renew_hours", 6) * 3_600_000,
+    relistMs: num("relist_minutes", 10) * 60_000,
+    bad,
+  };
+}
+
+const SETTINGS_OF = { gmail: gmailSettings, meet: meetSettings, chat: chatSettings };
+const settingsFor = (source, cfg) => SETTINGS_OF[source](cfg);
+/** The --source value for a set of sources: `both` for Gmail and Meet, else a comma list. */
+const sourceArg = (list) => {
+  const l = SOURCES.filter((x) => list.includes(x));
+  return l.length === 2 && l.includes("gmail") && l.includes("meet") ? "both" : l.join(",");
+};
+/**
+ * The sign-in command for a source: with every other enabled source that shares its token file,
+ * since a grant replaces the file.
+ */
 function loginFix(source, cfg) {
-  const other = settingsFor(source === "meet" ? "gmail" : "meet", cfg);
-  const shared = other.present && other.enabled && other.tokenFile === settingsFor(source, cfg).tokenFile;
-  return `opsbot-google login --source ${shared ? "both" : source} --client <client.json>`;
+  const file = settingsFor(source, cfg).tokenFile;
+  const with_ = SOURCES.filter((x) => x === source || (() => { const o = settingsFor(x, cfg); return o.present && o.enabled && o.tokenFile === file; })());
+  return `opsbot-google login --source ${sourceArg(with_)} --client <client.json>`;
 }
 
 // ------------------------------------------------------------------ private files
@@ -430,6 +505,168 @@ export function decodeMeetEvent(m) {
   return { type: "other", ceType: type };
 }
 
+// ------------------------------------------------------------------ Chat: one Workspace Events subscription per space
+
+export const CHAT_CREATED = "google.workspace.chat.message.v1.created";
+export const CHAT_UPDATED = "google.workspace.chat.message.v1.updated";
+const CHAT_MESSAGE_EVENT = /^google\.workspace\.chat\.message\.v1\.(created|updated|batchCreated|batchUpdated)$/;
+const MESSAGE_NAME = /^spaces\/[A-Za-z0-9_-]+\/messages\/[A-Za-z0-9_.-]+$/;
+export const chatTarget = (space) => `//chat.googleapis.com/${space}`;
+const chatEventTypes = (s) => (s.includeEdits ? [CHAT_CREATED, CHAT_UPDATED] : [CHAT_CREATED]);
+/**
+ * The fields the listener asks for when it looks a message up (the `fields` system parameter):
+ * who sent it and whom it mentions. The text only when mention_names are set, matched in memory.
+ */
+export const chatMessageFields = (s) => `name,sender(name,type),annotations(type,userMention),thread(name)${s.mentionNames.length ? ",text" : ""}`;
+
+/**
+ * The spaces to subscribe: {spaces: [{name, type}], over}. "all" lists every space the account
+ * is a member of (spaces.list, paged); a list reads each space's type with spaces.get. A space
+ * that cannot be read is returned with type null and an error, and is still subscribed (the
+ * create then says whether the account can). `over` is how many were left past max_spaces.
+ */
+export async function chatSpaces(token, s, known = {}) {
+  const c = endpoints().chat;
+  const out = [];
+  if (s.spaces === "all") {
+    let page = "";
+    do {
+      const q = new URLSearchParams({ pageSize: "1000" });
+      if (page) q.set("pageToken", page);
+      const j = await call("GET", `${c}/v1/spaces?${q}`, token);
+      for (const sp of Array.isArray(j.spaces) ? j.spaces : []) {
+        if (sp && SPACE_NAME.test(String(sp.name))) out.push({ name: sp.name, type: typeof sp.spaceType === "string" ? sp.spaceType : null });
+      }
+      page = typeof j.nextPageToken === "string" ? j.nextPageToken : "";
+    } while (page);
+  } else {
+    for (const name of s.spaces) {
+      if (known[name] && known[name].type) { out.push({ name, type: known[name].type }); continue; }
+      try {
+        const sp = await call("GET", `${c}/v1/${name}`, token);
+        out.push({ name, type: typeof sp.spaceType === "string" ? sp.spaceType : null });
+      } catch (e) {
+        if (e.kind === "sign-in") throw e;
+        out.push({ name, type: null, error: e.message });
+      }
+    }
+  }
+  const over = Math.max(0, out.length - s.maxSpaces);
+  return { spaces: out.slice(0, s.maxSpaces), over };
+}
+
+/**
+ * Keep one subscription per space delivering to our topic. Lists the account's message
+ * subscriptions once (by event type, paged) and, per space: none of ours → create (no resource
+ * data, so the longest lifetime); SUSPENDED → reactivate; otherwise extend (ttl 0s, the
+ * maximum), adding or dropping the edit event to match include_edits. A subscription delivering
+ * to another topic is never touched; one of ours for a space no longer wanted is left to lapse.
+ * One space's failure does not stop the others: returns {spaces: {<name>: {subscription|error}}, others}.
+ */
+export async function chatEnsure(token, s, spaces) {
+  const ev = endpoints().events;
+  const want = chatEventTypes(s);
+  const ours = new Map();
+  let others = 0;
+  let page = "";
+  do {
+    const q = new URLSearchParams({ filter: `event_types:"${CHAT_CREATED}"`, pageSize: "100" });
+    if (page) q.set("pageToken", page);
+    const j = await call("GET", `${ev}/v1/subscriptions?${q}`, token);
+    for (const sub of Array.isArray(j.subscriptions) ? j.subscriptions : []) {
+      if (!sub || typeof sub.name !== "string" || typeof sub.targetResource !== "string") continue;
+      if (!(sub.notificationEndpoint && sub.notificationEndpoint.pubsubTopic === s.topic)) { others++; continue; }
+      const prev = ours.get(sub.targetResource);
+      if (!prev || (prev.state !== "ACTIVE" && sub.state === "ACTIVE")) ours.set(sub.targetResource, sub);
+    }
+    page = typeof j.nextPageToken === "string" ? j.nextPageToken : "";
+  } while (page);
+  const result = {};
+  for (const sp of spaces) {
+    const target = chatTarget(sp.name);
+    const found = ours.get(target);
+    try {
+      let action, sub;
+      if (!found) {
+        action = "created";
+        sub = await operationResult(token, await call("POST", `${ev}/v1/subscriptions`, token, {
+          targetResource: target,
+          eventTypes: want,
+          notificationEndpoint: { pubsubTopic: s.topic },
+          payloadOptions: { includeResource: false },
+        }));
+      } else if (found.state === "SUSPENDED") {
+        action = "reactivated";
+        sub = await operationResult(token, await call("POST", `${ev}/v1/${found.name}:reactivate`, token, {}));
+      } else {
+        const have = Array.isArray(found.eventTypes) ? [...found.eventTypes].sort().join(",") : "";
+        const types = have !== [...want].sort().join(",");
+        action = "extended";
+        sub = await operationResult(token, await call("PATCH", `${ev}/v1/${found.name}?updateMask=${types ? "ttl,eventTypes" : "ttl"}`, token, types ? { ttl: "0s", eventTypes: want } : { ttl: "0s" }));
+      }
+      result[sp.name] = { action, subscription: { name: typeof sub.name === "string" ? sub.name : found ? found.name : null, state: sub.state || (found && found.state) || null, expire_time: sub.expireTime || (found && found.expireTime) || null } };
+    } catch (e) {
+      if (e.kind === "sign-in") throw e;
+      result[sp.name] = { action: "failed", error: e.message, subscription: found ? { name: found.name, state: found.state || null, expire_time: found.expireTime || null } : null };
+    }
+  }
+  return { spaces: result, others };
+}
+
+/**
+ * One Pub/Sub message from a Chat subscription, by its CloudEvents attributes:
+ * {type: "messages", event: "created"|"updated", messages: [names], subscription} |
+ * {type: "lifecycle", event, subscription, reason?} | {type: "other", ceType}. A message event
+ * whose data names no message is {type: "undecodable"}. Pure.
+ */
+export function decodeChatEvent(m) {
+  const msg = (m && m.message) || {};
+  const a = msg.attributes || {};
+  const type = String(a["ce-type"] || "");
+  const source = String(a["ce-source"] || "");
+  const subscription = (/subscriptions\/[A-Za-z0-9_-]+$/.exec(source) || [""])[0];
+  let d = {};
+  try { d = JSON.parse(Buffer.from(String(msg.data || ""), "base64").toString("utf8")) || {}; } catch { d = {}; }
+  const cm = CHAT_MESSAGE_EVENT.exec(type);
+  if (cm) {
+    const list = Array.isArray(d.messages) ? d.messages.map((x) => x && (x.message || x)) : [d.message];
+    const names = list.map((x) => x && x.name).filter((n) => MESSAGE_NAME.test(String(n)));
+    if (!names.length) return { type: "undecodable", ceType: type };
+    return { type: "messages", event: cm[1].replace(/^batch/, "").toLowerCase(), messages: names, id: String(a["ce-id"] || msg.messageId || ""), subscription };
+  }
+  const lm = LIFECYCLE.exec(type);
+  if (lm) {
+    const sub = (d && d.subscription) || {};
+    const reason = sub.suspensionReason || sub.suspension_reason;
+    return { type: "lifecycle", event: lm[1], subscription: typeof sub.name === "string" ? sub.name : subscription, ...(typeof reason === "string" ? { reason } : {}) };
+  }
+  return { type: "other", ceType: type };
+}
+
+/** Whether `name` appears in `text` as a word, case-insensitively, with an optional leading @. Pure. */
+const namedIn = (text, name) => new RegExp(`(^|[^\\p{L}\\p{N}_])@?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu").test(String(text || ""));
+
+/**
+ * Whether a looked-up message wakes the bot, and why: "dm" (a direct message, or a group chat
+ * with group_chat_is_dm), "mention" (a USER_MENTION of user_id, of users/all with mention_all,
+ * or a mention name in the text), "space" (wake_on_every_message), or null. The account's own
+ * messages never wake. A message with no sender is "unchecked": the lookup did not say enough
+ * to decide, and the listener wakes rather than drop it. Pure.
+ */
+export function chatWakeReason(m, spaceType, s) {
+  if (!m || !m.sender || typeof m.sender.name !== "string") return "unchecked";
+  if (m.sender.name === s.userId) return null;
+  if (spaceType === "DIRECT_MESSAGE" || (spaceType === "GROUP_CHAT" && s.groupChatIsDm)) return "dm";
+  for (const a of Array.isArray(m.annotations) ? m.annotations : []) {
+    const u = a && a.type === "USER_MENTION" && a.userMention && a.userMention.user && a.userMention.user.name;
+    if (u === s.userId || (u === "users/all" && s.mentionAll)) return "mention";
+  }
+  if (s.mentionNames.some((n) => namedIn(m.text, n))) return "mention";
+  const space = String(m.name || "").split("/").slice(0, 2).join("/");
+  if (s.wakeOnEvery === true || (Array.isArray(s.wakeOnEvery) && s.wakeOnEvery.includes(space))) return "space";
+  return null;
+}
+
 // ------------------------------------------------------------------ the backstop
 // The wake routine is the core's (`opsbot-core wake backstop`); this only runs it. The same block
 // is in every kit listener (opsbot-slack, opsbot-whatsapp, this); keep them in step.
@@ -497,6 +734,8 @@ const logger = (...a) => console.log(new Date().toISOString().slice(11, 19), ...
  * the next success. The write problem is held in memory only: a disk that refused a write is not
  * asked to hold it.
  */
+/** Problems raised at once: a revoked grant, and an event in a shape the listener cannot read. */
+const AT_ONCE = new Set(["sign-in", "payload"]);
 function makeRecord({ source, s, log }) {
   const loaded = readState(s.stateFile);
   const state = loaded && typeof loaded === "object" ? loaded : {};
@@ -515,7 +754,7 @@ function makeRecord({ source, s, log }) {
     const p = box[kind] || (box[kind] = { since: iso(now), raised: false });
     p.detail = detail;
     p.last = iso(now);
-    if (!p.raised && (kind === "sign-in" || now - Date.parse(p.since) >= s.problemAfterMs)) {
+    if (!p.raised && (AT_ONCE.has(kind) || now - Date.parse(p.since) >= s.problemAfterMs)) {
       try {
         wake({ key: `${source}:problem:${kind}:${p.since}`, type: "problem", kind, recorded_at: iso(now) });
         p.raised = true;
@@ -742,6 +981,146 @@ export async function runMeet({ cfg, root, log = logger }) {
   await pullLoop({ s, rec, token, due, renew, handle, signinFix: loginFix("meet", cfg), log });
 }
 
+// ------------------------------------------------------------------ the Chat listener
+
+/**
+ * Bring state.spaces in line with a listing and an ensure: each wanted space keeps its type and
+ * its subscription (or the error that kept it from one). Spaces no longer wanted are dropped.
+ * Returns the spaces that failed.
+ */
+function recordChatSpaces(state, listed, ensured, now = iso()) {
+  const prev = state.spaces && typeof state.spaces === "object" ? state.spaces : {};
+  const next = {};
+  const failed = [];
+  for (const sp of listed) {
+    const old = prev[sp.name] || {};
+    const r = ensured[sp.name];
+    const entry = { type: sp.type || old.type || null };
+    if (r) {
+      if (r.subscription) entry.subscription = { ...r.subscription, ...(r.action !== "failed" ? { renewed_at: now } : { renewed_at: old.subscription && old.subscription.renewed_at }) };
+      if (r.error) { entry.error = r.error; failed.push([sp.name, r.error]); }
+    } else if (old.subscription) entry.subscription = old.subscription;
+    if (!r && old.error) entry.error = old.error;
+    next[sp.name] = entry;
+  }
+  state.spaces = next;
+  return failed;
+}
+
+const chatSubOk = (sub, now = Date.now()) => !!(sub && sub.name && (!sub.state || sub.state === "ACTIVE") && Date.parse(sub.expire_time) > now);
+
+/**
+ * The listener. Lists the spaces (at start, every relist_minutes) and ensures one Workspace
+ * Events subscription per space: new spaces and ones without a healthy subscription at each
+ * listing, every space every renew_hours, and again after a lifecycle event. Pulls; per message
+ * event looks the message up (sender, mentions; the text only with mention_names, in memory)
+ * and writes one line when it is for the bot: {key: "gchat:<message name>", type: "message",
+ * reason, account, space, message, recorded_at}. Never a sender, a word of the text or a name.
+ * Then the state, then the acknowledgement, then the backstop.
+ */
+export async function runChat({ cfg, root, log = logger }) {
+  const s = chatSettings(cfg);
+  await startGate(s, "Chat");
+  const scopes = SCOPES.chat;
+  const backstop = makeBackstop({ core: coreOf(root), root, graceS: s.graceS, log });
+  const account = s.account;
+  const rec = makeRecord({ source: "chat", s, log });
+  const state = rec.state;
+  log(`chat push for ${cfg.name}: ${account} (${s.userId}) in ${s.spaces === "all" ? "every space it is a member of" : `${s.spaces.length} space(s)`} to ${s.topic}, pulled from ${s.subscription}; wake file ${s.wakeFile}`);
+
+  const token = (kind) => op(kind, () => accessToken(s.tokenFile, scopes));
+  let ensureNow = true; // at start: every space
+  let renewAll = true;
+  const due = () => {
+    const now = Date.now();
+    if (ensureNow || !state.renewed_at || !state.listed_at) return true;
+    if (now - Date.parse(state.renewed_at) >= s.renewMs) { renewAll = true; return true; }
+    return now - Date.parse(state.listed_at) >= s.relistMs;
+  };
+  async function renew() {
+    const t = await token("spaces");
+    const listing = await op("spaces", () => chatSpaces(t, s, state.spaces || {}));
+    state.listed_at = iso();
+    state.over = listing.over;
+    if (listing.over) rec.fail("spaces", `${listing.over} space(s) past max_spaces (${s.maxSpaces}) have no subscription`);
+    else rec.clear("spaces");
+    const known = state.spaces || {};
+    const todo = renewAll ? listing.spaces : listing.spaces.filter((sp) => !known[sp.name] || known[sp.name].error || !chatSubOk(known[sp.name].subscription));
+    let ensured = { spaces: {}, others: 0 };
+    if (todo.length) ensured = await op("watch", () => chatEnsure(t, s, todo));
+    const failed = recordChatSpaces(state, listing.spaces, ensured.spaces);
+    if (renewAll) state.renewed_at = iso();
+    ensureNow = false;
+    renewAll = false;
+    rec.save();
+    if (failed.length) rec.fail("watch", `${failed.length} space(s) without a subscription; the first, ${failed[0][0]}: ${failed[0][1]}`);
+    else rec.clear("watch");
+    rec.clear("sign-in");
+    const counts = {};
+    for (const r of Object.values(ensured.spaces)) counts[r.action] = (counts[r.action] || 0) + 1;
+    log(`spaces: ${listing.spaces.length} listed; ${Object.entries(counts).map(([a, n]) => `${n} ${a}`).join(", ") || "none to ensure"}${ensured.others ? ` (${ensured.others} other subscription(s), not ours, left alone)` : ""}`);
+  }
+
+  /** A space's type: from the listing, else read once (chat.spaces.readonly) and kept. */
+  async function spaceType(t, space) {
+    const e = state.spaces[space];
+    if (e.type) return e.type;
+    const sp = await op("lookup", () => call("GET", `${endpoints().chat}/v1/${space}`, t));
+    e.type = typeof sp.spaceType === "string" ? sp.spaceType : null;
+    return e.type;
+  }
+
+  async function handle(t, msgs) {
+    const ackIds = msgs.map((m) => m.ackId).filter(Boolean);
+    const lines = [];
+    let quiet = 0;
+    for (const m of msgs) {
+      const e = decodeChatEvent(m);
+      if (e.type === "messages") {
+        rec.clear("payload");
+        for (const name of e.messages) {
+          const space = name.split("/").slice(0, 2).join("/");
+          if (!state.spaces || !state.spaces[space]) { quiet++; continue; } // a space no longer wanted, its subscription lapsing
+          const type = await spaceType(t, space);
+          let msg;
+          try {
+            msg = await op("lookup", () => call("GET", `${endpoints().chat}/v1/${name}?fields=${encodeURIComponent(chatMessageFields(s))}`, t));
+          } catch (err) {
+            if (err.status === 404 || err.status === 403) { log(`a message gone or no longer readable (HTTP ${err.status}), skipped`); continue; }
+            throw err;
+          }
+          const reason = chatWakeReason(msg, type, s);
+          if (!reason) { quiet++; continue; }
+          if (reason === "unchecked") log("! a message whose lookup named no sender: woken for, unchecked");
+          const key = e.event === "updated" ? `gchat:${name}:edit:${e.id}` : `gchat:${name}`;
+          lines.push({ key, type: "message", reason, account, space, message: name, recorded_at: iso() });
+        }
+      } else if (e.type === "undecodable") {
+        // the event did not name its message: wake rather than drop it, and say so
+        lines.push({ key: `gchat:unchecked:${String(m.message && m.message.messageId || m.ackId)}`, type: "message", reason: "unchecked", account, recorded_at: iso() });
+        rec.fail("payload", `a ${e.ceType} event named no message`);
+      } else if (e.type === "lifecycle") {
+        for (const [, entry] of Object.entries(state.spaces || {})) {
+          if (entry.subscription && entry.subscription.name === e.subscription) entry.subscription.state = e.event === "expired" ? "EXPIRED" : e.event === "suspended" ? "SUSPENDED" : entry.subscription.state;
+        }
+        log(`subscription ${e.subscription || "unnamed"} ${e.event}${e.reason ? `: ${e.reason}` : ""}`);
+        ensureNow = true; // a reminder, a suspension or an expiry: ensure every space again
+        renewAll = true;
+      } else log(`an event of another type (${e.ceType || "none"}), acknowledged and not recorded`);
+    }
+    for (const l of lines) if (!rec.wakeOrFail(l)) return;
+    state.last_pull = iso();
+    if (!rec.save()) return;
+    rec.lastPullSaved = Date.now();
+    if (ackIds.length) await op("pull", () => acknowledge(t, s.subscription, ackIds));
+    rec.clear("lookup");
+    for (const l of lines) { log(`recorded ${l.reason} ${l.key}`); backstop.add(l.key, "chat"); }
+    if (quiet) log(`${quiet} message(s) not for the bot`);
+  }
+
+  await pullLoop({ s, rec, token, due, renew, handle, signinFix: loginFix("chat", cfg), log });
+}
+
 // ------------------------------------------------------------------ the heartbeats
 
 /**
@@ -782,6 +1161,39 @@ export function meetHealth(cfg, now = Date.now()) {
   if (!sub || !sub.name) why.push("no Meet transcript subscription on record (opsbot-google ensure --source meet)");
   else if (sub.state && sub.state !== "ACTIVE") why.push(`the Meet transcript subscription is ${sub.state} (opsbot-google ensure --source meet)`);
   else if (!Number.isFinite(exp) || exp <= now) why.push(`the Meet transcript subscription lapsed at ${sub.expire_time || "an unknown time"} (opsbot-google ensure --source meet)`);
+  const last = st.last_pull && Date.parse(st.last_pull);
+  if (!last) why.push("no pull on record");
+  else if (now - last > s.staleMs) why.push(`no pull since ${st.last_pull}, more than ${s.staleMs / 60000} min`);
+  return why;
+}
+
+/**
+ * heartbeat.d/16-chat-push: no items (the bot's own chat reader makes them). Reasons it fails,
+ * from the state file alone: no state; a problem stands; no space on record; a space whose
+ * subscription is missing, not ACTIVE or lapsed, or failed to be made; spaces past max_spaces;
+ * no pull within stale_minutes. Reads only, so it is the same under OPSBOT_PEEK=1.
+ */
+export function chatHealth(cfg, now = Date.now()) {
+  const s = chatSettings(cfg);
+  if (!s.enabled) return [];
+  const why = [];
+  if (s.missing.length) why.push(`streams.chat_push is missing ${s.missing.join(", ")}`);
+  if (s.bad.length) why.push(`streams.chat_push: ${s.bad.join("; ")}`);
+  const st = readState(s.stateFile);
+  if (!st) return [...why, `no state at ${s.stateFile}: the Chat listener has not run (opsbot-core infra install; journalctl --user -u opsbot-${s.name}-monitor-32-chat-push)`];
+  for (const [kind, p] of Object.entries(st.problems || {})) if (p && p.raised) why.push(`the ${kind} problem stands since ${p.since}: ${p.detail || "no detail"}${kind === "sign-in" ? ` (${loginFix("chat", cfg)})` : ""}`);
+  const spaces = Object.entries(st.spaces || {});
+  if (!spaces.length) why.push("no Chat space on record: the listener has listed none (opsbot-google ensure --source chat)");
+  const bad = [];
+  for (const [name, e] of spaces) {
+    const sub = e && e.subscription;
+    if (e && e.error) bad.push(`${name}: ${e.error}`);
+    else if (!sub || !sub.name) bad.push(`${name}: no subscription`);
+    else if (sub.state && sub.state !== "ACTIVE") bad.push(`${name}: ${sub.state}`);
+    else if (!(Date.parse(sub.expire_time) > now)) bad.push(`${name}: lapsed at ${sub.expire_time || "an unknown time"}`);
+  }
+  if (bad.length) why.push(`${bad.length} of ${spaces.length} Chat space subscription(s) not healthy, so a message there wakes the bot only at its next check (opsbot-google status --source chat): ${bad.slice(0, 5).join("; ")}${bad.length > 5 ? "; …" : ""}`);
+  if (st.over) why.push(`${st.over} space(s) past max_spaces (${s.maxSpaces}) have no subscription`);
   const last = st.last_pull && Date.parse(st.last_pull);
   if (!last) why.push("no pull on record");
   else if (now - last > s.staleMs) why.push(`no pull since ${st.last_pull}, more than ${s.staleMs / 60000} min`);
@@ -936,27 +1348,35 @@ function parseFlags(args, spec) {
   return { flags };
 }
 
-/** --source: gmail (default), meet, both. Returns {run: [sources]}, or null. */
+/**
+ * --source: gmail (default), meet, chat, both (gmail and meet), all, or a comma list of gmail,
+ * meet and chat. Returns {run: [sources]} in SOURCES order, or null.
+ */
 export function sources(v) {
-  const want = v === undefined ? ["gmail"] : v === "both" ? ["gmail", "meet"] : v === "gmail" || v === "meet" ? [v] : null;
-  return want ? { run: want.filter((x) => SOURCES.includes(x)) } : null;
+  if (v === undefined) return { run: ["gmail"] };
+  if (v === "both") return { run: ["gmail", "meet"] };
+  if (v === "all") return { run: [...SOURCES] };
+  const parts = String(v).split(",").map((x) => x.trim());
+  if (!parts.length || parts.some((x) => !SOURCES.includes(x))) return null;
+  return { run: SOURCES.filter((x) => parts.includes(x)) };
 }
+const SOURCE_USAGE = "--source is gmail, meet, chat, both, all, or a comma list of gmail, meet and chat";
 
 async function login(args) {
   const p = parseFlags(args, { bool: ["paste"], value: ["source", "client"] });
   if (p.error) { console.error(`error: ${p.error}`); return 2; }
   const src = sources(p.flags.source);
-  if (!src) { console.error("error: --source is gmail, meet or both"); return 2; }
+  if (!src) { console.error(`error: ${SOURCE_USAGE}`); return 2; }
   if (!p.flags.client) { console.error("error: --client <the OAuth client's JSON file> is required"); return 2; }
   const { cfg } = loadConfig();
   const settings = src.run.map((x) => settingsFor(x, cfg));
   // a grant replaces the file: one that would drop a source in use from a shared file is refused
-  for (const x of SOURCES.filter((y) => !src.run.includes(y))) {
-    const o = settingsFor(x, cfg);
-    if (o.present && o.enabled && settings.some((s) => s.tokenFile === o.tokenFile)) {
-      console.error(`error: streams.${o.stream} is enabled and uses the same token file (${o.tokenFile}); this grant would drop its scopes. Run login --source both`);
-      return 1;
-    }
+  const dropped = SOURCES.filter((y) => !src.run.includes(y)).map((x) => settingsFor(x, cfg)).filter((o) => o.present && o.enabled && settings.some((s) => s.tokenFile === o.tokenFile));
+  if (dropped.length) {
+    const o = dropped[0];
+    const all = [...src.run, ...dropped.map((d) => SOURCES.find((x) => settingsFor(x, cfg).stream === d.stream))];
+    console.error(`error: streams.${o.stream} is enabled and uses the same token file (${o.tokenFile}); this grant would drop its scopes. Run login --source ${sourceArg(all)}`);
+    return 1;
   }
   const client = readClient(p.flags.client);
   if (client.error) { console.error(`error: ${client.error}`); return 1; }
@@ -1032,7 +1452,7 @@ async function ensure(args) {
   const p = parseFlags(args, { bool: ["dry-run"], value: ["source"] });
   if (p.error) { console.error(`error: ${p.error}`); return 2; }
   const src = sources(p.flags.source);
-  if (!src) { console.error("error: --source is gmail, meet or both"); return 2; }
+  if (!src) { console.error(`error: ${SOURCE_USAGE}`); return 2; }
   const { cfg } = loadConfig();
   let code = 0;
   for (const source of src.run) {
@@ -1050,6 +1470,31 @@ async function ensure(args) {
         console.log(`gmail: watch on ${s.topic} for ${s.labels.join(",")}; expires ${st.watch.expiration}`);
       } catch (e) {
         console.error(`error: gmail watch: ${e.message}${e.kind === "sign-in" ? `; fix: ${loginFix("gmail", cfg)}` : ""}`);
+        code = 1;
+      }
+    } else if (source === "chat") {
+      if (p.flags["dry-run"]) { console.log(`would ensure one message subscription per space (${s.spaces === "all" ? "every space the account is a member of" : s.spaces.join(", ")}) delivering to ${s.topic}`); continue; }
+      try {
+        const t = await accessToken(s.tokenFile, SCOPES.chat);
+        const st = readState(s.stateFile) || {};
+        const listing = await chatSpaces(t, s, st.spaces || {});
+        const r = await chatEnsure(t, s, listing.spaces);
+        const failed = recordChatSpaces(st, listing.spaces, r.spaces);
+        st.listed_at = iso();
+        st.renewed_at = iso();
+        st.over = listing.over;
+        writePrivate(s.stateFile, JSON.stringify(st, null, 2) + "\n");
+        for (const [name, x] of Object.entries(r.spaces)) {
+          const type = (st.spaces[name] && st.spaces[name].type) || "type unknown";
+          if (x.error) console.error(`error: chat: ${name} (${type}): ${x.error}`);
+          else console.log(`chat: ${name} (${type}): subscription ${x.action}: ${x.subscription.name} ${x.subscription.state || ""}; expires ${x.subscription.expire_time || "unknown"}`);
+        }
+        if (!listing.spaces.length) console.log("chat: no space to subscribe: the account is a member of none, or none is named");
+        if (listing.over) { console.error(`error: chat: ${listing.over} space(s) past max_spaces (${s.maxSpaces}) were not subscribed`); code = 1; }
+        if (r.others) console.log(`chat: ${r.others} other subscription(s) for this account deliver elsewhere and were left alone`);
+        if (failed.length) code = 1;
+      } catch (e) {
+        console.error(`error: chat subscriptions: ${e.message}${e.kind === "sign-in" ? `; fix: ${loginFix("chat", cfg)}` : ""}`);
         code = 1;
       }
     } else {
@@ -1073,13 +1518,16 @@ async function ensure(args) {
 // ------------------------------------------------------------------ status rows
 
 /** How an operator finds the account's directory id. The skill never calls the Admin SDK itself. */
+/** How an operator finds the account's Chat user id. The skill looks nothing up for it. */
+export const CHAT_USER_ID_HELP = "user_id is the account's Chat user, users/<id>: the id is the same as its Google Workspace directory id (an admin reads it with the Admin SDK Directory API, users.get with fields=id), and it is the sender.name of any message the account posted, as the bot's own chat reader sees it";
+
 export const USER_ID_HELP = "user_id is the account's Google Workspace directory id: an admin reads it with the Admin SDK Directory API, users.get with fields=id (GET https://admin.googleapis.com/admin/directory/v1/users/<account>?fields=id), or from the user's page in the Admin console, whose address ends in it";
 
 /** One TSV row per check; status only reads (a refreshed token stays in memory). */
 async function statusRows(args) {
   const p = parseFlags(args, { bool: [], value: ["source"] });
   const src = p.error ? null : sources(p.flags.source);
-  if (!src) { console.error("error: --source is gmail, meet or both"); return 2; }
+  if (!src) { console.error(`error: ${SOURCE_USAGE}`); return 2; }
   const rows = [];
   const row = (state, piece, detail, fix = "") => rows.push([state, piece, detail, fix].join("\t"));
   const { cfg } = loadConfig();
@@ -1090,16 +1538,17 @@ async function statusRows(args) {
 
   for (const source of src.run) {
     const s = settingsFor(source, cfg);
-    const pre = source === "gmail" ? "" : "meet ";
-    const unit = source === "gmail" ? `opsbot-${s.name}-monitor-30-gmail-push` : `opsbot-${s.name}-monitor-35-meet-transcripts`;
+    const pre = source === "gmail" ? "" : `${source} `;
+    const unit = { gmail: `opsbot-${s.name}-monitor-30-gmail-push`, meet: `opsbot-${s.name}-monitor-35-meet-transcripts`, chat: `opsbot-${s.name}-monitor-32-chat-push` }[source];
     const fixLogin = loginFix(source, cfg);
-    const ensureCmd = source === "gmail" ? "opsbot-google ensure" : "opsbot-google ensure --source meet";
+    const ensureCmd = source === "gmail" ? "opsbot-google ensure" : `opsbot-google ensure --source ${source}`;
+    const idHelp = source === "chat" ? CHAT_USER_ID_HELP : USER_ID_HELP;
 
-    if (!s.present) row("missing", `streams.${s.stream}`, "not in opsbot.json", `opsbot-google install${source === "gmail" ? "" : " --source meet"} prints the block to merge`);
-    else if (s.missing.length) row("missing", `streams.${s.stream}`, `required: ${s.missing.join(", ")}`, s.missing.includes("user_id") ? `set them in opsbot.json (no defaults). ${USER_ID_HELP}` : "set them in opsbot.json (no defaults)");
+    if (!s.present) row("missing", `streams.${s.stream}`, "not in opsbot.json", `opsbot-google install${source === "gmail" ? "" : ` --source ${source}`} prints the block to merge`);
+    else if (s.missing.length) row("missing", `streams.${s.stream}`, `required: ${s.missing.join(", ")}`, s.missing.includes("user_id") ? `set them in opsbot.json (no defaults). ${idHelp}` : "set them in opsbot.json (no defaults)");
     else if (s.bad.length) row("differs", `streams.${s.stream}`, s.bad.join("; "), "fix the values in opsbot.json");
     else if (!s.enabled) row("differs", `streams.${s.stream}`, "enabled is not true: the listener and its heartbeat do nothing", 'set "enabled": true');
-    else row("ok", `streams.${s.stream}`, source === "gmail" ? `${s.account}; ${s.subscription}; labels ${s.labels.join(",")}` : `${s.account} (${s.userId}); ${s.subscription}`);
+    else row("ok", `streams.${s.stream}`, source === "gmail" ? `${s.account}; ${s.subscription}; labels ${s.labels.join(",")}` : source === "chat" ? `${s.account} (${s.userId}); ${s.subscription}; spaces ${s.spaces === "all" ? "all" : s.spaces.length}` : `${s.account} (${s.userId}); ${s.subscription}`);
 
     try {
       readToken(s.tokenFile, SCOPES[source]);
@@ -1126,6 +1575,22 @@ async function statusRows(args) {
       if (!st || !st.watch) row("missing", "watch", "none on record", "opsbot-google ensure (the listener also makes one at start)");
       else if (!Number.isFinite(exp) || exp <= now) row("differs", "watch", `lapsed at ${st.watch.expiration}`, ensureCmd);
       else row("ok", "watch", `renewed ${st.watch.renewed_at}; expires ${st.watch.expiration}`);
+    } else if (source === "chat") {
+      // one row per space: is its subscription healthy
+      const spaces = Object.entries((st && st.spaces) || {});
+      if (!spaces.length) row("missing", "chat spaces", "no space on record", `${ensureCmd} (the listener also lists and subscribes at start)`);
+      else row("ok", "chat spaces", `${spaces.length} on record${s.spaces === "all" ? `; listed ${st.listed_at}` : ""}`);
+      if (st && st.over) row("differs", "chat spaces", `${st.over} space(s) past max_spaces (${s.maxSpaces}) have no subscription`, "raise max_spaces, or name the spaces in streams.chat_push.spaces");
+      for (const [name, e] of spaces) {
+        const sub = e && e.subscription;
+        const piece = `chat space ${name}`;
+        const what = e && e.type ? e.type : "type unknown";
+        if (e && e.error) row("differs", piece, `${what}: ${e.error}`, `${ensureCmd}; if Google refuses this space for the account (a direct message it does not allow), the bot hears it only at its checks`);
+        else if (!sub || !sub.name) row("missing", piece, `${what}: no subscription`, ensureCmd);
+        else if (sub.state && sub.state !== "ACTIVE") row("differs", piece, `${what}: ${sub.name} is ${sub.state}`, `${ensureCmd}; a suspension's cause is in the listener's journal`);
+        else if (!(Date.parse(sub.expire_time) > now)) row("differs", piece, `${what}: ${sub.name} lapsed at ${sub.expire_time}`, ensureCmd);
+        else row("ok", piece, `${what}: ${sub.name} ACTIVE; expires ${sub.expire_time}`);
+      }
     } else {
       const sub = st && st.subscription;
       const exp = sub && Date.parse(sub.expire_time);
@@ -1142,12 +1607,15 @@ async function statusRows(args) {
     if (standing.length) for (const [kind, q] of standing) row("differs", `${pre}problem`, `${kind} since ${q.since}: ${q.detail || ""}`, kind === "sign-in" ? fixLogin : `journalctl --user -u ${unit}`);
     else row("ok", `${pre}problems`, "none standing");
 
-    const input = source === "gmail" ? "15-gmail-push" : "25-meet-transcripts";
+    const input = { gmail: "15-gmail-push", meet: "25-meet-transcripts", chat: "16-chat-push" }[source];
     const named = entries.find((e) => home(e.file) === s.wakeFile);
-    const want = source === "gmail"
-      ? `{"file": "${s.wakeFileSetting}", "inputs": ["15-gmail-push", "<the bot's inbox reader>"]}`
-      : `{"file": "${s.wakeFileSetting}", "inputs": ["25-meet-transcripts"]}`;
-    if (named && named.inputs.includes(input)) row("ok", `${pre}wake.files`, `names ${s.wakeFileSetting} with inputs ${named.inputs.join(", ")}`);
+    const want = {
+      gmail: `{"file": "${s.wakeFileSetting}", "inputs": ["15-gmail-push", "<the bot's inbox reader>"]}`,
+      meet: `{"file": "${s.wakeFileSetting}", "inputs": ["25-meet-transcripts"]}`,
+      chat: `{"file": "${s.wakeFileSetting}", "inputs": ["16-chat-push", "<the bot's chat reader>"]}`,
+    }[source];
+    if (named && named.inputs.includes(input) && source === "chat" && named.inputs.length < 2) row("differs", `${pre}wake.files`, `names ${s.wakeFileSetting} with ${input} alone: a wake then runs no reader, and the message waits for the next full check`, `make the entry ${want}`);
+    else if (named && named.inputs.includes(input)) row("ok", `${pre}wake.files`, `names ${s.wakeFileSetting} with inputs ${named.inputs.join(", ")}`);
     else if (named) row("differs", `${pre}wake.files`, `names ${s.wakeFileSetting} without ${input} in its inputs`, `make the entry ${want}`);
     else row("missing", `${pre}wake.files`, `does not name ${s.wakeFileSetting}`, `add ${want} to wake.files in opsbot.json`);
   }
@@ -1161,18 +1629,19 @@ export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
     case "listen": {
-      if (rest[0] !== "gmail" && rest[0] !== "meet") { console.error("error: listen gmail|meet"); return 2; }
+      if (!SOURCES.includes(rest[0])) { console.error("error: listen gmail|meet|chat"); return 2; }
       const { cfg, root } = loadConfig();
       for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
       if (rest[0] === "gmail") await runGmail({ cfg, root: resolve(root) });
+      else if (rest[0] === "chat") await runChat({ cfg, root: resolve(root) });
       else await runMeet({ cfg, root: resolve(root) });
       return 0;
     }
     case "heartbeat": {
-      if (rest[0] !== "gmail" && rest[0] !== "meet") { console.error("error: heartbeat gmail|meet"); return 2; }
+      if (!SOURCES.includes(rest[0])) { console.error("error: heartbeat gmail|meet|chat"); return 2; }
       const { cfg, root } = loadConfig();
-      if (rest[0] === "gmail") {
-        const why = gmailHealth(cfg);
+      if (rest[0] === "gmail" || rest[0] === "chat") {
+        const why = rest[0] === "gmail" ? gmailHealth(cfg) : chatHealth(cfg);
         if (why.length) { console.error(why.join("\n")); return 1; }
         return 0;
       }
