@@ -152,6 +152,18 @@ export function logAppend(args: string[]): Record<string, unknown> {
   return { appended: `${records.length} to ${sheet}/${name} · ${said}` };
 }
 
+/** Append records to a ledger the kit itself keeps (no `log.ledgers` declaration needed),
+ * staged inside a cycle, else a commit of its own. What happened. */
+export function appendKitLedger(root: string, name: string, records: Rec[]): string {
+  const { settings } = loadSettings(root);
+  const b = needBranch(root, "log append");
+  const recs = records.map((r) => {
+    const body = clean({ ...r, at: typeof r.at === "string" ? r.at : nowIso() });
+    return { ...body, ledger: name, hash: recordHash(body) };
+  });
+  return write(root, b, settings, { ledgers: recs }, `log: ${recs.length} ${name} record${recs.length === 1 ? "" : "s"}`);
+}
+
 // ------------------------------------------------------------------ log state
 
 function currentState(root: string, b: string, name: string): Rec | null {

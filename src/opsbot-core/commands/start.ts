@@ -37,6 +37,9 @@
  *                                                       mark OPSBOT_KIT_HOOKS=on; so a bot needs no
  *                                                       hook in a file, and one that has them there
  *                                                       never runs them twice)
+ *                                                       (and, with console.ask_check set, a Stop
+ *                                                       hook → `ask-check --hook`, unless a file
+ *                                                       carries it)
  *                                                       (and the bot's stream environment:
  *                                                       SLACK_AXI_CONFIG_DIR from
  *                                                       streams.slack.config_dir)
@@ -62,7 +65,7 @@ import { readLoopSession } from "../state.js";
 import { absoluteInvocation } from "../invocation.js";
 import { rootFrom, TREEHOUSE_ENV, WORKTREE_HOOKS_ENV } from "../treehouse.js";
 import { markWriter, writerOf } from "./logbranch.js";
-import { KIT_HOOKS, KIT_HOOKS_ENV, kitHooksInFiles } from "./hook.js";
+import { ASK_HOOK, KIT_HOOKS, KIT_HOOKS_ENV, askHookInFiles, kitHooksInFiles } from "./hook.js";
 import { streamEnvOf } from "../settings.js";
 
 const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
@@ -123,7 +126,7 @@ export function worktreeEnv(root: string): Record<string, string> {
   return { TREEHOUSE_ROOT: root, ...TREEHOUSE_ENV, [WORKTREE_HOOKS_ENV]: "on" };
 }
 
-export function startArgv(s: { loop: { prompt: string; autocompact: string | null; model: string | null; permission_mode: string; mode?: LoopMode; session_name?: string } }, opts: { cont: boolean; extra: string[]; loopSession?: string | null; memory?: string | false; worktrees?: { root: string; core: string }; kit?: { core: string; skip: Partial<Record<"SessionStart" | "PreToolUse", unknown>> }; env?: Record<string, string> }): string[] {
+export function startArgv(s: { loop: { prompt: string; autocompact: string | null; model: string | null; permission_mode: string; mode?: LoopMode; session_name?: string } }, opts: { cont: boolean; extra: string[]; loopSession?: string | null; memory?: string | false; worktrees?: { root: string; core: string }; kit?: { core: string; skip: Partial<Record<"SessionStart" | "PreToolUse", unknown>>; ask?: boolean }; env?: Record<string, string> }): string[] {
   const argv = ["claude", "--permission-mode", s.loop.permission_mode];
   // loop.model wins; else the mode's class (strategist → fable, dispatcher → opus)
   const model = s.loop.model ?? (s.loop.mode ? MODE_MODEL[s.loop.mode] : null);
@@ -133,7 +136,8 @@ export function startArgv(s: { loop: { prompt: string; autocompact: string | nul
   const wt = opts.worktrees;
   const kit = opts.kit;
   const env = { ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...mem.env, ...START_ENV, ...(wt ? worktreeEnv(wt.root) : {}), ...(kit ? { [KIT_HOOKS_ENV]: "on" } : {}), ...(opts.env ?? {}) };
-  const hooks = mergeHooks(kit ? kitHooks(kit.core, kit.skip) : {}, wt ? worktreeHooks(wt.core) : {});
+  const ask = kit?.ask ? { [ASK_HOOK.event]: [{ hooks: [{ type: "command", command: `${kit.core} ${ASK_HOOK.sub}`, timeout: ASK_HOOK.timeout }] }] } : {};
+  const hooks = mergeHooks(kit ? kitHooks(kit.core, kit.skip) : {}, ask, wt ? worktreeHooks(wt.core) : {});
   // idleCompaction false: a bot idles by design and must never be compacted for it
   argv.push("--settings", JSON.stringify({ autoCompactEnabled: true, idleCompaction: false, ...mem.settings, env, ...(Object.keys(hooks).length ? { hooks } : {}) }));
   // The main session carries a name (loop.session_name, bot:<name> by default): set when it
@@ -171,7 +175,7 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
     return { error: `refused: this checkout is not the bot's (${w.why})`, help: ["Run start in the bot's own checkout, or `git config --unset opsbot.writer` here if this is it"] };
   }
   const streamEnv = streamEnvOf(s);
-  const kit = { core: wt.core, skip: kitHooksInFiles(root) };
+  const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
   if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
   // the first memory write needs its directory
