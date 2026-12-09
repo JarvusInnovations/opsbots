@@ -34,6 +34,7 @@ The bot's own files the skill reads and writes:
 | `memory/` (`memory.dir`) | the session's Claude Code auto memory: `MEMORY.md`, the index Claude Code loads at every session start, and one small file per memory, which the model writes on its own; committed with the cycles; see *Auto memory* below |
 | `.git/opsbot-hook-times.json` | each `cycle.d/begin/` script's last three wall times and when its current run over 60% of the script limit began ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); never committed |
 | `.git/opsbot-worktrees-looked` | the local date `cycle end` last looked for stale worktrees and stray processes; never committed |
+| `.git/opsbot-worktree-leases.json` | the worktrees this bot leased through `worktree get` or Claude Code's worktree hook: path, lease id, holder, label, repository, branch, when; a row is dropped when `worktree return` succeeds; read by `worktrees` to know which other repositories to look in; never committed |
 | `.git/opsbot-memory-review.json` | the snapshot `memory review --begin` takes (each memory file's name and content hash) for `--done` to diff against; removed by `--done`; never committed |
 | `routines/` (`routines.dir`) | the bot's routine definitions, one markdown file per routine: the schedule in TOML frontmatter, the instructions in the body; committed, governed like the rule card, read at `HEAD`; the core never writes here; see *Routines* below |
 
@@ -62,7 +63,7 @@ The bot's own files the skill reads and writes:
 | `streams.<name>` | per-stream values a heartbeat script reads (postures, ids, lookbacks); the script is found by name in `opsbot.d/heartbeat.d/`, not listed here |
 | `repo_sync` | `pull` (default), `sync` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
 | `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/`, `.claude/` or `.scratch/`). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
-| `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports); `settings validate` accepts it as an object and does not look inside |
+| `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
 | `references` | optional; `{repos}`: `repos` is an object of tag to repository (`"OPS": "example-org/ops"`), the short tags the bot writes issue and pull request references with; listed in the cold-start pack under the references section when set; see *Issue and pull request references* below |
@@ -104,7 +105,10 @@ started any other way has none of these. `cycle begin` runs inside the session, 
 all three: the window in its own environment (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), idle
 compaction by the mark `start` leaves in the environment (`OPSBOT_IDLE_COMPACTION=off`; Claude
 Code has no environment variable for idle compaction alone, and the session cannot read the
-`--settings` it was given), and the model on the last reply in the session log. When any
+`--settings` it was given), the model on the last reply in the session log, and the worktree
+hooks: the mark `start` leaves beside them (`OPSBOT_WORKTREE_HOOKS=on`), unless the session's
+project or user settings file carries all three itself, and `TREEHOUSE_ROOT` equal to the
+configured root (*Worktrees*). When any
 differs it prints a `session` field naming the difference and the line that
 fixes it at the next restart (`start --continue`), once per session and difference; later
 cycles print nothing, so a quiet cycle stays small. The bot cannot change any of them from inside:
@@ -117,22 +121,26 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | *(none)* | home: bot name, bin path, last cycle outcome and age, lock state, next wake, counts of failed inputs and open outages, one `memory` line (as `memory status` prints it, or `off`), and with `sleep` set the sleep state (`awake`, going down, `asleep since HH:MMZ, next look HH:MMZ, wake by HH:MMZ`, or woken and waiting); three help lines | 0 |
 | `check` | runs every script in `heartbeat.d/` and the core's own `routines` input (one item per due routine occurrence; see *Routines*), aggregates, records seen keys, logs, commits; prints the digest or one line | 0 nothing new · 10 new · 20 degraded · 2 cannot run |
 | `cycle begin [--full] [--skip-hook <name>]…` | refuses (exit 2, naming `log migrate`) a checkout still set up for the old log files, writing nothing; refuses (exit 2, naming the installed ones) a `--skip-hook` that names no script in `cycle.d/begin/`; refuses while another writer holds the checkout; takes the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forwards a clean checkout that is behind, and makes one that cannot an item; with `sync` also pushes the checkout's own commits (*The checkout and its remote*); records a `stopped` outage if overdue; runs `cycle.d/begin/` but the scripts named by `--skip-hook` ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); runs `check`, or a fast check when a wake file woke it ([A fast cycle](#a-fast-cycle)); on 0 pushes what the check committed on the program branch (with `sync`, as below), releases and prints the closing line, which with `sync` says `records pushed` or `records not pushed: <why>` when there was anything of the checkout's own to push. With `loop.schedule: "monitor"`, on 0 and on 30 it also prints a `wake` field: the schedule monitor's state and the one `Monitor` call to make now | as `check`; 30 wait |
-| `cycle end --records N [--degraded] [--summary TEXT]` | runs `cycle.d/end/`; pins the watermark to this cycle's check time; writes `finished` with what the cycle staged as one log commit; pushes it; with `repo_sync: sync` and commits on the program branch that origin does not have, syncs them as `cycle begin` does and says `records pushed` or `records not pushed: <why>` on the closing line; releases; prints whatever `cycle.d/end/` scripts printed (due promises, owed fixes), then, when a wake file gained lines since this cycle's check, an `arrived` field and `next 0 arrived` with no `wake` field ([A fast cycle](#a-fast-cycle)), else `next <s> <reason>`; a `memory` line when the memory review is due and a `routines` field with one line per other due routine (neither alongside a `sleep` field); a `worktrees` line when a worktree is stale or a process is left running from one, looked for at the first `cycle end` of each day (*Worktrees and stray processes*); with `loop.schedule: "monitor"`, then a `wake` field with the schedule monitor's state and the one `Monitor` call to make now, and no self-paced guidance | 0 · 1 refused (nothing written; the lock released) or could not commit (the lock kept) |
+| `cycle end --records N [--degraded] [--summary TEXT]` | runs `cycle.d/end/`; pins the watermark to this cycle's check time; writes `finished` with what the cycle staged as one log commit; pushes it; with `repo_sync: sync` and commits on the program branch that origin does not have, syncs them as `cycle begin` does and says `records pushed` or `records not pushed: <why>` on the closing line; releases; prints whatever `cycle.d/end/` scripts printed (due promises, owed fixes), then, when a wake file gained lines since this cycle's check, an `arrived` field and `next 0 arrived` with no `wake` field ([A fast cycle](#a-fast-cycle)), else `next <s> <reason>`; a `memory` line when the memory review is due and a `routines` field with one line per other due routine (neither alongside a `sleep` field); a `worktrees` line when a stray worktree is stale, a leased one's branch has merged or is gone, or a process is left running, looked for at the first `cycle end` of each day (*Worktrees*); with `loop.schedule: "monitor"`, then a `wake` field with the schedule monitor's state and the one `Monitor` call to make now, and no self-paced guidance | 0 · 1 refused (nothing written; the lock released) or could not commit (the lock kept) |
 | `check --peek` | runs every script in `heartbeat.d/` and the `routines` input, and prints the count of new items per input; records nothing, logs nothing, commits nothing, and leaves the watermark and the seen keys alone, so the cycle that follows sees the same items. Each script also gets `OPSBOT_PEEK=1`: an adapter that keeps state of its own (a baseline it updates) must leave that state alone when it is set, or the check that follows misses what the peek saw | 0 nothing new · 10 new · 20 degraded · 2 cannot run |
 | `sleep tick [--dry-run]` | the sleep timer's one command, a no-op unless `.git/opsbot-sleep` exists and `sleep` is set. Going down: once the session is idle by the nudge's test (the runtime's `idle` or `done`, or `working` with the session log showing the turn ended), types `/compact` through the adapter when `sleep.compact` is set, and marks the sleep begun. Every text it types is recorded in the sleep file's `typed`. Asleep: wakes the session, typing `<loop.prompt> (woken: <reason>)` through the adapter, when the operator wrote to the session since the decision (a typed prompt, never a slash command or the timer's own keystrokes; see *Sleep*), when a wake file has a line past the count its check started from, when the recorded due time has passed, when `max_minutes` since the decision is up, or when `check --peek` exits 10 or 20 (tested in that order, the peek last and only once the sleep has begun); otherwise records its look and does nothing. Any of these while going down is a wake, not a compaction. A busy session is woken at a later tick; one that cannot be reached, or sits at a dialog, is recorded as woken unsent and tried again. A wake not followed by a `cycle begin` within `watchdog_minutes` is told to the operator once through `escalate.d/` and recorded as a `stopped` outage from the wake. `--dry-run` types and writes nothing | 0 · 1 could not reach the runtime, or could not tell the operator |
 | `wake backstop --key <key> --at <ISO time> [--grace <seconds>] --reason <text>` | the listeners' one wake routine, so no listener carries its own: waits `grace` (default 20) for a check begun after the event or the key seen on the log branch; waits out a cycle that was already running and looks again; skips the wait when the bot is asleep; then runs `nudge --now`, again every 10 seconds, until the outcome is `woke` or `cooldown`, a newer check begins, the key is seen, or 30 minutes pass. Prints one line (`woken by monitor`, `nudged after <n>s`, `nudged after cycle`, `already woken`, `asleep: nudged`, `gave up`) and exits 0. Several running at once share one nudge through the nudge's own claim | 0 · 2 |
 | `wake wait --until <epoch seconds>` | the schedule monitor's poller, run by the session's one `Monitor` call and by nothing else: polls every 2 seconds from the line counts the last check recorded; prints the new lines of any wake file, each prefixed with the file's basename and cut to 300 characters, at most 20, and exits 0; or prints `cycle due` and exits 0 when the time passes. Without a recorded count for a file it starts at that file's end. A time more than 1 800 seconds ahead is refused | 0 · 2 |
 | `next-delay` | reads the log and the cadence table; prints `<seconds> <reason>`. With `loop.schedule: "monitor"` no delay passes 1 740 seconds (29 minutes: the delay plus the monitor's one-minute margin stays inside the harness's 30-minute limit), and a capped reason says so: `night (capped at 29 min: a monitor's limit)` | 0 |
-| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
-| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, promised times, delegation rubric, worktrees and stray processes); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
+| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), the worktree hooks (a `PreToolUse` hook on `Bash` running `worktree guard`, and `WorktreeCreate` and `WorktreeRemove` hooks running `worktree create-hook` and `worktree remove-hook`, each with the shim's absolute path; Claude Code adds hooks given in `--settings` to those in the settings files, it does not replace them) with `TREEHOUSE_ROOT`, `TREEHOUSE_NO_UPDATE_CHECK=1` and the mark `OPSBOT_WORKTREE_HOOKS=on` in its `env` and the process environment (*Worktrees*), and `loop.prompt` as the first message; `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
+| `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, promised times, delegation rubric, worktrees); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status|release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
 | `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · session-ended · stopped`; times default to now; end closes the open one | 0 |
 | `watchdog [--dry-run]` | if no cycle has logged within `watchdog_minutes`, escalates once per outage through `escalate.d/` and records it; records the end when cycles resume. While `.git/opsbot-sleep` exists it says asleep and escalates nothing (the sleep timer watches a wake), but still records the end of an outage that cycles have closed | 0 · 1 could not escalate (no script, or every one failed) |
 | `nudge [--now [--reason TEXT]] [--dry-run]` | if quiet past `nudge_minutes`, no lock, cooldown passed, and the runtime reports idle, re-issues `loop.prompt` verbatim through the runtime adapter; `--now` skips the quiet test and has its own shorter cooldown | 0 · 1 |
-| `worktrees [--prune] [--json-out <path>]` | the checkout's worktrees and the processes left running from one; `--prune` removes only the safe ones and stops no process; see *Worktrees and stray processes* | 0 |
+| `worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch]` | leases a worktree from the pool under the configured root for the bot's checkout or another repository, and prints its path and lease id; see *Worktrees* | 0 · 1 treehouse failed · 2 bad flag or setting |
+| `worktree return <path\|lease id> [--force]` | returns a leased worktree to the pool only when nothing would be lost, else refuses naming what is in it; `--force` discards uncommitted changes and lets treehouse stop its processes; see *Worktrees* | 0 · 1 refused or failed · 2 |
+| `worktree guard` | the `PreToolUse` body on `Bash`: refuses a command that would run `git worktree add`, naming what to run instead; see *Worktrees* | 0 · 2 refused |
+| `worktree create-hook` / `worktree remove-hook` | the `WorktreeCreate` and `WorktreeRemove` bodies: Claude Code's own worktrees become leases from the pool; see *Worktrees* | 0 · 1 |
+| `worktrees [--prune] [--json-out <path>]` | the pool (who holds each worktree), the strays (a worktree outside the pool, a clone of the bot's repository in a temporary place) and the processes left running; `--prune` removes the safe strays and runs treehouse's prune on the pool, and stops no process; see *Worktrees* | 0 |
 | `infra install|uninstall|status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
-| `hook install|uninstall|status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks, project scope by default | 0 |
+| `hook install|uninstall|status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks, project scope by default; `status` also lists the three worktree hooks, which `start` passes and `install` does not write: each `start` when it is not in the file, `installed` when it is, and, run inside a session, whether this session carries `start`'s mark | 0 |
 | `hooks list [--point P]` | every script that will run at each lifecycle point, in order, with its source | 0 |
 | `log tail [--n N]` | the last N cycle lines, one per row | 0 |
 | `log append <ledger>` / `log append posts/<channel>` | appends the JSON record(s) on stdin (one object, an array, or one per line; one commit for all) to a ledger in `log.ledgers` or to a channel's post log, filed by `at` (an ISO time in UTC, default now); while a cycle holds the checkout they are staged and ride its commit, otherwise they are a commit of their own. Refuses an undeclared ledger, a missing declared field, a bad `at`, and a record that sets `ledger`, `channel` or `hash` | 0 · 1 not written · 2 refused |
@@ -431,79 +439,244 @@ around it or waits for nothing. Only a time something outside the bot sets is wo
 > - **The same goes for your record and your console:** no durations for your own work in a
 >   plan, a status line or a hand-off.
 
-## Worktrees and stray processes
+## Worktrees
 
-Bots dispatch builder agents into git worktrees, and leave them behind: the worktrees of merged
-branches pile up in the live checkout, some of them locked, and background processes started from
-a worktree or a scratch directory keep running for weeks after the directory is gone. A kit
-section rides every cold-start pack, sorted right after the delegation section, and a command
-shows what is left.
+Bots dispatch builder agents into git worktrees, and left to themselves they put them
+anywhere: in the live checkout, in `.scratch/`, in temporary clones, where they pile up with
+the processes started in them. Every worktree a bot uses now comes from one pool of reusable
+worktrees, managed by [treehouse](https://github.com/kunchenguid/treehouse) (MIT), under one
+root the host sets. A kit section rides every cold-start pack, sorted right after the
+delegation section; one command hands worktrees out and takes them back; hooks refuse the
+other ways; and one command shows what is left.
 
 **`references/pack/22-worktrees.md`**, verbatim:
 
-> # Clean up the worktrees and processes you start
+> # Worktrees come from the pool
 >
-> A builder you dispatch works in a git worktree. Left behind, worktrees pile up in your
-> checkout, and a process started in one keeps running for weeks after its directory is gone.
+> Every git worktree you or a builder works in comes from one pool, under the root your host
+> sets, so none piles up in your checkout.
 >
-> - **One place.** A builder's worktree goes under `.claude/worktrees/` in your checkout, which
->   git already ignores. Never under `.scratch/`, and never a clone in a temporary directory when
->   a worktree will do.
-> - **One worktree per pull request**, named for its branch.
-> - **You remove what you dispatched**, in the same cycle you learn that its pull request merged
->   or was abandoned: `git worktree remove <path>`, then, when it merged, delete the local branch
->   (`git branch -d <branch>`). Unlock it first (`git worktree unlock <path>`) only when the
->   agent that locked it is no longer running.
-> - **Look before you remove.** A worktree with uncommitted changes or commits that are not
->   pushed stays. Say so in the record: which worktree, what is in it, and why it stays.
-> - **No process outlives its work.** A watcher, a dev server or a `tail` started from a worktree
->   or a scratch directory is stopped when the work that started it ends. A process that must
->   keep running belongs in a unit the kit renders (a script in `opsbot.d/monitor.d/`), never in
->   a backgrounded shell.
-> - **`opsbot-core worktrees`** lists every worktree with its branch and state, and every process
->   of yours running from a worktree, from `.scratch/`, or from a folder of your checkout that
->   is gone.
->   `--prune` removes only the worktrees that are safe to remove. It never stops a process: stop
->   those yourself once you know what started them.
+> - **Only `opsbot-core worktree get`.** `opsbot-core worktree get --branch <branch> --label
+>   <what>` (`--repo <path>` for another repository) leases one and prints its path. A hook
+>   refuses `git worktree add`. Never put a worktree in your checkout or `.scratch/`, and never
+>   clone into a temporary directory when a worktree will do. Get the worktree first, then send
+>   the builder into that path. The Agent tool's own worktree isolation leases from the pool
+>   too, and is never returned for you: return it as well.
+> - **One per pull request.** Return it in the cycle you learn its pull request merged or was
+>   abandoned: `opsbot-core worktree return <path>`.
+> - **Unfinished work stays.** `worktree return` refuses a worktree with uncommitted changes,
+>   unpushed commits or a running process, and says which. Keep it, and say in the record which
+>   worktree, what is in it, and why it stays. `--force` throws that work away: only for work
+>   you know is abandoned.
+> - **No process outlives its work.** A watcher, a dev server or a `tail` started from a
+>   worktree or a scratch directory is stopped when the work that started it ends. A process
+>   that must keep running belongs in a unit the kit renders (a script in
+>   `opsbot.d/monitor.d/`), never in a backgrounded shell.
+> - **`opsbot-core worktrees`** shows the pool and who holds each worktree, every stray (a
+>   worktree outside the pool, a clone of your repository in a temporary directory) and every
+>   process left running. `--prune` removes the strays that are safe to remove and the pool's
+>   merged, idle worktrees. It never stops a process.
 
-**`worktrees [--prune] [--json-out <path>]`.** It fetches `origin` with `--prune` (so a branch
-deleted there reads as gone; a failed fetch is a note, and the last fetch is used), then lists:
+**The root.** `host.worktrees.root` in `opsbot.json` (opsbot-host's settings, which also put
+treehouse and the root in place on the host) is the treehouse root for every worktree the bot
+uses: an absolute path, `~/` allowed, default `~`. The pool directory is `<root>/.treehouse/`,
+and each repository's pool is `<root>/.treehouse/<repo>-<hash>/`, with one numbered slot per
+worktree (treehouse's own layout). Every treehouse call the core makes passes `--root` with
+the expanded root and runs with `TREEHOUSE_NO_UPDATE_CHECK=1`. A worktree is in the pool when
+its path is inside the pool directory; any other worktree of the bot's repositories is a
+stray. `OPSBOT_VOLATILE_DIRS` (a `:`-separated list) replaces the list of volatile places the
+root may not be in, for tests.
 
-- every worktree of the checkout, the checkout itself first: its path, its branch, its state
-  (`checkout`, `missing` when the directory is gone, `merged` when the branch is an ancestor of
-  the default branch, `gone` when its upstream was deleted from origin, else `open`), the files
-  with uncommitted changes (untracked ones included; for the checkout itself, not the paths
-  gitsheets left behind `HEAD`, as *The checkout and its remote* defines them), the commits on its branch that no remote
-  branch and the default branch have, its lock (the reason, and when the reason names a pid,
-  whether that process is still running), its age (since it was added), and whether `--prune`
-  would remove it or why not. The default branch is `origin/HEAD`, else `origin/main`,
-  `origin/master` or `origin/develop`, else the checkout's own branch;
-- every process owned by the bot's user whose working directory, or an absolute path on whose
-  command line, is inside a worktree of this checkout (the checkout itself aside) or inside its
-  `.scratch/`, or is a path inside the checkout or one of its worktrees that no longer exists (a
-  removed worktree or scratch folder; a process whose directory is gone elsewhere is not this
-  checkout's to report): its pid, its parent's pid, its age,
-  what ties it to the checkout, its working directory and its command. Read from `/proc`; where
-  there is none, no process is listed and a note says so.
+**`worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>]
+[--no-fetch]`.** Leases a worktree for the bot's checkout, or for the repository at `--repo`
+(its main checkout when the path is inside a linked worktree). It runs `treehouse --root
+<root> get --lease --json --lease-holder <name>:<label>` in that repository, with `-b
+<name>`, `--base` and `--no-fetch` passed through. The label defaults to the branch, else
+`worktree`; it is letters, digits, `.`, `_`, `/` and `-`, at most 64. Treehouse fetches
+`origin` first (unless `--no-fetch`), reuses an idle clean slot whose work has landed or makes
+a new one, and leaves it on a detached `HEAD` at the base unless `--branch` names a new branch,
+which must not exist yet. Prints the path, the lease id, the holder, the branch and the base,
+and how to return it; records the lease in `.git/opsbot-worktree-leases.json`. Exit 2 for a
+bad flag, a bad setting or a `--repo` that is not a git checkout; exit 1 when treehouse is
+missing (naming `opsbot-host worktrees install`) or fails (with its last message).
 
-`--prune` removes a worktree only when all of these hold: it is merged or gone (or its directory
+**`worktree return <path|lease id> [--force]`.** The argument is a path inside a pool slot, or
+a lease id from the record. The slot is looked up in `treehouse status --json` of its
+repository. A path outside the pool is refused as a stray (`worktrees` lists it); a slot that
+is not leased has nothing to return (exit 0, said); a slot leased by a holder that is not this
+bot's (`<name>:`) is refused. Without `--force` the worktree is returned only when nothing
+would be lost: no uncommitted change (untracked files included), no commit that no
+remote-tracking branch and the slot's base branch contain, and no process treehouse would stop
+there. When the installed treehouse has `return --if-clean` the core delegates to it (`return
+--if-clean --if-lease-id <id>`, which checks all three under treehouse's lock and changes
+nothing when one fails); otherwise it checks the three itself and then runs `treehouse return
+--if-lease-id <id>` with no terminal, which refuses a dirty worktree on its own (exit 3). A
+refusal names each blocker with what is there (the files, the commits, the processes), keeps
+the lease and the record, and exits 1. `--force` runs `treehouse return --force --if-lease-id
+<id>`: treehouse stops the processes left in the worktree, discards uncommitted changes and
+resets it. It refuses even then when `HEAD` has commits no branch and no remote-tracking
+branch holds, since a reset would orphan them. A returned slot keeps its branch (treehouse
+never deletes one); its record row is dropped.
+
+Without `--if-clean`, the checks and the return are two steps, so a commit made on a detached
+`HEAD`, or a process started, between them is not seen; treehouse's own refusal of a dirty
+worktree still holds. Treehouse releases with `--if-clean` close that gap.
+
+**The guard (`worktree guard`).** A `PreToolUse` hook on the `Bash` tool. It reads the hook's
+JSON from stdin and refuses (exit 2, the reason on stderr, which is where Claude Code reads
+it) a command that would run `git worktree add`, saying to run `opsbot-core worktree get`
+instead. Anything else, and anything it cannot read, it lets through (exit 0, nothing
+printed), so a mistake in it never stops legitimate work. It splits the command into simple
+commands at `;`, `&`, `&&`, `|`, `||`, newlines, `(`, `)`, `{`, `}`, `$(` and backquotes,
+outside quotes; drops comments and here-document bodies; skips leading `NAME=value`
+assignments and the wrappers `env` (with its options and assignments), `command`, `exec`,
+`nohup`, `time`, `nice`, `sudo` and `timeout`; and looks into the string given to `bash -c`,
+`sh -c`, `zsh -c` and `eval`. A simple command is refused when its program is `git` (any
+path ending `/git`), then any of git's global options (`-C <dir>`, `-c <key=value>`,
+`--git-dir`, `--work-tree`, `--namespace`, `--no-pager`, `-P`, `--bare` and the rest), then
+`worktree`, then `add` as the first word after `worktree`'s own options.
+
+| Command | Result |
+| --- | --- |
+| `git worktree add ../x -b feat` | refused |
+| `git -C /repo worktree add /tmp/x` | refused |
+| `git -c core.hooksPath=/dev/null worktree add x` | refused |
+| `GIT_DIR=.git git worktree add x` | refused |
+| `cd repo && git worktree add x` · `make; git worktree add x` · `(git worktree add x)` | refused |
+| `bash -c "git worktree add x"` · `eval 'git worktree add x'` | refused |
+| `/usr/bin/git worktree add x` · `env -i git worktree add x` · `sudo -u bot git worktree add x` | refused |
+| `git worktree list` · `remove` · `prune` · `unlock` · `lock` · `move` · `repair` | allowed |
+| `grep -r "git worktree add" .` · `echo git worktree add` · `# git worktree add` | allowed |
+| `git commit -m "git worktree add"` · `git log --grep 'worktree add'` | allowed |
+| a here-document whose body says `git worktree add` | allowed |
+| `opsbot-core worktree get` · `treehouse get --lease` | allowed |
+
+What it does not catch, and lets through: a git alias (`git wt add`), a variable or
+substitution standing for `git` or `add` (`$GIT worktree add`), a script or a `Makefile` that
+runs it, a here-document fed to a shell (`bash <<EOF`), `xargs` and `find -exec`, another
+language's `system()`, and a worktree made by any tool that is not the Bash tool. Treehouse's
+own git calls never pass through the Bash tool. The pack's rule covers what the hook misses,
+and `worktrees` lists any stray that results.
+
+**Claude Code's own worktrees.** Claude Code makes a worktree for `claude --worktree`, the
+`EnterWorktree` tool, a subagent with `isolation: "worktree"`, a workflow's agents, a
+background session and `claude remote-control` in worktree mode. A `WorktreeCreate` hook
+replaces its default `git worktree add` for all of them; a `WorktreeRemove` hook runs when
+Claude Code removes one that hook made (Claude Code documentation, *Hooks*, *WorktreeCreate*
+and *WorktreeRemove*; checked against Claude Code 2.1.340). The contract:
+
+- `WorktreeCreate` gets JSON on stdin with the common fields (`session_id`, `transcript_path`,
+  `cwd`, `hook_event_name`) and `name`, a slug such as `bold-oak-a3f2`. A command hook prints
+  the worktree's absolute path as the last non-empty line of stdout and everything else on
+  stderr; a non-zero exit, or no path, fails the worktree. The path must be normalized and
+  must not pass through a symlink inside the repository. The hook replaces git entirely, so
+  Claude Code's `.worktreeinclude` processing does not run (treehouse seeds from the committed
+  `.worktreeinclude` itself).
+- `WorktreeRemove` gets `worktree_path`, the path the create hook printed. Exit 0 means
+  removed; Claude Code does not fall back to git, so a hook that keeps the directory and exits
+  0 leaves it on disk. A non-zero exit with the directory still there fails the removal and
+  keeps the worktree. Its output is discarded. It runs when an interactive worktree session
+  ends and the worktree is removed, on `ExitWorktree`, when a background session is deleted,
+  and at the end of a `remote-control` worktree session; it never runs for a subagent's or a
+  workflow agent's worktree: Claude Code keeps those for the caller to remove.
+
+`worktree create-hook` reads that input, finds the repository from `cwd` (its main checkout),
+and leases a slot as `worktree get` does, with the holder `<name>:agent:<slug>` and a new
+branch `worktree-<slug>` (Claude Code's own name for one) unless that branch exists, when the
+slot stays detached and stderr says so. It records the lease and prints the path last on
+stdout. When treehouse is missing or fails it exits 1 with the reason on stderr, so the
+worktree fails rather than falling back to one outside the pool. `worktree remove-hook`
+returns the slot at `worktree_path` exactly as `worktree return` does without `--force`; when
+that refuses, it exits 1 with the blockers on stderr and the worktree stays leased with its
+work in it. Then, when the branch it made is merged into the base, it deletes the branch
+(`git branch -d`). A path outside the pool exits 1 and leaves the directory alone. A
+subagent's worktree is never returned by Claude Code, so it stays leased under
+`<name>:agent:<slug>` until the bot returns it; `worktrees` lists it with its holder.
+
+There is no setting for the directory Claude Code puts its own worktrees in
+(`.claude/worktrees/` in the repository); the hook is the only way to move them.
+
+**How the hooks reach a session.** `start` puts all three in its one `--settings` object, with
+the shim's absolute path. Claude Code adds hooks from `--settings` to those in the user,
+project and local settings files rather than replacing them: checked with Claude Code 2.1.340,
+a session started with a `SessionStart` and a `PreToolUse` hook in `--settings` and another of
+each in the project's `.claude/settings.json` ran all four, and the `--settings` hook's exit 2
+refused the Bash call. So nothing is written to `.claude/settings.json`, and the gate hooks
+`hook install` writes there keep working beside them. The same object's `env` carries
+`TREEHOUSE_ROOT`, `TREEHOUSE_NO_UPDATE_CHECK=1` and the mark `OPSBOT_WORKTREE_HOOKS=on`, also
+put in the process environment. `hook status` lists the three; *Session drift* reports a
+session started without them (no mark, and not all three in the project or user settings
+file) or with another `TREEHOUSE_ROOT`.
+
+**`worktrees [--prune] [--json-out <path>]`.** It fetches `origin` with `--prune` in each
+repository (a failed fetch is a note, and the last fetch is used), then lists, for the bot's
+checkout and every repository named in `.git/opsbot-worktree-leases.json`:
+
+- **the pool**: each slot from `treehouse status --json`: its name, path, status (`leased`,
+  `available`, `in-use`, `dirty`, `locked`, `damaged` …), branch, holder and since when, the
+  processes in it, and for a leased slot whose branch is merged into the default branch or
+  gone from origin, `return it`. When treehouse is missing the pool is not listed and a note
+  names the fix;
+- **the strays**: every other git worktree of the repository (the checkout itself aside), in
+  `.claude/worktrees/`, `.scratch/`, a temporary directory or anywhere else, with its branch,
+  its state (`missing`, `merged`, `gone`, `open`), its uncommitted files, its commits that no
+  remote branch and the default branch have, its lock (the reason, and whether a pid it names
+  still runs), its age, and whether `--prune` removes it or why not. The default branch is
+  `origin/HEAD`, else `origin/main`, `origin/master` or `origin/develop`, else the checkout's
+  own branch;
+- **the clones**: a directory owned by the bot's user directly in, or one level below, `/tmp`,
+  `/var/tmp`, `$TMPDIR` or the checkout's `.scratch/`, whose `.git/config` names one of the
+  repositories' `origin` URLs: its path, its branch, its uncommitted files, its commits on no
+  remote branch, and whether it is safe to remove (clean, nothing unpushed). They are never
+  removed by `--prune`: deleting a directory is the bot's or a person's call once they have
+  looked;
+- **the processes**: every process owned by the bot's user whose working directory, or an
+  absolute path on whose command line, is inside a stray, a clone or the checkout's
+  `.scratch/`, or is a path inside the checkout or one of its worktrees that no longer exists:
+  its pid, its parent's pid, its age, what ties it to the checkout, its working directory and
+  its command. Read from `/proc`; where there is none, a note says so. A slot's own processes
+  are in its pool row.
+
+`--prune` removes a stray only when all of these hold: it is merged or gone (or its directory
 is missing, when only git's record of it is pruned); it has no uncommitted file; none of its
-commits is missing from every remote branch and the default branch; and it is not locked, or its
-lock names a pid that is no longer running (it is unlocked first). It runs `git worktree remove`
-(never forced), then `git branch -d` for a merged branch; a gone branch that is not merged is
-kept. It never stops a process: it lists them with their pid and command, for the bot to stop
-once it knows what started them. `--json-out <path>` writes the full lists, as JSON, to a file.
-Exit 0.
+commits is missing from every remote branch and the default branch; and it is not locked, or
+its lock names a pid that is no longer running (it is unlocked first). It runs `git worktree
+remove` (never forced), then `git branch -d` for a merged branch. Then it runs `treehouse
+--root <root> prune --yes` in each repository, which removes only clean, idle, unleased slots
+whose `HEAD` has landed, and reports its summary line. Neither stops a process: treehouse
+stops the processes in a worktree only on `worktree return --force`. `--json-out <path>`
+writes the full lists, as JSON, to a file. Exit 0.
 
 A branch merged by squash shows its commits as on no remote branch once origin deletes it, so
-its worktree is kept: the command cannot tell those commits are in the default branch.
+its stray is kept: the command cannot tell those commits are in the default branch.
 
-**The one line.** When any worktree is stale (merged, gone, or missing) or any process is listed,
-`cycle end` prints a `worktrees` line with both counts and the command to run. It looks once a
-day, at the first `cycle end` of the bot's local date (`.git/opsbot-worktrees-looked` keeps the
-day; it is never committed), so the line is said at most once a day and no other cycle pays for
-the look. The cold-start pack's cycle-log section carries the same line every time. Neither
-fetches; both read the last fetch.
+**The one line.** When any stray is stale (merged, gone or missing), any leased slot's branch is
+merged or gone, or any process is listed, `cycle end` prints a `worktrees` line with the counts
+and the command to run. It looks once a day, at the first `cycle end` of the bot's local date
+(`.git/opsbot-worktrees-looked` keeps the day; it is never committed), so the line is said at
+most once a day and no other cycle pays for the look. The cold-start pack's cycle-log section
+carries the same line every time. Neither fetches nor calls treehouse; both read git and the
+last fetch.
+
+**Moving an existing bot.** In order:
+
+1. Choose the root. On a host whose `/` is short of space and which has a data disk, a root
+   person makes the bot's directory there (`sudo install -d -o <bot> -g <bot> -m 700
+   /mnt/data/<bot>`), and the operator sets `"host": {"worktrees": {"root":
+   "/mnt/data/<bot>"}}` in `opsbot.json` and commits it. Otherwise leave it unset (`~`).
+2. As the bot's user, from the checkout: update the kit skills, then `opsbot-host worktrees
+   install` and `opsbot-host status` until the worktree rows are `ok` (and the docker rows,
+   unless `host.docker` is `false`; the docker group is a root step and needs a new login).
+3. Restart the session with `start --continue`, so it carries the hooks and `TREEHOUSE_ROOT`.
+   `cycle begin` says so once if it did not.
+4. `opsbot-core worktrees`: the old worktrees under `.claude/worktrees/` and elsewhere are now
+   strays. `--prune` removes the safe ones. The rest (open pull requests, uncommitted or
+   unpushed work, a live lock) are listed with the reason; the bot finishes or hands over that
+   work, then removes each with `git worktree remove`, or a person does. A temporary clone is
+   listed, never removed. New work goes into the pool from here on.
+5. Take out of the bot's own rule card, `CLAUDE.md` and any routine every line that names
+   another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
+   to run `git worktree add`; the pack's section is the rule.
 
 ## Rules the commands enforce
 
@@ -519,7 +692,7 @@ fetches; both read the last fetch.
 - An item with `report: false` has its keys recorded as seen and is never shown or counted as new; a check whose only items are `report: false` is nothing new. The log counts them per input as `quiet`, only when there are any. Any other `report` value is ignored.
 - `cycle end` refuses a future time, a backwards move, or no check since the lock.
 - The cold-start pack's `wake.d/` sections share a budget of their own (6 000 bytes) and are truncated with "… N more lines". The rule card, the kit's sections and the session-log section are whole and outside it: a long rule card never takes room from what the bot owes. Keeping the rule card short is the bot's job; the kit does not cut it.
-- House rules that must be in front of every session (how to write, how to cite an issue or a pull request, when to delegate, how to clean up worktrees and processes, how to read the digest, where scratch files go, what memory is for) ship inside the skill as `references/pack/*.md` and ride the pack, so they are updated by `npx skills update` and never copied into a bot's CLAUDE.md. `OPSBOT_PACK_DIR` overrides the directory. A section named `NN-memory.md` rides only while auto memory is on.
+- House rules that must be in front of every session (how to write, how to cite an issue or a pull request, when to delegate, where worktrees come from and how processes end, how to read the digest, where scratch files go, what memory is for) ship inside the skill as `references/pack/*.md` and ride the pack, so they are updated by `npx skills update` and never copied into a bot's CLAUDE.md. `OPSBOT_PACK_DIR` overrides the directory. A section named `NN-memory.md` rides only while auto memory is on.
 - The digest is read whole, never filtered, and a stream item's `reply` field (the channel skill computes it: the thread when the message is threaded, else the message itself) is where the answer goes. Why: a bot that trimmed its digest to the text answered two questions in a third thread; the columns are the addresses.
 - The gate denies every tool while the pending flag is set and the pack has not been
   read whole; a read with an offset or limit does not clear it.
@@ -577,6 +750,7 @@ notice already ended it), then the exact call to arm. The cold-start pack carrie
 the last kit section, titled so the session arms before anything else; `cycle begin` and
 `cycle end` carry them as a `wake` field. Without a session log the state is `unknown` and
 the call is printed as the thing to do.
+
 - The bundle emits resolved paths, never bare command names.
 
 ### The schedule monitor
