@@ -5,7 +5,7 @@ depends: [console-and-record, opsbot-github]
 specs:
   - specs/skills/opsbot-core.md
   - specs/skills/opsbot-github.md
-pr: TBD
+pr: 183
 ---
 
 # Two timing tests that raced the clock; an ask is raised once
