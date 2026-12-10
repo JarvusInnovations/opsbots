@@ -467,6 +467,8 @@ their attention for them. A typed `@name` notifies nobody, and to the bot it loo
 >   message. Do not mention them again for the same thing until they answer or it is due.
 > - **A group mention** (everyone in a channel, everyone online, a whole team) is for
 >   something that affects all of them now, like an outage. Otherwise never.
+> - **Answering a request is not a mention.** Reply in the person's own thread; the next
+>   section says when to tell them you have it before you start the work.
 > - **A mention is the platform's real mention, made from the person's id in your record**
 >   (in Slack, `<@U…>`). An `@name` you typed is plain text that notifies nobody and looks
 >   like it did.
@@ -479,7 +481,11 @@ their attention for them. A typed `@name` notifies nobody, and to the bot it loo
 A fifth kit section rides every cold-start pack, right after the attention section and ahead of
 the mode section. A bot that tells a person its own work will be done "by 5 p.m." has made the
 time up: an agent's guess at its own duration is nearly always far too long, and the person plans
-around it or waits for nothing. Only a time something outside the bot sets is worth giving.
+around it or waits for nothing. Only a time something outside the bot sets is worth giving. The
+same section carries the acknowledgement: when an answer needs work first, the bot says at once,
+in the person's thread, that it has the request and what it will do, then does it; a person who
+sees nothing for a while cannot tell a bot at work from one that missed them. The attention
+section points here, so the rule has one home.
 
 **`references/pack/19-promised-times.md`**, verbatim:
 
@@ -505,6 +511,23 @@ around it or waits for nothing. Only a time something outside the bot sets is wo
 >   them, never a forecast of your own work.
 > - **The same goes for your record and your console:** no durations for your own work in a
 >   plan, a status line or a hand-off.
+>
+> When a person asks for something and the answer needs work first, say you have it before you
+> start. This holds on every channel you speak in: Slack, Google Chat, WhatsApp, a mail thread
+> where you answer people. Your own posting rules still apply: a bot that only drafts for its
+> operator says it to the operator.
+>
+> - **Reply in their thread at once, in one short line:** that you have it and what you will
+>   do. "On it: building the stacked chart." Then do the work, then answer in the same
+>   thread. Work is anything past the first step of your turn: a longer lookup, a build, a
+>   change, a run.
+> - **When one check brings several requests,** acknowledge every thread you will not answer
+>   first, before you start any of the work, then take them oldest first. A follow-up in a
+>   thread you are already working on changes that work; it is not a new request.
+> - **No acknowledgement when the answer fits in that same reply,** and never a second one for
+>   the same request.
+> - **A reaction from your listener is a receipt, not an acknowledgement.** When work is
+>   needed, the line is still owed.
 
 ## Worktrees
 

@@ -177,8 +177,9 @@ the list).
 | `poll_seconds` | how often a space whose subscription Google refused is polled for new messages | `20` |
 | `max_polled` | spaces polled at most; one refused past it fails `ensure` and the health input | `5` |
 | `retry_refused_minutes` | how often a polled space's subscription is tried again, quietly | `60` |
-| `receipt_emoji` | the reaction on a DM or a mention as it wakes the bot: a Unicode emoji (`"👀"`), not a name. Unset: none. Adds `chat.messages.reactions.create` to the sign-in | unset |
+| `receipt_emoji` | the reaction on a message as it wakes the bot: a Unicode emoji (`"👀"`), not a name. Unset: none. Adds `chat.messages.reactions.create` to the sign-in | unset |
 | `ack_emoji` | the reaction once the check that ran the bot's chat reader has seen the message's line (the second reaction means read); as `receipt_emoji` | unset |
+| `react_to` | which wakes get the reactions: `"all"`, every message that wakes the bot (a DM, a mention, a message `wake_on_every_message` covers, polled or pushed, and an `unchecked` one), or `"addressed"`, a DM or a mention only (for a busy space the bot hears whole) | `"all"` |
 | `ack_timeout_minutes` | how long an ack waits for the key to be seen before it is dropped | `30` |
 
 No default names a project, an address or a zone. A missing required key makes the listener
@@ -380,8 +381,15 @@ failed, or for the Meet push's health: no state; a problem stands; no subscripti
    "spaces/…/messages/…", "recorded_at": …}` (an edit's key adds `:edit:<event id>`). Never a
    word of the text, never the sender. **Then** the state, **then** the acknowledgement, **then**
    the backstop (`--reason chat`), **then** the receipt.
-6. **Reactions**, when set, as the Slack listener does. `receipt_emoji` lands on a `dm` or
-   `mention` (pushed or polled) as it is recorded, never awaited by the wake. `ack_emoji` lands
+6. **Reactions**, when set, as the Slack listener does: reactions follow hearing. `receipt_emoji`
+   lands on every message line as it is recorded, whatever its reason (`dm`, `mention`, `space`,
+   their polled forms, `unchecked`), so a person who replies in a thread the bot hears whole sees
+   it was heard without tagging it; with `react_to: "addressed"`, only on a `dm` or a `mention`.
+   Never on a `new-space` line (no message) or the account's own message (never woken). Never
+   awaited by the wake: a burst wakes the bot at once and its reactions queue, one space at a
+   time, at most 5 a second in a space (Chat's limit for reaction creates) and 10 a second
+   overall (under the 600 a minute per project); a 429 is waited out twice (1 s, then 2 s), then
+   is a failure. `ack_emoji` lands
    once `$OPSBOT_CORE log seen <key>` says the line's key is seen: `16-chat-push` prints the key
    as a `report: false` item, and the check records it only when it ends, after every input it ran,
    the bot's chat reader among them (a fast check runs the inputs the wake file's entry names; a

@@ -23,9 +23,11 @@
 //       account, space, message, recorded_at}: never a word of the text, never the sender;
 //   4. then writes its state (temporary file, rename), then acknowledges the batch;
 //   5. then runs `$OPSBOT_CORE wake backstop`, detached, one at a time;
-//   6. with receipt_emoji set, reacts with it on a DM or a mention it woke for (never awaited by
-//      the wake); with ack_emoji set, reacts with that once `$OPSBOT_CORE log seen <key>` says the
-//      check that ran the bot's chat reader has seen the line's key (16-chat-push hands it over).
+//   6. with receipt_emoji set, reacts with it on every message it woke for, whatever the reason
+//      (only a DM or a mention with react_to "addressed"; never a new-space line), never awaited
+//      by the wake and paced to Chat's per-space limit; with ack_emoji set, reacts with that once
+//      `$OPSBOT_CORE log seen <key>` says the check that ran the bot's chat reader has seen the
+//      line's key (16-chat-push hands it over).
 // A failure is a problem by kind (sign-in, spaces, watch, members, lookup, payload, poll,
 // reaction, pull, write), raised
 // once in the wake file after problem_after_minutes (sign-in at once) and kept in the state file
