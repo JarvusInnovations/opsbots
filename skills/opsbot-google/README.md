@@ -125,8 +125,11 @@ bot's name instead of picking the mention, list the names in `mention_names`.
 
 To show people the bot heard them, as the Slack listener does, set `"receipt_emoji": "👀"` (a
 reaction as the message wakes the bot) and `"ack_emoji": "⚙️"` (a second one once the bot's check
-has read it). Give the emoji character itself. Either one asks for one more permission at sign-in,
-to add reactions; with neither set, the Chat permissions stay read-only.
+has read it). Both land on every message that wakes the bot, a reply in a space it hears whole
+included, so nobody has to tag the bot to see they were heard; set `"react_to": "addressed"` to
+keep them to direct messages and mentions in a busy space. Give the emoji character itself.
+Either one asks for one more permission at sign-in, to add reactions; with neither set, the Chat
+permissions stay read-only.
 
 The readers (`10-gmail-inbox`, `11-gmail-sent`) never change a mailbox. By default they show a
 sender as a name and a domain and never a message's text (`"privacy": "full"` shows addresses and

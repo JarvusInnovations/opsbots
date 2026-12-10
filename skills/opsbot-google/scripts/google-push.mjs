@@ -34,7 +34,9 @@
 // OPSBOT_GOOGLE_MEET_URL and OPSBOT_GOOGLE_CHAT_URL point the endpoints at a stand-in; OPSBOT_GOOGLE_BACKOFF_MS (5000) is the
 // first retry delay (doubling to 60 times it); OPSBOT_GOOGLE_SIGNIN_RETRY_MS (1 800 000) the wait
 // between tries while the sign-in problem stands; OPSBOT_GOOGLE_ACK_TICK_MS (2000) how often the
-// Chat listener asks the core whether a key waiting for its ack is seen.
+// Chat listener asks the core whether a key waiting for its ack is seen; OPSBOT_GOOGLE_REACTION_GAP_MS
+// (200) the least time between two reactions in one space, and OPSBOT_GOOGLE_RATE_WAIT_MS (1000)
+// the first wait after a 429 on a reaction.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
@@ -226,6 +228,9 @@ export function chatSettings(cfg) {
   if (raw.poll_seconds !== undefined && pollS === 0) bad.push("poll_seconds 0 would poll without a pause");
   const receiptEmoji = emoji("receipt_emoji");
   const ackEmoji = emoji("ack_emoji");
+  let reactTo = "all";
+  if (raw.react_to === "addressed" || raw.react_to === "all") reactTo = raw.react_to;
+  else if (raw.react_to !== undefined) bad.push(`react_to ${JSON.stringify(raw.react_to)} is neither "all" nor "addressed"`);
   return {
     ...s,
     missing,
@@ -246,6 +251,7 @@ export function chatSettings(cfg) {
     receiptEmoji,
     ackEmoji,
     reactions: !!(receiptEmoji || ackEmoji),
+    reactTo,
     ackTimeoutMs: num("ack_timeout_minutes", 30) * 60_000,
     bad,
   };
@@ -1100,8 +1106,16 @@ function recordChatSpaces(state, listed, ensured, s, now = iso()) {
 
 const chatSubOk = (sub, now = Date.now()) => !!(sub && sub.name && (!sub.state || sub.state === "ACTIVE") && Date.parse(sub.expire_time) > now);
 
-/** The reasons a line may carry a receipt and an ack: a message for the bot, pushed or polled. */
-const REACTED = new Set(["dm", "mention", "dm-polled", "mention-polled"]);
+/** The reasons that address the bot, pushed or polled: the only ones that react under react_to "addressed". */
+const ADDRESSED = new Set(["dm", "mention", "dm-polled", "mention-polled"]);
+/**
+ * Whether a wake line carries a receipt and an ack: reactions follow hearing. With react_to "all"
+ * (the default), every line for a message that woke the bot does, whatever its reason (dm,
+ * mention, space, their polled forms, unchecked); with "addressed", only a dm or a mention. A
+ * line that names no message (new-space, an event that named none) has nothing to react to, and
+ * the account's own messages never wake. Pure.
+ */
+export const chatReacts = (l, s) => !!(l && l.type === "message" && typeof l.message === "string" && l.message && (s.reactTo !== "addressed" || ADDRESSED.has(l.reason)));
 /** The fields a poll asks for: who sent each message and when; the mentions too where a mention is needed. Never the text. */
 export const chatPollFields = (type) => `messages(name,createTime,sender(name,type)${type === "DIRECT_MESSAGE" ? "" : ",annotations(type,userMention)"}),nextPageToken`;
 
@@ -1111,17 +1125,50 @@ export const chatPollFields = (type) => `messages(name,createTime,sender(name,ty
  * chat.messages.reactions.create is the `reaction` problem at once (no call is made); a failure
  * is logged with the message's name and the status only, and three in a row raise the problem.
  * A 409 (already there) is a success.
+ *
+ * Chat allows 5 reaction creates a second per space and 600 a minute per project
+ * (developers.google.com/workspace/chat/limits). So reactions queue, one space at a time, at
+ * least OPSBOT_GOOGLE_REACTION_GAP_MS (200) apart in a space and half that apart overall: a burst
+ * of messages is woken for at once and its reactions follow at that pace, never dropped. A 429 is
+ * waited out twice (1 s, then 2 s, as Google's backoff asks), then counts as a failure.
  */
 function makeReactor({ s, rec, log, fix }) {
   let inRow = 0;
+  const GAP = envMs("OPSBOT_GOOGLE_REACTION_GAP_MS", 200);
+  const RATE_WAIT = envMs("OPSBOT_GOOGLE_RATE_WAIT_MS", 1000);
+  const lanes = new Map(); // space -> {tail, last}: one queue per space (spaces are bounded by max_spaces)
+  let lastAny = 0;
+  const pace = async (space) => {
+    const lane = lanes.get(space) || { tail: Promise.resolve(), last: 0 };
+    lanes.set(space, lane);
+    let release;
+    const prev = lane.tail;
+    lane.tail = new Promise((r) => (release = r));
+    await prev;
+    for (;;) {
+      const wait = Math.max(lane.last + GAP - Date.now(), lastAny + GAP / 2 - Date.now());
+      if (wait <= 0) break;
+      await sleep(wait);
+    }
+    lane.last = lastAny = Date.now();
+    return release;
+  };
   return async function react(message, emoji, what) {
     if (!tokenScopes(s.tokenFile).includes(CHAT_REACTIONS_SCOPE)) {
       rec.fail("reaction", `the grant lacks ${short(CHAT_REACTIONS_SCOPE)}, so no reaction lands (${fix})`, { atOnce: true });
       return false;
     }
+    const space = message.split("/").slice(0, 2).join("/");
     try {
       const t = await accessToken(s.tokenFile, SCOPES.chat);
-      await call("POST", `${endpoints().chat}/v1/${message}/reactions`, t, { emoji: { unicode: emoji } }, 30_000);
+      for (let tries = 0; ; tries++) {
+        const done = await pace(space);
+        try { await call("POST", `${endpoints().chat}/v1/${message}/reactions`, t, { emoji: { unicode: emoji } }, 30_000); break; }
+        catch (e) { if (e.status !== 429 || tries >= 2) throw e; }
+        finally { done(); }
+        log(`${what} reaction on ${message}: rate-limited (HTTP 429), waiting`);
+        await sleep(RATE_WAIT * 2 ** tries);
+      }
     } catch (e) {
       if (e.status !== 409) {
         inRow++;
@@ -1169,7 +1216,7 @@ export async function runChat({ cfg, root, log = logger }) {
   const state = rec.state;
   const fix = loginFix("chat", cfg);
   const react = makeReactor({ s, rec, log, fix });
-  log(`chat push for ${cfg.name}: ${account} (${s.userId}) in ${s.spaces === "all" ? "every space it is a member of" : `${s.spaces.length} space(s)`} to ${s.topic}, pulled from ${s.subscription}; wake file ${s.wakeFile}${s.newSpaceEvents ? "; new spaces heard as they are joined" : ""}${s.reactions ? `; reactions: receipt ${s.receiptEmoji || "off"}, ack ${s.ackEmoji || "off"}` : ""}`);
+  log(`chat push for ${cfg.name}: ${account} (${s.userId}) in ${s.spaces === "all" ? "every space it is a member of" : `${s.spaces.length} space(s)`} to ${s.topic}, pulled from ${s.subscription}; wake file ${s.wakeFile}${s.newSpaceEvents ? "; new spaces heard as they are joined" : ""}${s.reactions ? `; reactions: receipt ${s.receiptEmoji || "off"}, ack ${s.ackEmoji || "off"}, on ${s.reactTo === "addressed" ? "a DM or a mention" : "every message that wakes it"}` : ""}`);
   if (s.reactions && !tokenScopes(s.tokenFile).includes(CHAT_REACTIONS_SCOPE)) rec.fail("reaction", `receipt_emoji or ack_emoji is set, but the grant lacks ${short(CHAT_REACTIONS_SCOPE)}, so no reaction lands (${fix})`, { atOnce: true });
 
   const token = (kind) => op(kind, () => accessToken(s.tokenFile, scopes));
@@ -1332,11 +1379,11 @@ export async function runChat({ cfg, root, log = logger }) {
     if (quiet) log(`${quiet} message(s) not for the bot`);
   }
 
-  /** After a wake is recorded: the receipt now (never awaited), and the ack queued until the key is seen. */
+  /** After a wake is recorded, for each line that reacts (chatReacts): the receipt now (never awaited, paced per space), and the ack queued until the key is seen. */
   function afterWake(lines) {
     let queued = false;
     for (const l of lines) {
-      if (!REACTED.has(l.reason) || !l.message) continue;
+      if (!chatReacts(l, s)) continue;
       if (s.receiptEmoji) react(l.message, s.receiptEmoji, "receipt").catch(() => {});
       if (s.ackEmoji) {
         if (!state.acks || typeof state.acks !== "object") state.acks = {};
@@ -1411,7 +1458,8 @@ export async function runChat({ cfg, root, log = logger }) {
 
 /**
  * heartbeat.d/16-chat-push's items, when ack_emoji is set: one `report: false` item per wake line
- * for a message (since OPSBOT_SINCE), keyed as the line. The check records the key as seen when
+ * that reacts (chatReacts: with react_to "all", every message line, `space` and `unchecked` too;
+ * with "addressed", a dm or a mention) since OPSBOT_SINCE, keyed as the line. The check records the key as seen when
  * it ends, after every input in it ran, the bot's chat reader among them (a fast check runs the
  * inputs the wake file's entry names, a full check runs them all); the listener reacts ack_emoji
  * once `opsbot-core log seen` says so. None under a peek, and none when the entry names no reader
@@ -1431,7 +1479,7 @@ export function chatAckItems(cfg, env = process.env) {
   for (const raw of text.split("\n")) {
     let l;
     try { l = raw ? JSON.parse(raw) : null; } catch { continue; }
-    if (!l || l.type !== "message" || !REACTED.has(l.reason) || typeof l.key !== "string" || keys.has(l.key)) continue;
+    if (!chatReacts(l, s) || typeof l.key !== "string" || keys.has(l.key)) continue;
     if (Number.isFinite(since) && !(Date.parse(l.recorded_at) >= since)) continue;
     keys.add(l.key);
     items.push({ key: l.key, at: l.recorded_at, report: false });
