@@ -142,11 +142,17 @@ describe("the schedule command, run for real", () => {
     try {
       const f = join(dir, "events.jsonl");
       writeFileSync(f, "old line\n");
+      // The command's clock is `date +%s`, whole seconds, read every 2 s: a 3 s deadline set at
+      // x.99 s is due at second x+3, which can come a little over 2 s of wall-clock later, so a
+      // floor in elapsed milliseconds raced that rounding (and a ceiling raced a loaded runner).
+      // The contract is "not before its deadline": it exits in a second at least 3 past the one
+      // it started in. "Not much after" is the kill at 12 s: a killed run has no exit code.
+      const startS = Math.floor(Date.now() / 1000);
       const r = await run(scheduleCommand([f], 3), 12_000);
+      const endS = Math.floor(Date.now() / 1000);
       expect(r.code).toBe(0);
       expect(r.out).toBe("cycle due\n");
-      expect(r.ms).toBeGreaterThanOrEqual(2_900);
-      expect(r.ms).toBeLessThan(8_000);
+      expect(endS).toBeGreaterThanOrEqual(startS + 3);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

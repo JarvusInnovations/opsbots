@@ -30,7 +30,8 @@ interface Stub {
   url: string;
   lists: { comments: any[]; reviewComments: any[]; events: any[]; issues: any[]; reviews: Record<string, any[]> };
   stats: { ok: number; notModified: number; unconditional: number; auths: Set<string> };
-  fail(n: number, status?: number, headers?: Record<string, string>): void;
+  /** Fail the next `n` requests; with `from`, starting at the first request for that path. */
+  fail(n: number, status?: number, headers?: Record<string, string>, from?: string): void;
   close(): Promise<void>;
 }
 let cleanups: Array<() => Promise<void> | void> = [];
@@ -41,9 +42,11 @@ function startGitHub(): Promise<Stub> {
   const stats = { ok: 0, notModified: 0, unconditional: 0, auths: new Set<string>() };
   let failNext = 0;
   let failWith: { status: number; headers?: Record<string, string> } = { status: 500 };
+  let failFrom: string | null = null;
   const server: Server = createServer((req, res) => {
     stats.auths.add(String(req.headers.authorization));
-    if (failNext > 0) {
+    if (failFrom !== null && String(req.url).split("?")[0] === failFrom) failFrom = null;
+    if (failNext > 0 && failFrom === null) {
       failNext--;
       res.writeHead(failWith.status, failWith.headers || {});
       return res.end(JSON.stringify({ message: "stub failure" }));
@@ -70,7 +73,7 @@ function startGitHub(): Promise<Stub> {
     cleanups.push(close);
     ok({
       url: `http://127.0.0.1:${(server.address() as any).port}`, lists, stats,
-      fail(n, status = 500, headers) { failNext = n; failWith = { status, headers }; },
+      fail(n, status = 500, headers, from) { failNext = n; failWith = { status, headers }; failFrom = from ?? null; },
       close,
     });
   }));
@@ -187,17 +190,25 @@ describe("monitor.d/30-github-activity", () => {
     expect(await until(() => m.log().includes("primed"))).toBe(true);
     expect([...gh.stats.auths].every((a) => a === `Bearer ${TOKEN}`)).toBe(true);
 
-    gh.fail(4, 502);
-    expect(await until(() => m.log().includes("reading GitHub again"))).toBe(true);
+    // The outage starts part way through a poll (at its second list), as a real one can: the
+    // first failure names that list and every later one the first list, and it is still one
+    // outage, logged once. Left to chance, this was where the test raced the poll.
+    gh.fail(4, 502, {}, `/repos/${R}/pulls/comments`);
+    // four failures back off 2, 4, 8 and 15 ticks (4.35 s) before reads work again; the default
+    // 6 s left a loaded runner under 2 s of slack
+    expect(await until(() => m.log().includes("reading GitHub again"), 15_000)).toBe(true);
     expect(m.log().split("HTTP 502").length - 1).toBe(1);
 
-    gh.fail(1, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1) });
+    // x-ratelimit-reset is whole seconds: a reset one second ahead can already be past when the
+    // watcher reads it, which sends it to the ordinary backoff and polls within the 400 ms below.
+    // Two seconds ahead is always a pause of more than one.
+    gh.fail(1, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 2) });
     expect(await until(() => /rate limited/.test(m.log()))).toBe(true);
     const at = gh.stats.ok + gh.stats.notModified;
     await sleep(400);
     expect(gh.stats.ok + gh.stats.notModified).toBeLessThanOrEqual(at + 1);
     gh.lists.comments.unshift(comment(42, "alice"));
-    expect(await until(() => m.keys().includes("github:comment:42"), 5000)).toBe(true);
+    expect(await until(() => m.keys().includes("github:comment:42"), 10_000)).toBe(true);
 
     const reads = m.tokenReads();
     gh.fail(2, 401);

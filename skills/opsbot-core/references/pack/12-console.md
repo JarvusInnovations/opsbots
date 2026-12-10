@@ -12,6 +12,14 @@ repo.
   with the post command. Anything you will need later goes in a record (next section).
   If it is in neither, it does not exist: never leave a finding, a question, a promise or
   a "note for later" only here.
+- **An ask is raised once.** A question for the operator is a row in the sheet that holds
+  your asks and one message in their channel, sent when you file it. After that the row
+  holds it. The line that ends a cycle names only what is new or changed since the last
+  one: an ask filed, answered, withdrawn or gone late. An open ask nobody touched stays
+  out, and so does a standing `Need input.` list.
+- **Routine work is done, not asked about.** When the next step is routine, inside your
+  remit, and its result is one you can check, do it and report it. Ask only for what is
+  not yours to decide.
 - **Do not narrate.** No "now I will", no thinking out loud between tool calls, no
   restating a tool's result. Call the tool.
 - **Errors and surprises are the exception**: one or two lines saying what failed and

@@ -295,8 +295,11 @@ function main() {
     if (found.length) wake(found);
     if (lapse) {
       if (lapse.auth) token = null;
-      if (failing !== lapse.message) log("!", "cannot read GitHub:", lapse.message);
-      failing = lapse.message;
+      // one outage is one line: an outage that starts part way through a poll fails a later list
+      // first and the first list after, so the list a lapse names is not part of what is the same
+      const kind = lapse.message.replace(/ (?:reading|from) \/\S*$/, "");
+      if (failing !== kind) log("!", "cannot read GitHub:", lapse.message);
+      failing = kind;
       wait = lapse.pauseUntil > Date.now() ? Math.min(lapse.pauseUntil - Date.now() + 1000, 3600000) : Math.min(wait * 2, backoffMax);
     } else {
       if (failing) log("reading GitHub again");
