@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -55,7 +55,9 @@ interface Google {
   refuse: Set<string>; // targets whose create is refused (400)
   deny: Set<string>; // targets whose create is denied (403 TARGET_RESOURCE_ACCESS_DENIED)
   reactions: Array<{ message: string; body: any }>;
+  reactedAt: number[]; // when each reaction request arrived, 429s included
   reactStatus: number;
+  react429: number; // answer this many reaction requests 429 before the rest
   refreshScope: string;
   pullStatus: number;
   onAck: () => void;
@@ -83,7 +85,7 @@ function google(): Google {
   let n = 0, made = 0;
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
   const g: Google = {
-    url: "", requests: [], queue: [], subs: [], messages: {}, refuse: new Set(), deny: new Set(), reactions: [], reactStatus: 200, refreshScope: SCOPES_CHAT, pullStatus: 200, onAck: () => {}, grantScope: SCOPES_CHAT,
+    url: "", requests: [], queue: [], subs: [], messages: {}, refuse: new Set(), deny: new Set(), reactions: [], reactedAt: [], reactStatus: 200, react429: 0, refreshScope: SCOPES_CHAT, pullStatus: 200, onAck: () => {}, grantScope: SCOPES_CHAT,
     spaces: [{ name: "spaces/room-1", spaceType: "SPACE" }, { name: "spaces/dm-1", spaceType: "DIRECT_MESSAGE" }],
     post(name, opts = {}) {
       const id = ++n;
@@ -150,6 +152,8 @@ function google(): Google {
       }
       const rx = /^\/v1\/(spaces\/[^/]+\/messages\/[^/]+)\/reactions$/.exec(u.pathname);
       if (rx && req.method === "POST") {
+        g.reactedAt.push(Date.now());
+        if (g.react429 > 0) { g.react429--; return json({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, 429); }
         g.reactions.push({ message: rx[1]!, body });
         return g.reactStatus === 200 ? json({ name: `${rx[1]}/reactions/r${g.reactions.length}`, emoji: body.emoji }) : json({ error: { code: g.reactStatus, status: "INTERNAL" } }, g.reactStatus);
       }
@@ -868,6 +872,93 @@ describe("the Chat source: a first DM, a refused space, and reactions", () => {
     const s = await c.run("bash", [CLI, "status", "--source", "chat"]);
     expect(s.out).toMatch(/^differs +chat reactions +receipt 👀, ack off configured, but the token lacks chat\.messages\.reactions\.create: no reaction lands\n +fix: opsbot-google login --source chat --client <client\.json>$/m);
     expect(s.out).toMatch(/^differs +chat problem +reaction since .*\n +fix: opsbot-google login --source chat/m);
+  });
+
+  test("react_to: the default \"all\", \"addressed\", a bad value refused; which lines react", async () => {
+    const m = await import(LIB);
+    const cfg = (o: Record<string, unknown>) => ({ name: "examplebot", streams: { chat_push: { ...SETTINGS, ...o } } });
+    expect(m.chatSettings(cfg({})).reactTo).toBe("all");
+    expect(m.chatSettings(cfg({ react_to: "addressed" })).reactTo).toBe("addressed");
+    expect(m.chatSettings(cfg({ react_to: "mentions" })).bad.join("\n")).toContain('react_to "mentions" is neither "all" nor "addressed"');
+    const line = (reason: string, message: string | null = "spaces/room-1/messages/x1") => ({ key: `gchat:${message}`, type: "message", reason, ...(message ? { message } : {}) });
+    const all = m.chatSettings(cfg({}));
+    const addressed = m.chatSettings(cfg({ react_to: "addressed" }));
+    for (const r of ["dm", "mention", "space", "dm-polled", "mention-polled", "space-polled", "unchecked"]) expect(m.chatReacts(line(r), all)).toBe(true);
+    for (const r of ["dm", "mention", "dm-polled", "mention-polled"]) expect(m.chatReacts(line(r), addressed)).toBe(true);
+    for (const r of ["space", "space-polled", "unchecked"]) expect(m.chatReacts(line(r), addressed)).toBe(false);
+    const newSpace = { key: "gchat:new-space:spaces/dm-9", type: "space", reason: "new-space", space: "spaces/dm-9" };
+    expect(m.chatReacts(newSpace, all)).toBe(false);
+    expect(m.chatReacts(line("unchecked", null), all)).toBe(false); // an event that named no message: nothing to react to
+  });
+
+  test("reactions follow hearing: a space wake gets the receipt and the ack by default; the account's own message gets none; a new-space line is never an ack item", async () => {
+    const g = google();
+    g.refreshScope = `${SCOPES_CHAT} ${REACTIONS}`;
+    const b = bot(g, { receipt_emoji: "👀", ack_emoji: "⚙️", wake_on_every_message: ["room-1"] }, { token: tokenWith(`${SCOPES_CHAT} ${REACTIONS}`) });
+    const l = b.listen();
+    expect(await ready(b, l)).toBe(true);
+    message(g, "spaces/room-1/messages/s1", PERSON); // untagged, in a space the bot hears whole
+    message(g, "spaces/room-1/messages/s2", BOT); // the account's own: never woken, never reacted to
+    g.post("spaces/room-1/messages/s1");
+    g.post("spaces/room-1/messages/s2");
+    expect(await until(() => g.reactions.length === 1)).toBe(true);
+    expect(b.wakeLines().filter((x) => x.type === "message").map((x) => [x.reason, x.message])).toEqual([["space", "spaces/room-1/messages/s1"]]);
+    expect(g.reactions[0]).toEqual({ message: "spaces/room-1/messages/s1", body: { emoji: { unicode: "👀" } } });
+    // a new-space line beside it in the wake file: no message, so no ack item
+    appendFileSync(b.wake, JSON.stringify({ key: "gchat:new-space:spaces/dm-9", type: "space", reason: "new-space", account: ACCOUNT, space: "spaces/dm-9", recorded_at: new Date().toISOString() }) + "\n");
+    const h = await b.health({ OPSBOT_SINCE: new Date(Date.now() - 600000).toISOString() });
+    expect(h.out.trim().split("\n").map((x) => JSON.parse(x))).toEqual([{ key: "gchat:spaces/room-1/messages/s1", at: expect.any(String), report: false }]);
+    writeFileSync(join(b.dir, "seen"), "gchat:spaces/room-1/messages/s1\n");
+    expect(await until(() => g.reactions.length === 2)).toBe(true);
+    await sleep(300);
+    await l.stop();
+    expect(g.reactions.map((r) => [r.message, r.body.emoji.unicode])).toEqual([["spaces/room-1/messages/s1", "👀"], ["spaces/room-1/messages/s1", "⚙️"]]);
+    expect(l.out()).toContain("on every message that wakes it");
+    expect(l.out()).not.toContain(MARK);
+  });
+
+  test("react_to \"addressed\": a space wake still wakes but gets neither reaction, and is no ack item; a DM still gets both", async () => {
+    const g = google();
+    g.refreshScope = `${SCOPES_CHAT} ${REACTIONS}`;
+    const b = bot(g, { receipt_emoji: "👀", ack_emoji: "⚙️", wake_on_every_message: true, react_to: "addressed" }, { token: tokenWith(`${SCOPES_CHAT} ${REACTIONS}`) });
+    const l = b.listen();
+    expect(await ready(b, l)).toBe(true);
+    message(g, "spaces/room-1/messages/a1", PERSON);
+    g.post("spaces/room-1/messages/a1");
+    expect(await until(() => b.wakeLines().some((x) => x.type === "message"))).toBe(true);
+    expect(await until(() => b.backstops().length === 1)).toBe(true);
+    message(g, "spaces/dm-1/messages/a2", PERSON);
+    g.post("spaces/dm-1/messages/a2");
+    expect(await until(() => g.reactions.length === 1)).toBe(true);
+    const h = await b.health({ OPSBOT_SINCE: new Date(Date.now() - 600000).toISOString() });
+    expect(h.out.trim().split("\n").map((x) => JSON.parse(x).key)).toEqual(["gchat:spaces/dm-1/messages/a2"]);
+    writeFileSync(join(b.dir, "seen"), "gchat:spaces/room-1/messages/a1\ngchat:spaces/dm-1/messages/a2\n");
+    expect(await until(() => g.reactions.length === 2)).toBe(true);
+    await sleep(400);
+    await l.stop();
+    expect(b.wakeLines().filter((x) => x.type === "message").map((x) => x.reason)).toEqual(["space", "dm"]);
+    expect(g.reactions.map((r) => r.message)).toEqual(["spaces/dm-1/messages/a2", "spaces/dm-1/messages/a2"]);
+    expect(b.readState().acks).toEqual({});
+  });
+
+  test("a burst: every message wakes at once and its reactions queue at Chat's per-space pace, none dropped; a 429 is waited out", async () => {
+    const g = google();
+    g.refreshScope = `${SCOPES_CHAT} ${REACTIONS}`;
+    g.react429 = 1;
+    const b = bot(g, { receipt_emoji: "👀", wake_on_every_message: true }, { token: tokenWith(`${SCOPES_CHAT} ${REACTIONS}`) });
+    b.env.OPSBOT_GOOGLE_RATE_WAIT_MS = "100";
+    const l = b.listen();
+    expect(await ready(b, l)).toBe(true);
+    const names = [1, 2, 3, 4, 5, 6, 7].map((n) => `spaces/room-1/messages/b${n}`);
+    for (const n of names) { message(g, n, PERSON); g.post(n); }
+    expect(await until(() => b.wakeLines().filter((x) => x.type === "message").length === 7)).toBe(true);
+    expect(await until(() => g.reactions.length === 7)).toBe(true);
+    await l.stop();
+    expect([...g.reactions.map((r) => r.message)].sort()).toEqual([...names].sort());
+    const gaps = g.reactedAt.slice(1).map((t, i) => t - g.reactedAt[i]!);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(180); // at most 5 a second in one space
+    expect(l.out()).toContain("rate-limited (HTTP 429), waiting");
+    expect(b.wakeLines().some((x) => x.type === "problem")).toBe(false);
   });
 
   test("login --source chat asks for the memberships scope by default and the reaction scope only when reactions are set; with both off the grant stays read-only", async () => {

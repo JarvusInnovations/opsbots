@@ -8,7 +8,8 @@
 // left past max_spaces; or the last pull is older than stale_minutes. While it fails, the bot's
 // reader still reads at every check: a message in a space without a healthy subscription waits
 // for the next check, not for ever. Nothing when streams.chat_push.enabled is not true.
-// With ack_emoji set it also prints one `report: false` item per wake line for a message, keyed
+// With ack_emoji set it also prints one `report: false` item per wake line for a message that
+// reacts (every reason, `space` included; a dm or a mention alone with react_to "addressed"), keyed
 // as the line: the check records the key as seen when it ends, after every input in it ran (the
 // reader among them), and the listener then reacts ack_emoji. None under a peek, and none (with
 // a reason) when the wake file's entry names no reader beside this script. A polled space (its

@@ -72,8 +72,8 @@ of space ids), `mention_names` (`[]`), `mention_all` (`false`), `group_chat_is_d
 `wake_on_every_message` (`false`, `true` or a list of space ids), `include_edits` (`false`),
 `max_spaces` (100), `renew_hours` (6), `relist_minutes` (2), `new_space_events` (`true`; only
 with `spaces: "all"`), `poll_seconds` (20), `max_polled` (5), `retry_refused_minutes` (60),
-`receipt_emoji` and `ack_emoji` (unset; a Unicode emoji each, a name such as `eyes` refused) and
-`ack_timeout_minutes` (30).
+`receipt_emoji` and `ack_emoji` (unset; a Unicode emoji each, a name such as `eyes` refused),
+`react_to` (`"all"`, or `"addressed"`) and `ack_timeout_minutes` (30).
 
 Nothing is hard-coded: a missing required key makes the listener refuse to start and `status`
 show `missing` with the key.
@@ -202,8 +202,15 @@ changes one.
    is a wake with `reason: "unchecked"`, and the first raises the `payload` problem at once. A
    lifecycle event writes no line; it is logged with its reason and makes the listener ensure
    every space again.
-6. **Reactions, as the Slack listener's.** `receipt_emoji` on a `dm` or `mention` line, pushed or
-   polled, after the backstop has started, never awaited. `ack_emoji` once `$OPSBOT_CORE log seen
+6. **Reactions follow hearing, as the Slack listener's.** `receipt_emoji` on every line for a
+   message, whatever its reason (`dm`, `mention`, `space`, their polled forms, `unchecked`), after
+   the backstop has started, never awaited; with `react_to: "addressed"`, on a `dm` or `mention`
+   line only (pushed or polled). Never on a `new-space` line, which names no message, nor on an
+   `unchecked` line that names none; the account's own messages never wake. Reactions queue per
+   space, at least 200 ms apart in a space and 100 ms apart overall (Chat allows 5 reaction
+   creates a second per space and 600 a minute per project ([limits][lim2])), so a burst wakes
+   the bot at once and its reactions follow, none dropped; a 429 is waited out twice (1 s, then
+   2 s), then is a failure. `ack_emoji` once `$OPSBOT_CORE log seen
    <key>` says the line's key is seen, asked every 2 seconds, for at most `ack_timeout_minutes`.
    The key becomes seen through `16-chat-push` (below), so the ack means a check that ran the
    bot's chat reader ended after the message was recorded. Pending acks are kept in the state
@@ -219,7 +226,8 @@ missing, not `ACTIVE`, lapsed or could not be made; a polled space has no poll w
 `stale_minutes` or three `poll_seconds`, whichever is longer; spaces were left past `max_spaces`;
 with `new_space_events`, the new-space subscription is missing, failed, not `ACTIVE` or lapsed; or
 the last pull is older than `stale_minutes`. With `ack_emoji` it prints one `{key, at, report:
-false}` item per wake line for a `dm` or `mention` (pushed or polled) recorded since
+false}` item per wake line that reacts (every message line; a `dm` or `mention`, pushed or
+polled, under `react_to: "addressed"`) recorded since
 `OPSBOT_SINCE`, keyed as the line, so the core records the key as seen when the check ends, after
 every input it ran. Under a peek it prints none; when the wake file's entry names no input beside
 `16-chat-push`, none, and it fails saying no ack is given. It never calls Google.
@@ -409,6 +417,10 @@ it too.
 - A Chat space Google will not push is polled, never left to the next check. Why: a refusal is
   not something the operator can fix, and a person writing to the bot from another organization
   would otherwise wait for the next check every time.
+- Chat reactions follow hearing, not addressing. Why: a person who replies in a thread the bot
+  hears whole is talking to it; with no reaction they cannot tell it heard, and tagging the bot on
+  every message to get one is the friction the setting exists to remove. `react_to: "addressed"`
+  is the opt-out for a space so busy the reactions become noise.
 - The Chat ack waits for the seen key, never for a promise. Why: as in Slack, a second reaction
   that lands before a check read the message says "read" when nothing was.
 - A Chat wake is a wake, not an item. Why: the bot already reads its chat with care (who may

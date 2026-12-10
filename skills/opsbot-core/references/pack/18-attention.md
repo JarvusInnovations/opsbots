@@ -24,6 +24,8 @@ team channel: Slack, Discord, a WhatsApp group, a comment on an issue.
   message. Do not mention them again for the same thing until they answer or it is due.
 - **A group mention** (everyone in a channel, everyone online, a whole team) is for
   something that affects all of them now, like an outage. Otherwise never.
+- **Answering a request is not a mention.** Reply in the person's own thread; the next
+  section says when to tell them you have it before you start the work.
 - **A mention is the platform's real mention, made from the person's id in your record**
   (in Slack, `<@U…>`). An `@name` you typed is plain text that notifies nobody and looks
   like it did.

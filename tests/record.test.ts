@@ -203,6 +203,8 @@ describe("the pack sections", () => {
       expect(d).toBeGreaterThan(t);
       expect(m).toBeGreaterThan(t);
       expect(out).toContain("Working on it now; I'll\n  report back here shortly.");
+      expect(out).toContain('"On it: building the stacked chart."'); // the acknowledgement rides with it
+      expect(out).toContain("A reaction from your listener is a receipt, not an acknowledgement.");
       bot.cleanup();
     }
   });
