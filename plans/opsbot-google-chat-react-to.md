@@ -5,7 +5,7 @@ depends: [opsbot-google-chat-first-dm]
 specs:
   - specs/skills/opsbot-google.md
   - specs/skills/opsbot-core.md
-pr: TBD
+pr: 185
 ---
 
 # Plan: Chat reactions follow hearing; say you have it before the work
