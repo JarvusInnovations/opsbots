@@ -51,7 +51,7 @@
     "review_days": 7
   },
   "routines": {
-    "//": "Optional; defaults shown. dir holds the routine definitions (one markdown file per routine: the schedule in TOML frontmatter, the instructions in the body), read at HEAD and changed only through review, like the rule card; each run is a record of the log branch's routines sheet, written by `routines done`. A bot without these directories has no routines of its own; the memory review is built in while memory is on. Copy templates/routines/weekly-backup-check.md to start one.",
+    "//": "Optional; defaults shown. dir holds the routine definitions (one markdown file per routine: the schedule in TOML frontmatter, the instructions in the body), read at HEAD; the bot's working material, changed on the operator's request and landed by the bot itself; each run is a record of the log branch's routines sheet, written by `routines done`. A bot without these directories has no routines of its own; the memory review is built in while memory is on. Copy templates/routines/weekly-backup-check.md to start one.",
     "dir": "routines"
   },
   "references": {

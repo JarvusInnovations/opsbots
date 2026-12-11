@@ -159,6 +159,17 @@ describe("the pack sections", () => {
     expect(rest.join("\n")).toBe(fromSpec("18-attention.md"));
   });
 
+  test("24-changing-yourself.md carries the spec's text verbatim, sorts right after the worktrees section and rides the pack", () => {
+    const text = readFileSync(join(PACK, "24-changing-yourself.md"), "utf8");
+    const [header, ...rest] = text.split("\n");
+    expect(header).toMatch(/^<!-- .* -->$/);
+    expect(rest.join("\n")).toBe(fromSpec("24-changing-yourself.md"));
+    const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
+    expect(files.indexOf("24-changing-yourself.md")).toBe(files.indexOf("22-worktrees.md") + 1);
+    bot = makeBot();
+    expect(cli(bot, ["cold-start"], { now: T0 }).out).toContain("Only `bin/` (your scripts) and");
+  });
+
   test("the attention section sorts after the references section and before the mode sections, and rides every pack", () => {
     const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
     const at = (f: string) => files.indexOf(f);
