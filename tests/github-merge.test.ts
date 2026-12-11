@@ -23,7 +23,7 @@ let envs: Env[] = [];
 afterEach(() => { for (const e of envs) e.cleanup(); envs = []; });
 
 const f = (filename: string, status = "modified", o: any = {}) => ({ filename, status, additions: 3, deletions: status === "added" ? 0 : 1, ...o });
-function goodPr(repo = APP, n = 12, files = [f("docs/a.md"), f("protocols/inputs.md"), f("opsbot.json"), f("opsbot.d/heartbeat.d/40-x"), f(".agents/skills/x/SKILL.md"), f("CLAUDE.md")]) {
+function goodPr(repo = APP, n = 12, files = [f("docs/a.md"), f("protocols/inputs.md"), f("opsbot.json"), f("opsbot.d/heartbeat.d/40-x"), f(".agents/skills/x/SKILL.md"), f("CLAUDE.md"), f("routines/weekly-check.md"), f("protocols/rule-card.md"), f(".claude/skills/x/SKILL.md"), f(".github/workflows/ci.yml")]) {
   return {
     pr: {
       number: n, url: `https://github.com/${repo}/pull/${n}`, state: "OPEN", isDraft: false, title: "docs: a note", author: { login: BOT },
@@ -82,7 +82,7 @@ describe("install merge-pr", () => {
     expect(s).toContain(`SELF_REPO=${SELF}\nBOT_LOGIN=${BOT}\n`);
     expect(s).toContain(`REPOS=('${SELF}' '${APP}' 'example-org/infra')`);
     expect(s).toContain(`TAGS=('APP=${APP}' 'BOT=${SELF}')`);
-    expect(s).toContain("GUARD=('.github/*' '.claude/settings*' '*/.claude/settings*')");
+    expect(s).toContain("GUARD=('.claude/settings*.json' '*/.claude/settings*.json')");
     expect(s).toContain("GUARD_SELF=('bin/*')");
     expect(s).toContain("RECORD=()");
     // status: the installed script matches its template outside the scope block
@@ -104,7 +104,7 @@ describe("install merge-pr", () => {
 });
 
 describe("bin/merge-pr", () => {
-  test("a ready PR merges once, a merge commit pinned to the reviewed head; protocols, opsbot.json, opsbot.d and skills are not guarded", () => {
+  test("a ready PR merges once, a merge commit pinned to the reviewed head; protocols, the rule card, routines, opsbot.json, opsbot.d, skills and .github are not guarded", () => {
     const e = bot();
     const r = merge(e, ok);
     expect(r.status, r.out).toBe(0);
@@ -123,7 +123,7 @@ describe("bin/merge-pr", () => {
     const e = bot();
     const r = merge(e, [...ok, "--dry-run"]);
     expect(r.status, r.out).toBe(0);
-    for (const l of [`opened by ${BOT}`, "open", "not a draft", "into develop, the default branch", "not a release PR", "head is the reviewed commit", "all 6 changed files read", "nothing under", "2 checks passed", "mergeable", "no review outstanding"]) expect(r.stdout).toContain(`  ok: ${l}`);
+    for (const l of [`opened by ${BOT}`, "open", "not a draft", "into develop, the default branch", "not a release PR", "head is the reviewed commit", "all 10 changed files read", "nothing under", "2 checks passed", "mergeable", "no review outstanding"]) expect(r.stdout).toContain(`  ok: ${l}`);
     expect(r.stdout).toContain("would merge:");
     expect(r.merges.length).toBe(0);
     change(e, A, (pr) => { pr.isDraft = true; pr.author = { login: "someone" }; });
@@ -153,11 +153,10 @@ describe("bin/merge-pr", () => {
     ["a release title", (pr) => { pr.title = "Release: v1.4.0"; }, /release PR \(its title says Release\)/],
     ["a release head", (pr) => { pr.headRefName = "develop"; pr.title = "chore: sync"; }, /release PR \(its head is develop\)/],
     ["a head other than the reviewed one", (pr) => { pr.headRefOid = "b2".repeat(20); }, /head is b2b2b2b, not the reviewed a1a1a1a: review the new head/],
-    ["a file list shorter than changedFiles", (pr) => { pr.changedFiles = 3001; }, /lists 6 files but changes 3001/],
-    [".github/", (_pr, files) => { files.push(f(".github/workflows/ci.yml")); }, /guarded path, so a person merges it: \.github\/workflows\/ci\.yml/],
-    [".claude/settings.json", (_pr, files) => { files.push(f(".claude/settings.json")); }, /guarded path.*\.claude\/settings\.json/],
+    ["a file list shorter than changedFiles", (pr) => { pr.changedFiles = 3001; }, /lists 10 files but changes 3001/],
+    [".claude/settings.json", (_pr, files) => { files.push(f(".claude/settings.json")); }, /guarded path, so a person merges it: \.claude\/settings\.json/],
     [".claude/settings.local.json in a subdirectory", (_pr, files) => { files.push(f("app/.claude/settings.local.json")); }, /guarded path.*app\/\.claude\/settings\.local\.json/],
-    ["a rename out of a guarded path", (_pr, files) => { files.push(f("docs/old-ci.yml", "renamed", { previous_filename: ".github/workflows/old.yml" })); }, /guarded path.*\.github\/workflows\/old\.yml/],
+    ["a rename out of a guarded path", (_pr, files) => { files.push(f("docs/old-settings.json", "renamed", { previous_filename: ".claude/settings.local.json" })); }, /guarded path.*\.claude\/settings\.local\.json/],
     ["a failing check", (pr) => { pr.statusCheckRollup[0].conclusion = "FAILURE"; }, /checks failing or pending: test COMPLETED\/FAILURE/],
     ["a pending check", (pr) => { pr.statusCheckRollup[0].status = "IN_PROGRESS"; pr.statusCheckRollup[0].conclusion = null; }, /checks failing or pending: test IN_PROGRESS\/none/],
     ["a failing status", (pr) => { pr.statusCheckRollup[1].state = "ERROR"; }, /ci\/x ERROR/],
@@ -178,8 +177,8 @@ describe("bin/merge-pr", () => {
 
   test("more than 100 files: every page is read, and a guarded file on the third page is refused", () => {
     const e = bot();
-    change(e, A, (pr, files) => { files.length = 0; for (let i = 0; i < 250; i++) files.push(f(`records/r-${i}.md`, "added")); files[230] = f(".github/dependabot.yml"); pr.changedFiles = 250; });
-    refused(e, ok, /\.github\/dependabot\.yml/);
+    change(e, A, (pr, files) => { files.length = 0; for (let i = 0; i < 250; i++) files.push(f(`records/r-${i}.md`, "added")); files[230] = f("app/.claude/settings.json"); pr.changedFiles = 250; });
+    refused(e, ok, /app\/\.claude\/settings\.json/);
     change(e, A, (_pr, files) => { files[230] = f("records/r-230.md", "added"); });
     expect(merge(e, ok).status).toBe(0);
   });
