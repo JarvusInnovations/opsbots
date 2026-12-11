@@ -17,7 +17,14 @@ and answers in Slack, one short section per capability, how the bot is governed,
 security, the map); and three new pages, `docs/getting-started.md` (the full walk with real
 output), `docs/operations.md` (updating, the log, stopped loops, locks, disk, compaction, moving
 hosts, a security checklist) and `docs/troubleshooting.md` (failures with their fixes). Out: any
-change to a skill, a spec or the code. The skills' own READMEs stay the per-channel walk-throughs.
+change to a skill, a spec or the code. The skills' own READMEs stay the reference for every
+option.
+
+After review, also in: why the bot gets its own Linux user (and what running it as a person's
+user gives up); the operator as the one person the bot works for, with its own taggable identity
+in each chat; routines in the README's list; and a choice of **control surface** in getting
+started, with one setup guide per surface the kit has: `docs/surfaces/slack.md`, `whatsapp.md`
+and `google-chat.md`. Discord is listed as not built: the kit has no Discord skill.
 
 ## Validation
 
@@ -39,13 +46,27 @@ change to a skill, a spec or the code. The skills' own READMEs stay the per-chan
 - [x] `bun run type-check` and `bun run check` pass; `tests/cli.test.ts`, `setup.test.ts`,
       `loop-prompt.test.ts` and `start-hooks.test.ts` pass.
 
+- [x] Review round: in a scratch repo with the skills at `develop` HEAD, `opsbot-whatsapp
+      install --dry-run` and `opsbot-google install --source chat --dry-run` (the blocks quoted in
+      the guides); the Chat guide's reader run through `cycle begin` against sample wake lines
+      (exit 10 with one item per message line, then not reported again); `--help` for
+      `opsbot-slack`, `opsbot-whatsapp`, `opsbot-google`, `slack-axi auth`, `whatsapp-axi`
+      (`account add`, `daemon install`, `auth link`, `operators add`, `scope set`, `scope
+      dm-from`, `scope show`, `settings set`, `doctor`) and `gws-axi` (`auth`, `chat spaces`,
+      `messages`, `send`, `react`, `watch`, `wait`).
+- [x] Each surface's tested state is taken from its plans.
+
 ## Notes
 
 - Not walked, because they need real credentials or would act as a person: a real `start` in
   herdr, a real `infra install`, any Slack, Google, GitHub or WhatsApp sign-in, and a DM to a
   live bot.
-- The governance section states v0.27.0. Pull request 187 (a bot evolves its own repo; only
-  `bin/` and `.claude/settings*.json` wait for a person) was open when this was written, so the
-  README marks that rule as arriving in the next release. Update the sentence when it ships.
+- The governance section states v0.27.0 and marks what `develop` changes for the next release:
+  pull request 187 (a bot evolves its own repo; only `bin/` and `.claude/settings*.json` wait for
+  a person) is merged to `develop`, and pull request 190 (`.github/` guarded again) is open.
+  Update those sentences when they ship.
+- Not run for the surface guides: any live Slack, WhatsApp or Google sign-in or message, the
+  Chat app configuration in the Cloud console, `gws-axi chat send`, and the guide's
+  `escalate.d/` script for Chat.
 - Places where the kit itself makes a first run harder were reported with the pull request, not
   fixed here.
