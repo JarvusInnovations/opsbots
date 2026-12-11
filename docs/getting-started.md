@@ -1,0 +1,517 @@
+# Getting started: your first ops bot
+
+This page takes you from an empty Linux host to a bot that runs cycles, answers you in Slack,
+and tells you when it stops. Each step says what to run and what you should see. The output
+shown was copied from a real run; times, paths and ids will differ on yours.
+
+The examples use a bot named `mybot` with the repo `example-org/mybot`. Use your own names.
+
+If you have not yet, read [What you need](../README.md#what-you-need).
+
+## Words used on this page
+
+- **Operator**: you, the person responsible for the bot.
+- **Cycle**: one turn of the loop. `cycle begin` checks every input; the bot acts on what is
+  new; `cycle end` records it.
+- **Input** or **stream**: one source the bot reads, such as Slack. Each is a script in
+  `opsbot.d/heartbeat.d/` that prints one JSON line per new item.
+- **Listener**: an always-on process for a stream. It notices a message within seconds, writes
+  one line to a **wake file**, and so wakes the session.
+- **Cold-start pack**: the file the bot must read whole after every start, resume or
+  compaction, before it may use any other tool. It opens with the **rule card**.
+- **Compaction**: Claude Code summarizes a session's context when it grows past a set size.
+  Detail is lost; the pack and the record bring it back.
+- **Log branch**: `opsbot/log`, a git branch never checked out, where the loop writes every
+  cycle.
+
+## 1. Make the bot's user
+
+Run as a user with sudo, once per bot:
+
+```bash
+sudo useradd --create-home --shell /bin/bash mybot
+sudo loginctl enable-linger mybot            # its user units run while nobody is logged in
+```
+
+Optional, also as root:
+
+```bash
+echo 'you ALL=(mybot) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/mybot-operator   # you can become the bot without a password
+sudo usermod -aG docker mybot                                                  # only if the bot must run containers: this is root on the host
+sudo install -d -o mybot -g mybot -m 700 /mnt/data/mybot                       # only for a worktree root on a data disk
+sudo apt install xvfb openbox x11vnc                                           # only for the VNC desktop
+```
+
+For a signed-in browser the bot needs Google Chrome; on Ubuntu the `chromium` package is a snap
+that a service user cannot run reliably. See the host skill's
+[SKILL.md](../skills/opsbot-host/SKILL.md#before-it-runs-roots-steps).
+
+Then become the bot. Every later step runs as `mybot`:
+
+```bash
+sudo -u mybot -i
+```
+
+## 2. Install the tools
+
+One script installs what a session needs, each piece only when it is missing, with no root:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/JarvusInnovations/opsbots/main/skills/opsbot-host/scripts/bootstrap.sh | bash
+```
+
+To see what it would do first, add `-s -- --dry-run` after `bash`. It prints one line per step,
+`ok` (already there), `added` (installed now) or `would` (under `--dry-run`):
+
+```
+would  PATH               prepend to ~/.bashrc: export PATH="$HOME/.local/bin:${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
+ok     asdf               asdf version v0.18.0 (revision 2114f1e)
+ok     node               v22.22.3
+ok     gitsheets-axi      2.16.0
+ok     claude             2.1.345 (Claude Code)
+ok     herdr              herdr 0.9.1
+...
+```
+
+Open a new shell, or `source ~/.bashrc`, so the tools are on your `PATH`. Then do the sign-ins
+only a person can do:
+
+```bash
+claude              # sign in once, then /exit
+gh auth login       # as the bot's own GitHub account, so it can clone and push its repo
+```
+
+The bootstrap does not install `jq`, which the GitHub skill needs. Install it as root if you
+will add GitHub: `sudo apt install -y jq`.
+
+## 3. Make the repo and install the skills
+
+Create an empty **private** repo for the bot on your git host, and give the bot's GitHub
+account write access to it. Then clone it and install the skills:
+
+```bash
+git clone git@github.com:example-org/mybot.git
+cd mybot
+npx skills add JarvusInnovations/opsbots -s opsbot-core -s opsbot-host -s opsbot-slack -y
+```
+
+`npx skills` shows a security summary, then:
+
+```
+◇  Installed 3 skills ───────────────────────────────────╮
+│  ✓ ./.agents/skills/opsbot-core                        │
+│  ✓ ./.agents/skills/opsbot-host                        │
+│  ✓ ./.agents/skills/opsbot-slack                       │
+│    symlinked: Claude Code                              │
+```
+
+What you now have:
+
+- `.agents/skills/<skill>/`: each skill, with its `SKILL.md`, its README, its command in
+  `scripts/` and the files it copies from in `templates/`.
+- `.claude/skills/<skill>`: links, so Claude Code finds the skills.
+- `skills-lock.json`: which commit of the kit each skill came from.
+
+The kit's commands are **not on your `PATH`**. Run them from the repo root by their path. On
+this page `$core` stands for the core's command. Set it in your shell to save typing:
+
+```bash
+core=.agents/skills/opsbot-core/scripts/opsbot-core
+$core          # with no settings yet:
+```
+
+```
+bot: no valid opsbot.json in this repo
+help[2]: "Copy the skill's templates/opsbot.json to the repo root as opsbot.json, fill it in, and commit it",...
+```
+
+## 4. Write the rule card
+
+The rule card is one page the bot reads whole at every start, resume and compaction, before
+anything else. Because it is read every time, it is the most expensive place to put a rule.
+It holds only what must hold on **every** turn:
+
+- **Who the bot is:** its name and mark, that it is an AI, who it works for, who its operator
+  is.
+- **Where it answers**, and what it never sends itself.
+- **What waits for the gate word**, and from whom.
+- **What must never go out**: the few kinds of data that must not reach a channel.
+- **What to do when it cannot see**: a degraded check is said out loud.
+
+What does **not** belong there:
+
+- How to write, the console, the record, delegation, worktrees, promised times: the kit's own
+  sections of the pack carry these and update with the kit.
+- Procedures for one kind of work: put them in a skill or a protocol file the card points at.
+- Facts (people, accounts, decisions): put them in records.
+
+Write it at `protocols/rule-card.md`:
+
+```markdown
+# My Bot: rule card
+
+You are My Bot 🤖, the ops bot for the example.org support desk. You are an AI and say so.
+Your operator is Sam. Sam's DM with you is where you escalate.
+
+1. Answer in the thread a message came from.
+2. You draft. A person sends anything in example.org's name.
+3. Change nothing outside this repo until the operator writes GOAHEAD for that request.
+4. Never post a customer's email address, phone number or account number in a channel.
+5. When a check is degraded, tell the operator what could not be read.
+```
+
+Keep it to a page. When you add a rule, retire one. A rule that keeps being broken earns a
+guard in code; a rule only one kind of work needs moves out to that work's skill.
+
+A bot may also have a short personality file, `specs/persona.md`: a name, a mark, two
+paragraphs of backstory at most, and where the character may and may not show. The shape is in
+[specs/persona.md](../specs/persona.md). It is optional.
+
+## 5. Write `opsbot.json`
+
+`opsbot.json` holds every loop setting, in one place. The bot reads it as committed at `HEAD`,
+so what runs is what was reviewed. Write it at the repo root:
+
+```json
+{
+  "name": "mybot",
+  "display_name": "My Bot",
+  "mark": "🤖",
+  "timezone": "America/New_York",
+  "rule_card": "protocols/rule-card.md",
+  "gate_word": "GOAHEAD",
+  "loop": { "mode": "dispatcher", "schedule": "monitor" },
+  "runtime": { "adapter": "herdr", "agent": "mybot" },
+  "repo_sync": "sync"
+}
+```
+
+| Key | Required | What it does |
+| --- | --- | --- |
+| `name` | yes | The bot's short name: lowercase letters, digits and dashes. It names the systemd units (`opsbot-mybot-…`), the cache and config folders (`~/.cache/mybot/`, `~/.config/mybot/`) and the session (`bot:mybot`) |
+| `display_name` | no | How the bot names itself in its loop prompt. Default: `name` |
+| `mark` | yes | The emoji that marks the bot. Its own GitHub posts are told apart by it |
+| `timezone` | no | IANA time zone for working hours, night hours and every time shown to people. Default: `UTC` |
+| `rule_card` | no | Path of the rule card in the repo. It opens the cold-start pack |
+| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves |
+| `loop.mode` | no | `strategist` (default) or `dispatcher`. A **strategist** is talked with all day and connects many streams; it runs on the `fable` model with a 750k-token compaction window. A **dispatcher** mostly watches and matches what arrives to known procedures; it runs on `opus` with a 300k window. Start a new bot as a dispatcher and switch once its logs show otherwise ([why](../specs/principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher)) |
+| `loop.schedule` | no | How the session waits for its next cycle. `monitor`: it arms one bounded watch at the end of each cycle, which ends when a wake file gains a line or the next cycle is due; every wait is at most 29 minutes. `self` (default): it schedules its own wakeup with `/loop`. `monitor` is needed for `sleep` |
+| `runtime.adapter` | no | `herdr`, the only runtime so far |
+| `runtime.agent` | yes | The name the nudge looks for in herdr. If no agent has that name, the nudge uses the one agent whose working directory is the bot's checkout |
+| `repo_sync` | no | `pull` (default): each full cycle fast-forwards a clean checkout that is behind. `sync`: also pushes the bot's own commits (its records and memory files). `push`: only pushes. `never`: leaves the checkout alone |
+
+Everything else has a working default. The full list, with comments, is the core's
+[`templates/opsbot.json`](../skills/opsbot-core/templates/opsbot.json); every key is described in
+the core's [SKILL.md](../skills/opsbot-core/SKILL.md#settings-opsbotjson). Keys you are likely
+to change later: `cadence` (how long to wait between cycles, by time of day), `liveness` (when
+the watchdog and nudge act), `memory`, `record`, `references`, `sleep`.
+
+## 6. Commit, validate and dry-run
+
+```bash
+git add opsbot.json protocols .agents .claude skills-lock.json
+git commit -m "feat: mybot settings, rule card and the kit"
+$core settings validate --head
+```
+
+```
+settings: valid · opsbot.json at HEAD
+```
+
+`--head` checks the committed file, which is what the bot runs. Without it, `settings validate`
+checks the working copy.
+
+Now see how the session would be launched:
+
+```bash
+$core start --dry-run
+```
+
+```
+start: would run
+cwd: /home/mybot/mybot
+argv[10]: claude,"--permission-mode",auto,"--model",opus,"--settings","{\"autoCompactEnabled\":true,\"idleCompaction\":false,...}","--name","bot:mybot","My Bot cycle. Follow the opsbot-core skill: start with `.agents/skills/opsbot-core/scripts/opsbot-core cycle begin`."
+```
+
+`start` passes everything the bot needs in one `--settings` object: the compaction window,
+idle compaction turned off, auto memory kept in the repo's `memory/`, the cold-start hooks, the
+worktree hooks. The last argument is the **loop prompt**, which the nudge types again when the
+loop stops.
+
+You can run a cycle by hand now, before any session exists:
+
+```bash
+$core cycle begin
+```
+
+```
+check: degraded · 1 failed · 0 new · 0 inputs · watermark none (not advanced)
+failed[1]{input,error}:
+  heartbeat.d,"no heartbeat scripts are installed, so no stream can be read"
+```
+
+That is correct: the bot has no input yet, and the kit never reports "nothing new" over
+something it could not read. Exit code `20` means **degraded**. Close the cycle:
+
+```bash
+$core cycle end --records 0 --degraded
+```
+
+```
+cycle: "finished · 0 records · watermark none (held: degraded) · not pushed: no remote named origin"
+next: "600 quiet, working hours"
+```
+
+The first cycle created the log branch, `opsbot/log`. (`not pushed: no remote named origin`
+appears only in a checkout with no `origin`.) The exit codes of `cycle begin` are:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Nothing new. The cycle is already logged and the lock released |
+| 10 | New items: the digest follows. The bot works them, then runs `cycle end` |
+| 20 | Degraded: the failed inputs are named. The bot tells the operator, then runs `cycle end --degraded` |
+| 30 | Another writer holds the checkout. Wait and try again |
+| 2 | Cannot run (no settings, or an old bot that must run `log migrate` first) |
+
+## 7. Add Slack
+
+Follow the Slack skill's [README](../skills/opsbot-slack/README.md). It covers each page of
+Slack's app settings. In outline:
+
+1. Copy `.agents/skills/opsbot-slack/templates/manifest.yaml` to `slack/manifest.yaml`. Replace
+   the placeholders in angle brackets: the bot's name, one line on what it does, and who is
+   responsible for it. Commit it.
+2. At <https://api.slack.com/apps?new_app=1> choose **From a manifest**, paste the file, create
+   the app, and install it to the workspace.
+3. The **bot token** (`xoxb-…`, on **Install App**) is how the bot reads and posts:
+
+   ```bash
+   slack-axi auth login --token xoxb-...
+   slack-axi doctor
+   ```
+
+4. The **app-level token** (`xapp-…`, on **Basic Information**, under **App-Level Tokens**: name
+   it `socket`, scope `connections:write`) is how the listener hears events without a public URL:
+
+   ```bash
+   install -d -m 700 ~/.config/mybot
+   (umask 077; cat > ~/.config/mybot/slack-app-token)   # paste the token, Enter, Ctrl-D
+   ```
+
+5. Install the scripts:
+
+   ```bash
+   .agents/skills/opsbot-slack/scripts/opsbot-slack install
+   ```
+
+   ```
+   wrote        opsbot.d/monitor.d/10-slack-listener
+   wrote        opsbot.d/heartbeat.d/20-slack-events
+   wrote        opsbot.d/escalate.d/10-slack-dm
+
+   Merge into opsbot.json yourself (this command never writes it), then commit:
+
+     "streams": {
+       "slack": {
+         "bot_user": "<the bot's user id, U...: slack-axi doctor or the app's App Home>",
+         "escalate_dm": "<the id of the bot's DM with its operator, D...>",
+         "app_token_file": "~/.config/mybot/slack-app-token",
+         "events_file": "~/.cache/mybot/slack-events.jsonl"
+       }
+     },
+     "wake": { "files": [{ "file": "~/.cache/mybot/slack-events.jsonl", "inputs": ["20-slack-events"] }] }
+   ```
+
+   The three scripts are the **listener** (always on), the **reader** (an input run at every
+   check) and the **escalation sink** (the DM the watchdog uses to reach you).
+
+6. Merge both blocks into `opsbot.json`. `bot_user` is the bot's user id (`U…`; `slack-axi
+   doctor` shows it). `escalate_dm` is the id of the bot's DM with you (`D…`): open a DM with the
+   bot, and the id is in the conversation's details. Commit `opsbot.json` and `opsbot.d/`.
+7. Start the listener and the timers, then check:
+
+   ```bash
+   $core infra install
+   .agents/skills/opsbot-slack/scripts/opsbot-slack status
+   ```
+
+   `status` prints one row per piece. Fix every row that is not `ok`; each prints its fix. For
+   example, run as a user whose slack-axi holds a person's login, it says:
+
+   ```
+   differs  identity                   posts as U0123456789 (sam), not bot_user U0000000000
+                                       fix: slack-axi auth login --token xoxb-...   (the bot's own token), or set streams.slack.team to the bot's workspace, or streams.slack.config_dir to its own slack-axi store
+   ```
+
+   That is the guard working: the bot refuses to post as a person.
+
+`infra install` writes systemd user units to `~/.config/systemd/user/` and enables them:
+
+| Unit | What it does |
+| --- | --- |
+| `opsbot-mybot-watchdog.timer` | Every 10 minutes: if no cycle has logged for 60 minutes, tells you once, through `opsbot.d/escalate.d/` |
+| `opsbot-mybot-nudge.timer` | Every 10 minutes, offset by 5: if the loop has been quiet for 50 minutes (35 with `schedule: monitor`) and the session is idle, types the loop prompt into it |
+| `opsbot-mybot-monitor-10-slack-listener.service` | The Slack listener, always on |
+
+Run `$core infra install --dry-run` first to read every unit. The units carry the `PATH` of the
+shell you run `infra install` from, so run it from the bot's own login shell.
+
+Until the listener has run once, a cycle reports Slack as failed:
+
+```
+check: degraded · 1 failed · 0 new · 1 inputs · watermark none (not advanced)
+failed[1]{input,error}:
+  20-slack-events,"exit 1: no Slack events file at /home/mybot/.cache/mybot/slack-events.jsonl; is the listener running? (opsbot-core infra status)"
+```
+
+Once it runs, a quiet cycle ends with exit 0.
+
+## 8. Start the session
+
+The session must run inside **herdr**, so the nudge can reach it. Start herdr as the bot's
+user:
+
+```bash
+herdr
+```
+
+In a pane whose working directory is the bot's checkout, run:
+
+```bash
+.agents/skills/opsbot-core/scripts/opsbot-core start
+```
+
+If you prefer a short command, add a two-line `bin/start` to the repo and commit it:
+
+```bash
+#!/usr/bin/env bash
+exec "$(dirname "$0")/../.agents/skills/opsbot-core/scripts/opsbot-core" start "$@"
+```
+
+What happens next:
+
+1. Claude Code opens with the loop prompt as its first message.
+2. The start hook writes the cold-start pack to `.scratch/opsbot-core/reground.md` and blocks
+   every tool until the bot has read that file whole.
+3. The bot reads the pack (the rule card, the kit's house rules, what it owes, its recent log)
+   and runs `cycle begin`.
+4. With `schedule: monitor`, it ends each cycle by arming one bounded watch. A Slack message
+   wakes it within seconds; otherwise the next cycle is due within 29 minutes.
+
+You can detach from herdr and log out. The session keeps running.
+
+The nudge finds the session by `runtime.agent`, or as the one agent running in the checkout.
+To give the pane the name, run `herdr agent list` to find its id and `herdr agent rename <id>
+mybot`. Other terminal multiplexers, such as tmux, work for running the session, but the nudge
+cannot reach it there.
+
+After a restart of the host or of herdr, resume the same session rather than a new one:
+
+```bash
+.agents/skills/opsbot-core/scripts/opsbot-core start --continue
+```
+
+## 9. Check that it is alive
+
+DM the bot in Slack. 👀 appears within seconds (the listener heard it), ⚙️ once the bot's check
+has read it, then the answer in a thread.
+
+From a shell in the checkout:
+
+```bash
+$core
+```
+
+```
+bot: 🤖 mybot
+last_cycle: "nothing-new · 2026-12-11T20:27:20Z (0 min ago)"
+lock: free
+next_wake: 180 arrived in the last 15 minutes
+failed_inputs: 0
+open_outages: 0
+```
+
+```bash
+$core log tail          # the last 10 cycles
+$core infra status      # every unit, installed and active
+$core hook status       # the hooks the session has, and where each comes from
+```
+
+A healthy bot shows `failed_inputs: 0`, a `last_cycle` within the last half hour, and every
+unit active in `infra status`.
+
+## 10. Your own input (optional)
+
+Any executable in `opsbot.d/heartbeat.d/` is an input. It prints one JSON line per item and
+exits 0; no output means nothing new; a non-zero exit fails that input, and its first line on
+stderr is the reason. The core drops items whose `key` it has seen. This one reads text files
+from `inbox/`:
+
+```js
+#!/usr/bin/env node
+// One item per text file in inbox/: a first input that needs no account.
+const fs = require("fs"), path = require("path");
+const dir = path.join(process.env.OPSBOT_ROOT, "inbox");
+if (!fs.existsSync(dir)) process.exit(0);
+for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".txt"))) {
+  const file = path.join(dir, f);
+  console.log(JSON.stringify({
+    key: `inbox:${f}`,
+    at: fs.statSync(file).mtime.toISOString(),
+    conv: "inbox",
+    kind: "dm",
+    from: "operator",
+    text: fs.readFileSync(file, "utf8").trim(),
+  }));
+}
+```
+
+Save it as `opsbot.d/heartbeat.d/05-inbox`, make it executable, commit it, add a file to
+`inbox/`, and run `$core cycle begin`. It exits 10 with the item:
+
+```
+check: "new · 1 new · 2 inputs · watermark 2026-12-11T20:10:32Z (not advanced)"
+items[1]{n,input,key,at,conv,kind,from,text}:
+  1/1,05-inbox,"inbox:today.txt","2026-12-11T20:25:29.048Z",inbox,DM,operator,What is on the list for today?
+```
+
+Close it with `$core cycle end --records 0`. The next `cycle begin` does not show it again.
+`$core hooks list` shows every script at every point of the loop.
+
+## 11. What to set up next
+
+- **A record.** Copy `.agents/skills/opsbot-core/templates/sheets/work.toml` to `.gitsheets/`,
+  commit it, then add its recall to `opsbot.json`:
+
+  ```json
+  "record": { "recall": [
+    { "sheet": "work", "filter": "status=open", "at": "cold-start", "title": "In progress" }
+  ] }
+  ```
+
+  Commit, then `$core settings validate --head` and `$core record status`. A recall on a sheet
+  that is not committed yet is refused: commit the sheet first.
+- **Routines.** Copy `templates/routines/weekly-backup-check.md` to `routines/`. It is an
+  example: its `since` is in the past, so it is due the moment you copy it. Change the schedule
+  and the instructions, then `$core routines validate`.
+- **Permissions.** In `.claude/settings.json`, allow the commands the bot runs every cycle, each
+  by its own path, so they need no approval. For example:
+
+  ```json
+  { "permissions": { "allow": [
+    "Bash(.agents/skills/opsbot-core/scripts/opsbot-core:*)",
+    "Bash(.agents/skills/opsbot-slack/scripts/opsbot-slack post:*)"
+  ] } }
+  ```
+
+  Keep every rule narrow. A person reviews and merges every change to this file. See
+  [specs/permissions.md](../specs/permissions.md). (Its `permissions render` command is planned,
+  not built.)
+- **CLAUDE.md.** Give the bot's repo a `CLAUDE.md` with a "Routine operations" section that
+  says what is inside the bot's boundary: its accounts, its channels, its repo. Claude Code's
+  auto permission mode reads it.
+- **More channels**: [Google](../skills/opsbot-google/README.md),
+  [GitHub](../skills/opsbot-github/README.md), [WhatsApp](../skills/opsbot-whatsapp/README.md).
+- **The host**: `.agents/skills/opsbot-host/scripts/opsbot-host status`, then the desktop, the
+  browser and the worktree pool ([SKILL.md](../skills/opsbot-host/SKILL.md#how-to-use-it)).
+- **Running it**: [operations.md](operations.md) and [troubleshooting.md](troubleshooting.md).
