@@ -203,10 +203,14 @@ of `--reviewed`. It refuses, each as `refused: <reason>` and exit 2:
 - **A file list it cannot read whole**: the paged files list must have exactly `changedFiles`
   entries.
 - **A guarded path**, tested against every changed file and every renamed file's old path. By
-  default (the operator's decision, after being asked too often to review routine protocol
-  updates he had already asked for): `.github/` and `.claude/settings*` in every repo, and `bin/`
-  in the bot's own repo. Nothing else by default: protocols, rule files, `opsbot.json`,
-  `opsbot.d/` and installed skills merge here. `--guard` and `--guard-self` widen it at install.
+  default exactly the two paths a person must merge, by the operators' rule for the fleet
+  ("only bin/ and .claude/settings.json should require human review, the rest should all be
+  self evolving"; [permissions](../permissions.md)): `.claude/settings*.json` in every repo, and
+  `bin/` in the bot's own repo. Nothing else by default: the rule card, protocols, routines,
+  `opsbot.json`, `opsbot.d/`, installed skills and `.github/` merge here (a workflow change is
+  still held by the checks rule below until its checks pass). A PR that mixes a guarded path
+  with anything else is refused whole; the bot splits it. `--guard` and `--guard-self` widen it
+  at install.
 - **Checks**: any failing or pending; none reported while the head has a
   `.github/workflows/` file, or a head tree too large to tell (truncated).
 - **GitHub's own word**: not mergeable, a merge state other than clean, changes requested, or a

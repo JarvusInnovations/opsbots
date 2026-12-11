@@ -139,7 +139,7 @@ committed with its cycles; a routine review folds each note into the record, upd
 keeps it or prunes it ([opsbot-core](skills/opsbot-core.md#auto-memory)).
 
 Recurring work is a routine: a definition in the bot's `routines/` (the schedule as
-frontmatter, the instructions as the body; reviewed like the rule card) and one run record per
+frontmatter, the instructions as the body; the bot's working material, changed on the operator's request) and one run record per
 execution in its record. Due is computed from the runs, never stored; a due routine is one
 item in the check ([opsbot-core](skills/opsbot-core.md#routines)). The memory review is the
 first built-in routine.

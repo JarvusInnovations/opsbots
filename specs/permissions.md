@@ -16,21 +16,28 @@ may not weigh.
   Why: Claude Code resolves narrow Bash allow rules before the auto-mode classifier, so the
   rule is deterministic; the script is where the safety is, so the rule can be.
 - **A bot cannot grant itself anything.** The permission surface is the allow rules
-  (`.claude/settings*`) and the scripts those rules name (`bin/`); it changes only by a PR
-  a person merges, and the bot's own merge script refuses PRs that touch it. Why: an
-  allowlist the bot can edit is not an allowlist. Everything else in the repo, the skills
+  (`.claude/settings*.json`) and the scripts those rules name (`bin/`); it changes only by a
+  PR a person merges, and the bot's own merge script refuses PRs that touch it. These two
+  are the only paths a person must merge. Why: an allowlist the bot can edit is not an
+  allowlist. Everything else in the repo, the skills
   above all, is the bot's own work and merges through its script: a bot's self-improvement
   loop is mostly skill edits, and a guard that blocks them stalls the loop on a person for
   changes that widen nothing. The cost accepted: an allow rule that names a skill's script
   (the core's own, say) trusts that skill as installed; keep such rules to the vendored,
   `npx skills`-managed skills whose source is a reviewed repo.
-- **A bot does not reprogram itself either.** Two more things change only by a PR a person
-  merges, where the repo requires review: the rule card, and the routine definitions in
-  `routines/` ([opsbot-core](skills/opsbot-core.md#routines)). A definition is what the bot
-  will do on a schedule, unprompted, so a change to one is a change to its behaviour. The
-  bot's merge script refuses PRs that touch them, as it refuses the permission surface. Runs
-  of a routine are the bot's own record and need no review. Why: a bot that could add a
-  routine could schedule itself any work at all, and nobody would read it before it ran.
+- **A bot evolves itself.** Its rule card, `CLAUDE.md`, protocols, routines, specs, plans,
+  skills, `opsbot.json` and `opsbot.d/` are its working material: it changes them when the
+  operator asks, lands the change itself (a direct commit, or its own PR through its merge
+  script) and says in the operator's channel what changed and why
+  ([opsbot-core](skills/opsbot-core.md#changing-yourself)). What a change makes the bot do
+  is gated by the rule card, as any action is: a routine that would send in the
+  organization's name, spend, delete or change access waits for the operator's word for
+  that, whatever file it lives in. Why: the operators' rule for the fleet is that "only
+  bin/ and .claude/settings.json should require human review, the rest should all be self
+  evolving". A person asked to merge every routine and protocol change they had already
+  asked for becomes the bottleneck, and the bot learns to refuse its operator. The cost
+  accepted: a bot can change its own rules without a reviewer; the change is announced in
+  the same cycle, sits in git history, and cannot widen the permission surface.
 
 ## The three layers, as Claude Code applies them
 
@@ -55,7 +62,10 @@ may not weigh.
   `idleCompaction: true` (`start` turns idle compaction off, and `settings validate` refuses it); the
   kit's hooks.
 - `CLAUDE.md`, a "Routine operations" section stating what is inside the boundary, for the
-  classifier as much as for the bot.
+  classifier as much as for the bot. It names changing the bot's own routines, rules and
+  skills on the operator's request, and merging its own PR through its merge script, as
+  inside: a classifier that reads only "a person merges the rule card" refuses the bot's
+  self-merge as undermining oversight.
 - The rule card: the bot never widens its own permissions and does not route around a block.
 
 ## What the operator applies once per host
