@@ -3,6 +3,7 @@ status: done
 done: 2026-12-11
 depends: []
 specs: []
+pr: 188
 ---
 
 # Plan: a README and getting-started path a newcomer can follow alone
