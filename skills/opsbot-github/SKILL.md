@@ -105,11 +105,13 @@ bin/merge-pr <repo or tag> <number> --record [--dry-run]
 
 It merges only a PR the bot's account opened, in a repo in its scope, into the default branch,
 with every check green, mergeable, at exactly the reviewed head, as a real merge commit. It
-refuses a release PR, and any change under a guarded path: `.github/` and
-`.claude/settings*.json` everywhere, `bin/` in the bot's own repo, plus what the operator added
-at install. `.github/` holds the checks the bot's own merge depends on, so the bot must not be
-able to rewrite its own test gate. Nothing else is guarded by default: the rule card, protocols,
-routines, `opsbot.json`, `opsbot.d/` and skills merge here. A PR that mixes a guarded path with the rest is refused whole: split it.
+refuses a release PR, and any change under a guarded path: `.github/`, `.claude/settings.json`
+and `.claude/settings.local.json` (at any depth) everywhere, `bin/` in the bot's own repo, plus
+what the operator added at install. `.github/` holds the checks the bot's own merge depends on,
+so the bot must not be able to rewrite its own test gate. Nothing else is guarded by default:
+the rule card, protocols, routines, `opsbot.json`, `opsbot.d/`, skills, `.claude/CLAUDE.md` and
+`.claude/skills/` merge here. A PR that mixes a guarded path with the rest is refused whole:
+split it.
 `--record` merges a PR that only adds lines under the record paths, without a separate review.
 `--dry-run` prints every check.
 

@@ -206,7 +206,9 @@ of `--reviewed`. It refuses, each as `refused: <reason>` and exit 2:
   default exactly the three paths a person must merge, by the operators' rule for the fleet
   ("only bin/ and .claude/settings.json should require human review, the rest should all be
   self evolving", then "ok yeah lets guard .github/ too"; [permissions](../permissions.md)):
-  `.github/` and `.claude/settings*.json` in every repo, and `bin/` in the bot's own repo.
+  `.github/`, `.claude/settings.json` and `.claude/settings.local.json` (at any depth) in every
+  repo, and `bin/` in the bot's own repo. The settings files are named exactly, not
+  `.claude/*`: `.claude/CLAUDE.md` and `.claude/skills/` are the bot's to improve and merge.
   `.github/` holds the checks the bot's own merge depends on, so a bot must not be able to
   rewrite its own test gate. Nothing else by default: the rule card, protocols, routines,
   `opsbot.json`, `opsbot.d/` and installed skills merge here. A PR that mixes a guarded path

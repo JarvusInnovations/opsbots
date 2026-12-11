@@ -40,7 +40,8 @@ commands:
                                  write bin/merge-pr, the scoped merge script, with its scope fixed
                                  inside it: the bot's repository (origin, or --self-repo) and the
                                  --repo ones, the account whose PRs it merges, the guarded paths
-                                 (always .github/ and .claude/settings*.json; bin/ in the bot's own repo;
+                                 (always .github/, .claude/settings.json and .claude/settings.local.json;
+                                 bin/ in the bot's own repo;
                                  --guard adds for every repo, --guard-self for the bot's repo), the
                                  record paths for --record PRs, and the absolute paths of gh, jq and
                                  git. A person reviews and merges it like any change to bin/
@@ -224,7 +225,7 @@ cmd_install_merge() {
     const take = (k) => { const i = rest.indexOf(k), j = rest.indexOf("--", i + 1); return rest.slice(i + 1, j); };
     console.log(JSON.stringify({ gh, jq, git, self_repo: self, bot_login: login,
       repos: take("REPOS"), tags: take("TAGS"),
-      guard: [".github/*", ".claude/settings*.json", "*/.claude/settings*.json", ...take("GUARD")],
+      guard: [".github/*", ".claude/settings.json", ".claude/settings.local.json", "*/.claude/settings.json", "*/.claude/settings.local.json", ...take("GUARD")],
       guard_self: ["bin/*", ...take("GSELF")], record: take("RECORD") }));
   ' "$gh" "$jq" "$git" "$self" "$login" REPOS "${all[@]}" -- TAGS "${tags[@]}" -- GUARD "${guard[@]}" -- GSELF "${guard_self[@]}" -- RECORD "${record[@]}" --)
   local out; out=$(mktemp) || exit 1

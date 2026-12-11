@@ -70,7 +70,7 @@ The bot's own files the skill reads and writes:
 | `console` | optional; `{ask_check: {sheet, open, id_field, id_pattern, tells, operator}}`: the Stop hook that refuses a question put to the operator only in the terminal; see *The console, and the record* |
 | `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
 | `repo_sync` | `pull` (default), `sync`, `push` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `push` pushes the bot's own commits as `sync` does and never fetch-merges, fast-forwards or rebases (*Push only*, there). `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
-| `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/`, `.claude/` or `.scratch/`). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
+| `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/` or `.scratch/`), except that `.claude/CLAUDE.md` and `.claude/skills` (any `.claude/` path but the settings files) are allowed; none may be or hold a path a person merges: `bin/`, `.github/`, `.claude/settings.json`, `.claude/settings.local.json` (so not `.claude` itself). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
 | `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
@@ -1108,6 +1108,16 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   `git rm` and not committed, comes back; the removal is made again through gitsheets or
   committed. The memory commit names its files (`git commit --only`), so the stale entries
   never reach it.
+- **A guarded path is never pushed.** A commit of the checkout's own (ahead of its
+  remote-tracking branch) that changes anything under `bin/` or `.github/`, or a
+  `.claude/settings.json` or `.claude/settings.local.json` at any depth, as added or as it was
+  before, is never pushed, by `sync` or by `push`, ahead or diverged: nothing is pushed or
+  changed, and it is one heartbeat item keyed `repo-sync:guarded:<commit>`, said once, saying a
+  person merges it as a pull request of its own and the commits after it are held until it is
+  off the branch. The closing line says `records not pushed: commit <c> (<subject>) changes
+  <path>, a path a person merges`. `pull` and `never`, which push only what the cycle itself
+  committed, refuse the same way on the closing line. Why: the direct-commit path must keep the
+  same three-place rule as the merge script, in code.
 - **A refusal changes nothing.** A commit outside the allowlist, a dirty tree, a merge commit,
   or a rebase that could not apply leaves the branch, the index and the working tree as they
   were, and is one heartbeat item for a person naming both commits and why, keyed
@@ -1183,12 +1193,15 @@ lost when a bot moves hosts. Bots keep the habit, but the folder lives in the bo
 A bot is asked, week after week, to change how it works: a routine's step, a protocol's
 wording, a new sheet, a skill's fix. When each of those waits for a person's merge, the person
 becomes the bottleneck on changes they already asked for, and the bot learns to refuse them.
-The operators' rule for the fleet: only `bin/`, `.claude/settings.json` and `.github/` need a
-person's review; everything else in the bot's repo is the bot's to evolve. `.github/` is on
+The operators' rule for the fleet: only `bin/`, `.claude/settings.json` (with
+`.claude/settings.local.json`) and `.github/` need a person's review; everything else in the bot's
+repo is the bot's to evolve, `.claude/CLAUDE.md` and `.claude/skills/` included: the rule names
+the two settings files, not all of `.claude/`. `.github/` is on
 that list because it holds the checks the bot's own merge depends on, so a bot must not be able
 to rewrite its own test gate. What a change makes the bot
 *do* is still gated by the rule card, as any action is. The guarded merge command
-([opsbot-github](opsbot-github.md#the-merge-script-binmerge-pr)) refuses exactly those three paths, and
+([opsbot-github](opsbot-github.md#the-merge-script-binmerge-pr)) refuses exactly those three places, the sync never pushes a commit of the bot's own that
+touches one ([The checkout and its remote](#the-checkout-and-its-remote)), and
 [permissions](../permissions.md) says why they are the ones.
 
 A kit section rides every cold-start pack, sorted right after the worktrees section.
@@ -1199,10 +1212,11 @@ A kit section rides every cold-start pack, sorted right after the worktrees sect
 >
 > Your repo is yours to evolve. When the operator asks for a change to how you work, make it
 > and land it yourself: routines, your rule card, `CLAUDE.md`, protocols, specs, plans, skills,
-> `opsbot.json`, `opsbot.d/`, sheets, tests and docs alike. Only `bin/` (your scripts),
-> `.claude/settings*.json` (your permissions) and `.github/` (your CI) are a person's to merge.
-> `.github/` holds the checks your own merge depends on, so you must not be able to rewrite your
-> own test gate.
+> `opsbot.json`, `opsbot.d/`, sheets, tests and docs alike; `.claude/CLAUDE.md` and
+> `.claude/skills/` are yours to improve too. Only `bin/` (your scripts), `.claude/settings.json`
+> and `.claude/settings.local.json` (your permissions) and `.github/` (your CI) are a person's to
+> merge. `.github/` holds the checks your own merge depends on, so you must not be able to rewrite
+> your own test gate. Your sync never pushes a commit that touches one of them.
 >
 > - **Land it yourself.** Commit it straight to your branch where your sync pushes that path;
 >   otherwise open a pull request and merge it with your guarded merge command, as a real merge

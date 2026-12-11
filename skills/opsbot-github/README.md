@@ -95,8 +95,9 @@ everything first and refuses what a person should merge. You install it, and a p
   --bot-login example-bot-account --repo example-org/app
 ```
 
-It always refuses changes to `.github/` and `.claude/settings*.json`, changes to `bin/` in the
-bot's own repo, and release pull requests: the operators' rule is that only those three paths need
+It always refuses changes to `.github/`, `.claude/settings.json` and `.claude/settings.local.json`
+(`.claude/CLAUDE.md` and `.claude/skills/` merge), changes to `bin/` in the bot's own repo, and
+release pull requests: the operators' rule is that only those three paths need
 a person's review. `.github/` holds the checks the bot's own merge depends on, so a bot must not be
 able to rewrite its own test gate. Add more with `--guard <glob>` (every repo) or `--guard-self
 <glob>` (the bot's repo). For pull requests that only add records, add `--record 'records/*'`.

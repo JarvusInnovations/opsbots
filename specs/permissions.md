@@ -16,11 +16,15 @@ may not weigh.
   Why: Claude Code resolves narrow Bash allow rules before the auto-mode classifier, so the
   rule is deterministic; the script is where the safety is, so the rule can be.
 - **A bot cannot grant itself anything.** The permission surface is the allow rules
-  (`.claude/settings*.json`) and the scripts those rules name (`bin/`); it changes only by a
+  (`.claude/settings.json` and `.claude/settings.local.json`, at any depth) and the scripts
+  those rules name (`bin/`); it changes only by a
   PR a person merges, and the bot's own merge script refuses PRs that touch it. Why: an
   allowlist the bot can edit is not an allowlist. The merge script refuses `.github/` too:
   it holds the checks the bot's own merge depends on, so a bot must not be able to rewrite
-  its own test gate. These three are the only paths a person must merge. Everything else in the repo, the skills
+  its own test gate. These three are the only places a person must merge, and the sync never
+  pushes a commit of the bot's own that touches one. The rest of `.claude/` is not on the list:
+  `.claude/CLAUDE.md` and `.claude/skills/` are routine targets of a bot's self-improvement.
+  Everything else in the repo, the skills
   above all, is the bot's own work and merges through its script: a bot's self-improvement
   loop is mostly skill edits, and a guard that blocks them stalls the loop on a person for
   changes that widen nothing. The cost accepted: an allow rule that names a skill's script

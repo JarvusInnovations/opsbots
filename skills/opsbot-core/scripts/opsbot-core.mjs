@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-19-gce3dcf0" : "dev";
+    VERSION = true ? "v0.24.0-27-g853b3e6" : "dev";
   }
 });
 
@@ -1903,7 +1903,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "cycle begin [--full] [--skip-hook <name>]...",
-            summary: "Refuse while another writer holds the checkout (exit 30, `wait \xB7 \u2026 \xB7 next <s>`); take the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forward a clean checkout that is behind (one that cannot is a `repo-sync` item), and with `sync` push the checkout's own commits, rebased onto origin when both moved and every one stays under `repo_sync_paths` (else one item, nothing changed); with `push` only push them, never pulling (a refusal because origin moved is one item saying a person must pull); record outages; run `cycle.d/begin/`; run the check. A wake from a wake file whose `wake.files` entry names its inputs (`{file, inputs}`) runs a fast check: only those inputs, the last full check's window, the watermark left alone, only `cycle.d/begin/` scripts named `*.fast`, and a `fast` field naming the inputs and when the next full check is due; a quiet deadline, a full check older than `check.full_minutes` (10; 0 turns fast checks off), a failed last check or `--full` runs the full check. Exit 0 nothing new (lock released), 10 new, 20 degraded (lock kept until `cycle end`). With `wake.files` set, a `wake` field says whether the live-wake monitor is armed and prints the call that arms it. With `loop.schedule: monitor`, on 0 and 30 the `wake` field holds the schedule monitor's state and the one Monitor call to make now. With `sleep` set, a nothing-new begin that finds the loop quiet for `after_minutes` prints a `sleep` field in place of `wake`: arm nothing, end the turn. A begin that finds `.git/opsbot-sleep` removes it and logs the wake. `--skip-hook <name>` (repeatable) runs the cycle without that `cycle.d/begin/` script, says so on the first line and records `skipped_hooks`; an unknown name exits 2. Each begin script's time rides the cycle's record (`hooks`); one over 60% of the script limit on three cycles in a row is a `hook-times` item."
+            summary: "Refuse while another writer holds the checkout (exit 30, `wait \xB7 \u2026 \xB7 next <s>`); take the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forward a clean checkout that is behind (one that cannot is a `repo-sync` item), and with `sync` push the checkout's own commits, rebased onto origin when both moved and every one stays under `repo_sync_paths` (else one item, nothing changed); a commit of the checkout's own touching `bin/`, `.github/`, `.claude/settings.json` or `.claude/settings.local.json` is never pushed by `sync` or `push` (one item keyed `repo-sync:guarded:<commit>`, nothing changed); with `push` only push them, never pulling (a refusal because origin moved is one item saying a person must pull); record outages; run `cycle.d/begin/`; run the check. A wake from a wake file whose `wake.files` entry names its inputs (`{file, inputs}`) runs a fast check: only those inputs, the last full check's window, the watermark left alone, only `cycle.d/begin/` scripts named `*.fast`, and a `fast` field naming the inputs and when the next full check is due; a quiet deadline, a full check older than `check.full_minutes` (10; 0 turns fast checks off), a failed last check or `--full` runs the full check. Exit 0 nothing new (lock released), 10 new, 20 degraded (lock kept until `cycle end`). With `wake.files` set, a `wake` field says whether the live-wake monitor is armed and prints the call that arms it. With `loop.schedule: monitor`, on 0 and 30 the `wake` field holds the schedule monitor's state and the one Monitor call to make now. With `sleep` set, a nothing-new begin that finds the loop quiet for `after_minutes` prints a `sleep` field in place of `wake`: arm nothing, end the turn. A begin that finds `.git/opsbot-sleep` removes it and logs the wake. `--skip-hook <name>` (repeatable) runs the cycle without that `cycle.d/begin/` script, says so on the first line and records `skipped_hooks`; an unknown name exits 2. Each begin script's time rides the cycle's record (`hooks`); one over 60% of the script limit on three cycles in a row is a `hook-times` item."
           },
           {
             usage: "check [--no-commit]",
@@ -2055,7 +2055,7 @@ var init_reference = __esm({
           },
           { usage: "ask-check [--hook] [--transcript PATH]", summary: "With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0." },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes; and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
+          { usage: "settings validate [--head]", summary: "Refuse an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
         ]
       }
     ];
@@ -2151,10 +2151,30 @@ ${t}` : subject;
   if (c.code !== 0) return firstLine(c.stderr || c.stdout) || "git commit failed";
   return null;
 }
+function isGuardedPath(p) {
+  return p.startsWith("bin/") || p.startsWith(".github/") || /(^|\/)\.claude\/settings(\.local)?\.json$/.test(p);
+}
+function guardedCommit(root) {
+  const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
+  const tracking = b && git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${b}`]).code === 0 ? `refs/remotes/origin/${b}` : null;
+  const range = tracking ? [`${tracking}..HEAD`] : ["HEAD", "--not", "--remotes=origin"];
+  const commits = git(root, ["rev-list", "--reverse", ...range]).stdout.split("\n").filter(Boolean);
+  for (const c of commits) {
+    const files = git(root, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", c]).stdout.split("\0").filter(Boolean);
+    const path = files.find(isGuardedPath);
+    if (path !== void 0) return { commit: c, subject: git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80), path };
+  }
+  return null;
+}
+function guardedReason(g) {
+  return `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
+}
 function pushCommits(root) {
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (b.code !== 0) return "not on a branch";
   if (git(root, ["remote", "get-url", "origin"]).code !== 0) return "no remote named origin";
+  const g = guardedCommit(root);
+  if (g) return guardedReason(g);
   const r = run("git", ["-C", root, "push", "-q", "origin", `HEAD:refs/heads/${b.stdout.trim()}`], {
     timeoutMs: 6e4
   });
@@ -2218,7 +2238,7 @@ function isValidTimeZone(tz) {
     return false;
   }
 }
-var gitDirs, BLOCKERS, ISO_RE;
+var gitDirs, BLOCKERS, GUARDED_PATHS, ISO_RE;
 var init_repo = __esm({
   "src/opsbot-core/repo.ts"() {
     "use strict";
@@ -2233,6 +2253,7 @@ var init_repo = __esm({
       ["BISECT_LOG", "a bisect is in progress"],
       ["index.lock", "the git index is locked (index.lock)"]
     ];
+    GUARDED_PATHS = "bin/, .github/, .claude/settings.json and .claude/settings.local.json";
     ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
   }
 });
@@ -3673,7 +3694,7 @@ function validateSettings(raw) {
   }
   if (raw.repo_sync_paths !== void 0) {
     if (!Array.isArray(raw.repo_sync_paths)) problems.push("repo_sync_paths must be a list of repo-relative path prefixes");
-    else raw.repo_sync_paths.forEach((p, i) => problems.push(...repoDirProblems(p, `repo_sync_paths[${i}]`)));
+    else raw.repo_sync_paths.forEach((p, i) => problems.push(...syncPathProblems(p, `repo_sync_paths[${i}]`)));
   }
   const loop = obj(raw, "loop", "", false);
   if (loop) {
@@ -3870,6 +3891,21 @@ function repoDirProblems(v, key) {
   if (segs.includes("..")) return [`${key} ${q} must not contain a .. segment: it stays inside the repo`];
   if (segs.length === 0) return [`${key} ${q} names the repo itself, not a directory in it`];
   if ([".git", ".claude", ".scratch"].includes(segs[0])) return [`${key} ${q} is under ${segs[0]}/, which is never committed`];
+  return [];
+}
+function syncPathProblems(v, key) {
+  if (typeof v !== "string" || !v.trim()) return [`${key} must be a non-empty repo-relative path`];
+  const segs = v.split(/[\\/]+/).filter((x) => x !== "" && x !== ".");
+  const q = JSON.stringify(v);
+  if (segs[0] !== ".claude" || segs.includes("..")) {
+    const p = repoDirProblems(v, key);
+    if (p.length) return p;
+  }
+  if (segs[0] === "bin" || segs[0] === ".github") return [`${key} ${q} is under ${segs[0]}/, which a person merges: the sync never pushes it`];
+  if (segs[0] !== ".claude") return [];
+  const rest = segs.slice(1).join("/");
+  if (rest === "") return [`${key} ${q} holds .claude/settings.json and .claude/settings.local.json, which a person merges: name .claude/CLAUDE.md or .claude/skills instead`];
+  if (rest === "settings.json" || rest === "settings.local.json") return [`${key} ${q} is a settings file, which a person merges: the sync never pushes it`];
   return [];
 }
 function cleanDir(v, d) {
@@ -11288,6 +11324,24 @@ var init_check = __esm({
 // src/opsbot-core/sync.ts
 import { existsSync as existsSync16, lstatSync, readdirSync as readdirSync5, rmdirSync, unlinkSync } from "node:fs";
 import { dirname as dirname10, join as join21 } from "node:path";
+function guardedHold(root, branch) {
+  const g = guardedCommit(root);
+  if (!g) return null;
+  const why = guardedReason(g);
+  return {
+    moved: false,
+    why: null,
+    push: { ok: false, why },
+    item: {
+      key: `repo-sync:guarded:${g.commit}`,
+      at: nowIso(),
+      conv: "repo",
+      kind: "repo-sync",
+      from: "opsbot-core",
+      text: `The checkout's own commits were not pushed: ${why} (${GUARDED_PATHS} wait for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
+    }
+  };
+}
 function repoSync(root) {
   const none = { moved: false, item: null, why: null };
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
@@ -11507,6 +11561,10 @@ function repoSyncPush(root, prefixes) {
   const head2 = git(root, ["rev-parse", "HEAD"]).stdout.trim();
   const theirs = git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim();
   if (!head2 || !theirs || head2 === theirs) return none;
+  if (git(root, ["merge-base", "--is-ancestor", head2, theirs]).code !== 0) {
+    const held = guardedHold(root, branch);
+    if (held) return held;
+  }
   const item = (reason) => ({
     key: `repo-sync:${theirs}`,
     at: nowIso(),
@@ -11554,6 +11612,8 @@ function repoPushOnly(root) {
   const branch = b.stdout.trim();
   if (git(root, ["remote", "get-url", "origin"]).code !== 0) return none;
   if (unpushedCount(root) === 0) return none;
+  const held = guardedHold(root, branch);
+  if (held) return held;
   const r = run("git", ["-C", root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`], { timeoutMs: FETCH_TIMEOUT_MS });
   if (r.code === 0) return { ...none, push: { ok: true } };
   if (!/\[rejected\]|non-fast-forward|fetch first/i.test(r.stderr)) {

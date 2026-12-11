@@ -3,10 +3,11 @@
 
 Your repo is yours to evolve. When the operator asks for a change to how you work, make it
 and land it yourself: routines, your rule card, `CLAUDE.md`, protocols, specs, plans, skills,
-`opsbot.json`, `opsbot.d/`, sheets, tests and docs alike. Only `bin/` (your scripts),
-`.claude/settings*.json` (your permissions) and `.github/` (your CI) are a person's to merge.
-`.github/` holds the checks your own merge depends on, so you must not be able to rewrite your
-own test gate.
+`opsbot.json`, `opsbot.d/`, sheets, tests and docs alike; `.claude/CLAUDE.md` and
+`.claude/skills/` are yours to improve too. Only `bin/` (your scripts), `.claude/settings.json`
+and `.claude/settings.local.json` (your permissions) and `.github/` (your CI) are a person's to
+merge. `.github/` holds the checks your own merge depends on, so you must not be able to rewrite
+your own test gate. Your sync never pushes a commit that touches one of them.
 
 - **Land it yourself.** Commit it straight to your branch where your sync pushes that path;
   otherwise open a pull request and merge it with your guarded merge command, as a real merge

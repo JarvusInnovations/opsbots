@@ -23,7 +23,7 @@ let envs: Env[] = [];
 afterEach(() => { for (const e of envs) e.cleanup(); envs = []; });
 
 const f = (filename: string, status = "modified", o: any = {}) => ({ filename, status, additions: 3, deletions: status === "added" ? 0 : 1, ...o });
-function goodPr(repo = APP, n = 12, files = [f("docs/a.md"), f("protocols/inputs.md"), f("opsbot.json"), f("opsbot.d/heartbeat.d/40-x"), f(".agents/skills/x/SKILL.md"), f("CLAUDE.md"), f("routines/weekly-check.md"), f("protocols/rule-card.md"), f(".claude/skills/x/SKILL.md"), f("specs/rules.md")]) {
+function goodPr(repo = APP, n = 12, files = [f("docs/a.md"), f("protocols/inputs.md"), f("opsbot.json"), f("opsbot.d/heartbeat.d/40-x"), f(".agents/skills/x/SKILL.md"), f("CLAUDE.md"), f("routines/weekly-check.md"), f("protocols/rule-card.md"), f(".claude/skills/x/SKILL.md"), f(".claude/CLAUDE.md")]) {
   return {
     pr: {
       number: n, url: `https://github.com/${repo}/pull/${n}`, state: "OPEN", isDraft: false, title: "docs: a note", author: { login: BOT },
@@ -82,7 +82,7 @@ describe("install merge-pr", () => {
     expect(s).toContain(`SELF_REPO=${SELF}\nBOT_LOGIN=${BOT}\n`);
     expect(s).toContain(`REPOS=('${SELF}' '${APP}' 'example-org/infra')`);
     expect(s).toContain(`TAGS=('APP=${APP}' 'BOT=${SELF}')`);
-    expect(s).toContain("GUARD=('.github/*' '.claude/settings*.json' '*/.claude/settings*.json')");
+    expect(s).toContain("GUARD=('.github/*' '.claude/settings.json' '.claude/settings.local.json' '*/.claude/settings.json' '*/.claude/settings.local.json')");
     expect(s).toContain("GUARD_SELF=('bin/*')");
     expect(s).toContain("RECORD=()");
     // status: the installed script matches its template outside the scope block
@@ -104,7 +104,7 @@ describe("install merge-pr", () => {
 });
 
 describe("bin/merge-pr", () => {
-  test("a ready PR merges once, a merge commit pinned to the reviewed head; protocols, the rule card, routines, opsbot.json, opsbot.d, skills and .github are not guarded", () => {
+  test("a ready PR merges once, a merge commit pinned to the reviewed head; protocols, the rule card, routines, opsbot.json, opsbot.d, skills and .claude/CLAUDE.md are not guarded", () => {
     const e = bot();
     const r = merge(e, ok);
     expect(r.status, r.out).toBe(0);
