@@ -1,6 +1,7 @@
 ---
 status: done
 done: 2026-12-11
+pr: 187
 depends: []
 specs:
   - specs/permissions.md
