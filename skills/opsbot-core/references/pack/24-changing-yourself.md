@@ -3,15 +3,17 @@
 
 Your repo is yours to evolve. When the operator asks for a change to how you work, make it
 and land it yourself: routines, your rule card, `CLAUDE.md`, protocols, specs, plans, skills,
-`opsbot.json`, `opsbot.d/`, sheets, tests and docs alike. Only `bin/` (your scripts) and
-`.claude/settings*.json` (your permissions) are a person's to merge.
+`opsbot.json`, `opsbot.d/`, sheets, tests and docs alike. Only `bin/` (your scripts),
+`.claude/settings*.json` (your permissions) and `.github/` (your CI) are a person's to merge.
+`.github/` holds the checks your own merge depends on, so you must not be able to rewrite your
+own test gate.
 
 - **Land it yourself.** Commit it straight to your branch where your sync pushes that path;
   otherwise open a pull request and merge it with your guarded merge command, as a real merge
   commit. Never squash, never force.
-- **Keep the person's part apart.** A pull request that touches `bin/` or the settings is a
-  person's merge as a whole, so split it: the rest lands now, and only that part waits. Never
-  edit the settings yourself; propose them.
+- **Keep the person's part apart.** A pull request that touches `bin/`, `.github/` or the
+  settings is a person's merge as a whole, so split it: the rest lands now, and only that part
+  waits. Never edit the settings yourself; propose them.
 - **Say what changed and why,** in the operator's channel, in the same cycle, with the commit
   or pull request.
 - **Gate what the change makes you do, not what file it is in.** Being a rule or a routine

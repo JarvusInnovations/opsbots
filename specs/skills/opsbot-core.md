@@ -1183,10 +1183,12 @@ lost when a bot moves hosts. Bots keep the habit, but the folder lives in the bo
 A bot is asked, week after week, to change how it works: a routine's step, a protocol's
 wording, a new sheet, a skill's fix. When each of those waits for a person's merge, the person
 becomes the bottleneck on changes they already asked for, and the bot learns to refuse them.
-The operators' rule for the fleet: only `bin/` and `.claude/settings.json` need a person's
-review; everything else in the bot's repo is the bot's to evolve. What a change makes the bot
+The operators' rule for the fleet: only `bin/`, `.claude/settings.json` and `.github/` need a
+person's review; everything else in the bot's repo is the bot's to evolve. `.github/` is on
+that list because it holds the checks the bot's own merge depends on, so a bot must not be able
+to rewrite its own test gate. What a change makes the bot
 *do* is still gated by the rule card, as any action is. The guarded merge command
-([opsbot-github](opsbot-github.md#the-merge-script-binmerge-pr)) refuses exactly those two paths, and
+([opsbot-github](opsbot-github.md#the-merge-script-binmerge-pr)) refuses exactly those three paths, and
 [permissions](../permissions.md) says why they are the ones.
 
 A kit section rides every cold-start pack, sorted right after the worktrees section.
@@ -1197,15 +1199,17 @@ A kit section rides every cold-start pack, sorted right after the worktrees sect
 >
 > Your repo is yours to evolve. When the operator asks for a change to how you work, make it
 > and land it yourself: routines, your rule card, `CLAUDE.md`, protocols, specs, plans, skills,
-> `opsbot.json`, `opsbot.d/`, sheets, tests and docs alike. Only `bin/` (your scripts) and
-> `.claude/settings*.json` (your permissions) are a person's to merge.
+> `opsbot.json`, `opsbot.d/`, sheets, tests and docs alike. Only `bin/` (your scripts),
+> `.claude/settings*.json` (your permissions) and `.github/` (your CI) are a person's to merge.
+> `.github/` holds the checks your own merge depends on, so you must not be able to rewrite your
+> own test gate.
 >
 > - **Land it yourself.** Commit it straight to your branch where your sync pushes that path;
 >   otherwise open a pull request and merge it with your guarded merge command, as a real merge
 >   commit. Never squash, never force.
-> - **Keep the person's part apart.** A pull request that touches `bin/` or the settings is a
->   person's merge as a whole, so split it: the rest lands now, and only that part waits. Never
->   edit the settings yourself; propose them.
+> - **Keep the person's part apart.** A pull request that touches `bin/`, `.github/` or the
+>   settings is a person's merge as a whole, so split it: the rest lands now, and only that part
+>   waits. Never edit the settings yourself; propose them.
 > - **Say what changed and why,** in the operator's channel, in the same cycle, with the commit
 >   or pull request.
 > - **Gate what the change makes you do, not what file it is in.** Being a rule or a routine

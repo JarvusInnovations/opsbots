@@ -17,9 +17,10 @@ may not weigh.
   rule is deterministic; the script is where the safety is, so the rule can be.
 - **A bot cannot grant itself anything.** The permission surface is the allow rules
   (`.claude/settings*.json`) and the scripts those rules name (`bin/`); it changes only by a
-  PR a person merges, and the bot's own merge script refuses PRs that touch it. These two
-  are the only paths a person must merge. Why: an allowlist the bot can edit is not an
-  allowlist. Everything else in the repo, the skills
+  PR a person merges, and the bot's own merge script refuses PRs that touch it. Why: an
+  allowlist the bot can edit is not an allowlist. The merge script refuses `.github/` too:
+  it holds the checks the bot's own merge depends on, so a bot must not be able to rewrite
+  its own test gate. These three are the only paths a person must merge. Everything else in the repo, the skills
   above all, is the bot's own work and merges through its script: a bot's self-improvement
   loop is mostly skill edits, and a guard that blocks them stalls the loop on a person for
   changes that widen nothing. The cost accepted: an allow rule that names a skill's script
@@ -34,7 +35,7 @@ may not weigh.
   organization's name, spend, delete or change access waits for the operator's word for
   that, whatever file it lives in. Why: the operators' rule for the fleet is that "only
   bin/ and .claude/settings.json should require human review, the rest should all be self
-  evolving". A person asked to merge every routine and protocol change they had already
+  evolving", and then "ok yeah lets guard .github/ too". A person asked to merge every routine and protocol change they had already
   asked for becomes the bottleneck, and the bot learns to refuse its operator. The cost
   accepted: a bot can change its own rules without a reviewer; the change is announced in
   the same cycle, sits in git history, and cannot widen the permission surface.
