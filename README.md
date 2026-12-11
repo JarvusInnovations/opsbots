@@ -1,9 +1,13 @@
 # opsbots: a kit for running an ops bot
 
-An **ops bot** is one long-running Claude Code session that works inside a team's chat. It runs
-one **cycle** at a time: check every input (Slack, mail, GitHub…) with a script and no model,
-act on what is new, record what it did, then wait for the next wake. Most cycles find nothing
-and cost one command.
+An **ops bot** works for one person, its **operator**. It has its own identity in each chat it
+joins (its own Slack app, WhatsApp number or Google account), which anyone there can DM or
+@mention. Through it, the bot handles its operator's dealings with one or more teams. Teammates
+talk to it directly, but it acts on its operator's authority.
+
+The bot is one long-running Claude Code session. It runs one **cycle** at a time: check every
+input (Slack, mail, GitHub…) with a script and no model, act on what is new, record what it
+did, then wait for the next wake. Most cycles find nothing and cost one command.
 
 This kit gives that bot:
 
@@ -11,15 +15,19 @@ This kit gives that bot:
 - a **log** of every cycle, on its own git branch;
 - **listeners** that wake it within seconds when someone writes to it;
 - **guarded posting**: one post command per channel that can refuse a bad send;
-- a **rule card**: one page of rules the bot rereads at every start.
+- a **rule card**: one page of rules the bot rereads at every start;
+- **routines**: recurring work the bot is reminded of on a schedule, with a record of each run.
+  From the next release, it changes its own routines when its operator asks
+  ([below](#how-the-bot-is-governed)).
 
 It is a set of [agent skills](https://skills.sh/) you install into the bot's own git repo. It is
-not a hosted service, a chatbot framework, or a way to run a bot on a person's accounts. You
-run the bot on your own Linux host, as its own user, with its own accounts.
+not a hosted service, a chatbot framework, or a way to run a bot on a person's chat accounts.
+You run the bot on your own Linux host, as its own Linux user, with its own accounts.
 
 - [What you need](#what-you-need)
-- [Quick start](#quick-start): a bot that runs a cycle and answers in Slack
-- [Capabilities](#capabilities): Slack, Google, GitHub, WhatsApp, the host, routines, the record, screening, fleets
+- [Quick start](#quick-start): a bot that runs a cycle and answers in Slack (or
+  [WhatsApp](docs/surfaces/whatsapp.md), or [Google Chat](docs/surfaces/google-chat.md))
+- [Capabilities](#capabilities): Slack, WhatsApp, Google, GitHub, the host, routines, the record, screening, fleets
 - [How the bot is governed](#how-the-bot-is-governed)
 - [Day two](#day-two) · [Troubleshooting](#troubleshooting) · [Security](#security)
 - [Where everything is](#where-everything-is)
@@ -44,7 +52,7 @@ flowchart LR
 | You need | What it is for |
 | --- | --- |
 | A Linux host that stays on, with systemd | The watchdog, the nudge and the listeners run as systemd **user** units |
-| A Linux user for the bot, with lingering on (`sudo loginctl enable-linger <bot>`) | Its units keep running when nobody is logged in. Its files and sign-ins stay apart from yours |
+| A Linux user for the bot, with lingering on (`sudo loginctl enable-linger <bot>`) | Its own home for its sign-ins and tokens, apart from yours; units that run when nobody is logged in; and a limit on what it can touch. It can run as a person's user instead, at a cost ([why its own](docs/getting-started.md#1-make-the-bots-user)) |
 | Node 22 (20 at the least), git, curl and tar | The kit's commands are node scripts. The bootstrap below installs node |
 | [Claude Code](https://code.claude.com/docs), signed in as the bot's user | The session that runs the loop |
 | [herdr](https://herdr.dev) | The terminal the session runs in. The nudge restarts a stopped loop by typing into it, and herdr is the only runtime the kit supports so far. The bootstrap installs it |
@@ -56,7 +64,7 @@ flowchart LR
 | Channel | You need | What it is for |
 | --- | --- | --- |
 | Slack | A workspace where you may create and install an app | The bot's own bot user: it reads DMs and mentions and posts as itself |
-| Google | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
+| Google | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
 | GitHub | A GitHub account for the bot, the `gh` CLI and `jq` | Reads issue and pull request activity; merges the bot's own pull requests |
 | WhatsApp | A phone number and a phone for the bot, and [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) | The bot's own WhatsApp account |
 
@@ -66,9 +74,10 @@ browser over VNC; Google Chrome, for a signed-in browser; Docker.
 ## Quick start
 
 This takes you from nothing to a bot that runs cycles and answers you in **Slack**. Slack is the
-first channel to add because it is the kit's most complete one and needs no cloud project: an
-app made from a manifest, and two tokens. It brings a listener that reacts as soon as you
-write, a reader, a guarded post command, and a DM to you when the loop stops. GitHub is a
+worked example, and the first control surface to add if your teams use it, because it is the
+kit's most complete one and needs no cloud project: an app made from a manifest, and two
+tokens. It brings a listener that reacts as soon as you write, a reader, a guarded post
+command, and a DM to you when the loop stops. GitHub is a
 lighter first input (one `gh` sign-in), but it has no way to tell you when the loop stops.
 
 The full walk-through, with what each step prints, is
@@ -109,7 +118,8 @@ it holds only what must hold on every turn ([what belongs in it](docs/getting-st
 ```markdown
 # My Bot: rule card
 
-You are My Bot 🤖, the ops bot for the example.org support desk. You are an AI and say so.
+You are My Bot 🤖, an AI, and you say so. You work for Sam, your operator, and handle Sam's
+dealings with the example.org support desk team.
 
 1. Answer in the thread a message came from.
 2. You draft. A person sends anything in example.org's name.
@@ -147,8 +157,12 @@ git commit -m "feat: mybot settings, rule card and the kit"
 `start: would run` and the `claude` command it would launch: the model, the compaction window,
 the hooks and the first prompt.
 
-**7. Add Slack.** Create the app from the kit's manifest, store its two tokens, and install the
-scripts. [The Slack README](skills/opsbot-slack/README.md) has every click; the commands are:
+**7. Add a control surface**: the chat where you and your teams talk to the bot. Slack,
+WhatsApp and Google Chat are available, each with its own setup guide:
+[Slack](docs/surfaces/slack.md), [WhatsApp](docs/surfaces/whatsapp.md),
+[Google Chat](docs/surfaces/google-chat.md). Discord is not built yet. With Slack, create the
+app from the kit's manifest, store its two tokens, and install the scripts.
+[The Slack guide](docs/surfaces/slack.md) has every click; the commands are:
 
 ```bash
 slack-axi auth login --token xoxb-...                    # the Bot User OAuth Token
@@ -193,6 +207,11 @@ has read the message, and the answer follows in a thread. From a shell in the ch
 
 ## Capabilities
 
+Slack, WhatsApp and Google Chat (part of the Google skill) are the **control surfaces**
+available today: the chats where the operator and their teams talk to the bot. Each has a
+setup guide in [docs/surfaces/](docs/surfaces/). Discord is not built yet: the kit has no
+Discord skill.
+
 Each skill installs with `npx skills add JarvusInnovations/opsbots -s <skill> -y` in the bot's
 repo. Each has a README for the person setting it up and a `SKILL.md` the bot reads. Below,
 `opsbot-core` is short for `.agents/skills/opsbot-core/scripts/opsbot-core`, and the same for
@@ -205,10 +224,24 @@ each skill's command.
   the bot in a thread, it hears everything in that thread. `opsbot-slack post` is the only way
   it posts: it refuses to post as anyone but the bot, stops two bots answering each other
   forever, and can screen the draft. It DMs you when the loop stops.
-- **Add it when:** your team works in Slack. It is the recommended first channel.
-- **Steps:** [skills/opsbot-slack/README.md](skills/opsbot-slack/README.md).
+- **Add it when:** your teams work in Slack. It is the most complete control surface.
+- **Steps:** [docs/surfaces/slack.md](docs/surfaces/slack.md); every option in
+  [skills/opsbot-slack/README.md](skills/opsbot-slack/README.md).
 - **Check:** `opsbot-slack status`, every row `ok`; then DM the bot.
 - **Tested state:** extracted from running bots. The kit's own tests never call Slack.
+
+### WhatsApp (`opsbot-whatsapp`)
+
+- **What it gives you:** the bot as its own WhatsApp account, held by a whatsapp-axi daemon. It
+  wakes on a message, sends the blue ticks once it has read it, and posts through a guarded
+  command that can screen the draft.
+- **Add it when:** the people the bot works with are on WhatsApp. It needs its own number; it
+  never uses a person's account.
+- **Steps:** [docs/surfaces/whatsapp.md](docs/surfaces/whatsapp.md); every option in
+  [skills/opsbot-whatsapp/README.md](skills/opsbot-whatsapp/README.md).
+- **Check:** `opsbot-whatsapp status`; then message the bot.
+- **Tested state:** the kit's tests use a stand-in for the daemon. A run against a live account
+  is not part of its plan's validation.
 
 ### Google (`opsbot-google`)
 
@@ -216,10 +249,13 @@ each skill's command.
   inbox, that Meet wrote a transcript for a meeting its account organized, or that someone sent
   its Google Chat account a direct message or a mention. Chat can react on receipt and on read,
   as Slack does. Two Gmail readers turn the inbox and sent mail into items. Nothing here sends,
-  labels or deletes mail. OpenTofu modules for the cloud objects are included.
+  labels or deletes mail. OpenTofu modules for the cloud objects are included. For Chat the kit
+  only wakes the bot and reacts: it reads and answers through gws-axi and a reader you add, with
+  no guarded post command.
 - **Add it when:** the bot has its own Google account and should hear its mail, meetings or chat.
-- **Steps:** [skills/opsbot-google/README.md](skills/opsbot-google/README.md): the cloud objects,
-  an OAuth client, `install --source …`, `login`, `ensure`, then `opsbot-core infra install`.
+- **Steps:** for Chat as a control surface, [docs/surfaces/google-chat.md](docs/surfaces/google-chat.md);
+  for mail and Meet, [skills/opsbot-google/README.md](skills/opsbot-google/README.md): the cloud
+  objects, an OAuth client, `install --source …`, `login`, `ensure`, then `opsbot-core infra install`.
 - **Check:** `opsbot-google status --source <source>`; then send the bot an email.
 - **Tested state:** Chat push has run against a real Workspace account, and Meet's rule (only
   meetings the account organized) was seen on a running bot. The plans still list details not
@@ -241,18 +277,6 @@ each skill's command.
 - **Tested state:** extracted from four running bots' scripts. The kit's tests use a stand-in
   for `gh` and GitHub's API.
 
-### WhatsApp (`opsbot-whatsapp`)
-
-- **What it gives you:** the bot as its own WhatsApp account, held by a whatsapp-axi daemon. It
-  wakes on a message, sends the blue ticks once it has read it, and posts through a guarded
-  command that can screen the draft.
-- **Add it when:** the people the bot serves are on WhatsApp. It needs its own number; it never
-  uses a person's account.
-- **Steps:** [skills/opsbot-whatsapp/README.md](skills/opsbot-whatsapp/README.md).
-- **Check:** `opsbot-whatsapp status`; then message the bot.
-- **Tested state:** the kit's tests use a stand-in for the daemon. A run against a live account
-  is not part of its plan's validation.
-
 ### The host (`opsbot-host`)
 
 - **What it gives you:** the bootstrap above; `status`, one row per piece the bot's user needs,
@@ -273,7 +297,13 @@ purpose.
 
 - **What it gives you:** recurring work on a schedule. A definition is `routines/<id>.md`: the
   schedule in TOML frontmatter, the instructions in the body. When one is due, it is one item in
-  the check. The bot records each run with `opsbot-core routines done`.
+  the check and a line in its cold-start pack. The bot records each run with
+  `opsbot-core routines done`, with what it found and whether it finished. A routine is
+  satisfied only by a run.
+- **Who changes them:** in v0.27.0 the bot proposes a change to a routine and a person makes it.
+  From the next release, the definitions are the bot's working material: when its operator asks,
+  it changes a routine, lands the change itself and says what changed. A run never edits its own
+  definition.
 - **Add it when:** the bot owes something every day, week or month.
 - **Steps:** copy `.agents/skills/opsbot-core/templates/routines/weekly-backup-check.md` to
   `routines/`, edit it, run `opsbot-core routines validate`, commit.
@@ -319,8 +349,9 @@ purpose.
 
 ## How the bot is governed
 
-This is the kit as of v0.27.0. The first four rules are held by code; the rest are house rules
-in the cold-start pack the bot reads at every start.
+This is the kit as of v0.27.0, with what `develop` changes for the next release marked. The
+first four rules are held by code; the rest are house rules in the cold-start pack the bot
+reads at every start.
 
 - **The rule card** is one page, read whole at every start, resume and compaction. It holds what
   must hold on every turn. Adding a rule should retire one.
@@ -329,8 +360,9 @@ in the cold-start pack the bot reads at every start.
   48 hours.
 - **Guards in code.** The post commands refuse to post as anyone but the bot, refuse a mention
   that would notify nobody, stop bot-to-bot loops, and post nothing when the screen blocks or
-  fails. None has an override flag. `bin/merge-pr` refuses any change to `bin/`,
-  `.claude/settings*` or `.github/`, a release pull request, and any head but the reviewed one.
+  fails. None has an override flag. `bin/merge-pr` refuses a release pull request and any head
+  but the reviewed one, and leaves guarded paths to a person: in v0.27.0 `bin/`,
+  `.claude/settings*` and `.github/`.
 - **Gate words guard actions.** You choose a capital word (`gate_word`). The check marks an item
   that contains it (`gate_word: present`), and marks it `does not count` when its author cannot
   give it, such as another bot. The check never decides. Your rule card says which actions wait
@@ -338,9 +370,17 @@ in the cold-start pack the bot reads at every start.
 - **Changing itself.** In v0.27.0 the bot proposes changes to its rule card, its routines and
   its permissions rather than making them. Its permission surface, the scripts in `bin/` and the
   allow rules in `.claude/settings.json`, changes only by a pull request a person merges.
-  *Arriving in the next release* ([#187](https://github.com/JarvusInnovations/opsbots/pull/187)):
-  the bot evolves its own repo (routines, rules, skills, settings) and lands those changes
-  itself; only `bin/` and `.claude/settings*.json` wait for a person's merge.
+  *On `develop`, for the next release*
+  ([#187](https://github.com/JarvusInnovations/opsbots/pull/187)): the repo is the bot's to
+  evolve. When its operator asks, it changes its routines, rule card, `CLAUDE.md`, protocols,
+  skills, `opsbot.json`, `opsbot.d/` and sheets, lands the change itself, and says in the
+  operator's channel what changed and why. Only `bin/` and `.claude/settings*.json` wait for a
+  person's merge, and the merge script guards just those two by default (`bin/` in the bot's
+  own repo). A change that would
+  have it send in the organization's name, spend, delete, change access or deploy still waits
+  for the gate word. An open pull request
+  ([#190](https://github.com/JarvusInnovations/opsbots/pull/190)) adds `.github/` back to the
+  paths a person merges.
 - **Act by default.** Routine work inside the bot's remit, whose result it can check, is done
   and reported, not asked about.
 - **An ask is raised once:** one row in a sheet and one message in your channel, not a line at
@@ -416,7 +456,7 @@ The full checklist is in [docs/operations.md](docs/operations.md#security-checkl
 | [skills/opsbot-github/](skills/opsbot-github/) | GitHub activity, the watch list, the merge script ([README](skills/opsbot-github/README.md), [SKILL.md](skills/opsbot-github/SKILL.md)) |
 | [skills/opsbot-whatsapp/](skills/opsbot-whatsapp/) | WhatsApp ([README](skills/opsbot-whatsapp/README.md), [SKILL.md](skills/opsbot-whatsapp/SKILL.md)) |
 | [skills/mothership/](skills/mothership/) | Fleet sheets for a mothership repo ([SKILL.md](skills/mothership/SKILL.md)) |
-| [docs/](docs/) | [Getting started](docs/getting-started.md), [operations](docs/operations.md), [troubleshooting](docs/troubleshooting.md) |
+| [docs/](docs/) | [Getting started](docs/getting-started.md), [operations](docs/operations.md), [troubleshooting](docs/troubleshooting.md), and a setup guide per control surface: [Slack](docs/surfaces/slack.md), [WhatsApp](docs/surfaces/whatsapp.md), [Google Chat](docs/surfaces/google-chat.md) |
 | [specs/](specs/) | What must be true of the kit: [principles](specs/principles.md), [architecture](specs/architecture.md), [permissions](specs/permissions.md), one spec per skill |
 | [plans/](plans/) | Work in flight and done, including what each change left unverified |
 | `src/<skill>/` | Source of the bundled CLIs; `bun run build` writes `skills/<skill>/scripts/` |

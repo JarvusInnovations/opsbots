@@ -1,7 +1,8 @@
 # Getting started: your first ops bot
 
-This page takes you from an empty Linux host to a bot that runs cycles, answers you in Slack,
-and tells you when it stops. Each step says what to run and what you should see. The output
+This page takes you from an empty Linux host to a bot that runs cycles, answers you in its
+chat, and tells you when it stops. The chat here is Slack; WhatsApp and Google Chat have
+their own guides ([step 7](#7-choose-a-control-surface)). Each step says what to run and what you should see. The output
 shown was copied from a real run; times, paths and ids will differ on yours.
 
 The examples use a bot named `mybot` with the repo `example-org/mybot`. Use your own names.
@@ -10,7 +11,10 @@ If you have not yet, read [What you need](../README.md#what-you-need).
 
 ## Words used on this page
 
-- **Operator**: you, the person responsible for the bot.
+- **Operator**: the one person the bot works for, usually you. The bot acts on the operator's
+  authority. Teammates can talk to it, but they cannot approve what only the operator may.
+- **Control surface**: the chat where the operator and their teams talk to the bot, such as
+  Slack. The bot has its own identity there, which people can DM and @mention.
 - **Cycle**: one turn of the loop. `cycle begin` checks every input; the bot acts on what is
   new; `cycle end` records it.
 - **Input** or **stream**: one source the bot reads, such as Slack. Each is a script in
@@ -25,6 +29,32 @@ If you have not yet, read [What you need](../README.md#what-you-need).
   cycle.
 
 ## 1. Make the bot's user
+
+The bot runs as a Linux user of its own, not as you. That user gives it:
+
+- **Its own home for its secrets.** Its sign-ins and tokens (Claude Code, slack-axi, gws-axi,
+  `gh`, the files under `~/.config/mybot/`) live there, readable only by that user. You do not
+  lend it yours, and it cannot read yours.
+- **Its own setup.** Its own Claude Code sign-in, git identity and `~/.bashrc`. Its own systemd
+  user units (the watchdog, the nudge, the listeners), which keep running with nobody logged in
+  because the user lingers.
+- **A clear blast radius.** What the bot can read and change is what that user can, and no
+  more. Adding it to the `docker` group is the one way to widen that to the whole host.
+- **Room for more bots.** Each bot is its own user, so two bots on one host share no sign-in
+  or state. Their desktop, VNC and browser ports are derived from the user id, so they do not
+  collide.
+- **Clear attribution.** Its processes, its journal (`journalctl --user`), its files and its
+  commits all carry its name.
+
+A bot can run as a person's own Linux user, and some bots have started that way, for example
+on someone's workstation while trying it out. The kit allows it. You give up the points above:
+the bot can reach everything that person can (their SSH keys, their `gh` login, their
+browser), it shares their Claude Code sign-in, and the bootstrap edits their `~/.bashrc` and
+`~/.claude/settings.json`. If slack-axi on that user holds the person's own login, set
+`streams.slack.config_dir` to a store of the bot's own; `opsbot-slack status` checks that the
+bot posts as itself either way. A second bot on the same user needs its desktop and browser
+ports set under `host` in `opsbot.json`. Moving the bot to its own user later means signing
+every account in again.
 
 Run as a user with sudo, once per bot:
 
@@ -95,6 +125,9 @@ cd mybot
 npx skills add JarvusInnovations/opsbots -s opsbot-core -s opsbot-host -s opsbot-slack -y
 ```
 
+`opsbot-slack` is for the control surface this page uses. With WhatsApp or Google Chat, leave
+it out; that surface's guide installs its own skill.
+
 `npx skills` shows a security summary, then:
 
 ```
@@ -131,8 +164,8 @@ The rule card is one page the bot reads whole at every start, resume and compact
 anything else. Because it is read every time, it is the most expensive place to put a rule.
 It holds only what must hold on **every** turn:
 
-- **Who the bot is:** its name and mark, that it is an AI, who it works for, who its operator
-  is.
+- **Who the bot is:** its name and mark, that it is an AI, who its operator is (the person it
+  works for), and which teams it deals with on the operator's behalf.
 - **Where it answers**, and what it never sends itself.
 - **What waits for the gate word**, and from whom.
 - **What must never go out**: the few kinds of data that must not reach a channel.
@@ -150,8 +183,8 @@ Write it at `protocols/rule-card.md`:
 ```markdown
 # My Bot: rule card
 
-You are My Bot 🤖, the ops bot for the example.org support desk. You are an AI and say so.
-Your operator is Sam. Sam's DM with you is where you escalate.
+You are My Bot 🤖, an AI, and you say so. You work for Sam, your operator, and handle Sam's
+dealings with the example.org support desk team. Sam's DM with you is where you escalate.
 
 1. Answer in the thread a message came from.
 2. You draft. A person sends anything in example.org's name.
@@ -273,90 +306,37 @@ appears only in a checkout with no `origin`.) The exit codes of `cycle begin` ar
 | 30 | Another writer holds the checkout. Wait and try again |
 | 2 | Cannot run (no settings, or an old bot that must run `log migrate` first) |
 
-## 7. Add Slack
+## 7. Choose a control surface
 
-Follow the Slack skill's [README](../skills/opsbot-slack/README.md). It covers each page of
-Slack's app settings. In outline:
+The **control surface** is the chat where you and your teams talk to the bot. The bot joins it
+with an identity of its own (its own app, number or account) that people can DM and @mention.
+It hears you there, answers there, and tells you there when its loop stops. Pick the one your
+teams already use; a bot can have more than one.
 
-1. Copy `.agents/skills/opsbot-slack/templates/manifest.yaml` to `slack/manifest.yaml`. Replace
-   the placeholders in angle brackets: the bot's name, one line on what it does, and who is
-   responsible for it. Commit it.
-2. At <https://api.slack.com/apps?new_app=1> choose **From a manifest**, paste the file, create
-   the app, and install it to the workspace.
-3. The **bot token** (`xoxb-…`, on **Install App**) is how the bot reads and posts:
+| Surface | Skill | Setup guide | What the kit gives it | Tested state |
+| --- | --- | --- | --- | --- |
+| Slack | `opsbot-slack` | [surfaces/slack.md](surfaces/slack.md) | Listener with 👀 and ⚙️, reader, guarded post command, screening, a DM to you when the loop stops | Extracted from running bots. The kit's tests never call Slack |
+| WhatsApp | `opsbot-whatsapp` | [surfaces/whatsapp.md](surfaces/whatsapp.md) | Its own number through a whatsapp-axi daemon: waker, reader, blue ticks on read, guarded post command, screening, a message to you when the loop stops | Tests use a stand-in daemon. Not yet run against a live account |
+| Google Chat | `opsbot-google` | [surfaces/google-chat.md](surfaces/google-chat.md) | Wakes on a DM or mention within seconds, with 👀 and ⚙️. Reading and sending go through gws-axi and a reader you add; no guarded post, no escalation script | The push has run against a real Workspace account. Some details are not yet confirmed against Google |
+| Discord | none | none | **Not built yet.** The kit has no Discord skill | |
 
-   ```bash
-   slack-axi auth login --token xoxb-...
-   slack-axi doctor
-   ```
+This page uses **Slack**. Follow [the Slack guide](surfaces/slack.md) through its step 6, the
+status check, then come back here for step 8. With another surface, follow its guide instead;
+the rest of this page is the same.
 
-4. The **app-level token** (`xapp-…`, on **Basic Information**, under **App-Level Tokens**: name
-   it `socket`, scope `connections:write`) is how the listener hears events without a public URL:
-
-   ```bash
-   install -d -m 700 ~/.config/mybot
-   (umask 077; cat > ~/.config/mybot/slack-app-token)   # paste the token, Enter, Ctrl-D
-   ```
-
-5. Install the scripts:
-
-   ```bash
-   .agents/skills/opsbot-slack/scripts/opsbot-slack install
-   ```
-
-   ```
-   wrote        opsbot.d/monitor.d/10-slack-listener
-   wrote        opsbot.d/heartbeat.d/20-slack-events
-   wrote        opsbot.d/escalate.d/10-slack-dm
-
-   Merge into opsbot.json yourself (this command never writes it), then commit:
-
-     "streams": {
-       "slack": {
-         "bot_user": "<the bot's user id, U...: slack-axi doctor or the app's App Home>",
-         "escalate_dm": "<the id of the bot's DM with its operator, D...>",
-         "app_token_file": "~/.config/mybot/slack-app-token",
-         "events_file": "~/.cache/mybot/slack-events.jsonl"
-       }
-     },
-     "wake": { "files": [{ "file": "~/.cache/mybot/slack-events.jsonl", "inputs": ["20-slack-events"] }] }
-   ```
-
-   The three scripts are the **listener** (always on), the **reader** (an input run at every
-   check) and the **escalation sink** (the DM the watchdog uses to reach you).
-
-6. Merge both blocks into `opsbot.json`. `bot_user` is the bot's user id (`U…`; `slack-axi
-   doctor` shows it). `escalate_dm` is the id of the bot's DM with you (`D…`): open a DM with the
-   bot, and the id is in the conversation's details. Commit `opsbot.json` and `opsbot.d/`.
-7. Start the listener and the timers, then check:
-
-   ```bash
-   $core infra install
-   .agents/skills/opsbot-slack/scripts/opsbot-slack status
-   ```
-
-   `status` prints one row per piece. Fix every row that is not `ok`; each prints its fix. For
-   example, run as a user whose slack-axi holds a person's login, it says:
-
-   ```
-   differs  identity                   posts as U0123456789 (sam), not bot_user U0000000000
-                                       fix: slack-axi auth login --token xoxb-...   (the bot's own token), or set streams.slack.team to the bot's workspace, or streams.slack.config_dir to its own slack-axi store
-   ```
-
-   That is the guard working: the bot refuses to post as a person.
-
-`infra install` writes systemd user units to `~/.config/systemd/user/` and enables them:
+Each guide ends with `$core infra install`, which writes systemd user units to
+`~/.config/systemd/user/` and enables them. With Slack:
 
 | Unit | What it does |
 | --- | --- |
 | `opsbot-mybot-watchdog.timer` | Every 10 minutes: if no cycle has logged for 60 minutes, tells you once, through `opsbot.d/escalate.d/` |
 | `opsbot-mybot-nudge.timer` | Every 10 minutes, offset by 5: if the loop has been quiet for 50 minutes (35 with `schedule: monitor`) and the session is idle, types the loop prompt into it |
-| `opsbot-mybot-monitor-10-slack-listener.service` | The Slack listener, always on |
+| `opsbot-mybot-monitor-10-slack-listener.service` | The Slack listener, always on. Each surface has its own listener unit |
 
 Run `$core infra install --dry-run` first to read every unit. The units carry the `PATH` of the
 shell you run `infra install` from, so run it from the bot's own login shell.
 
-Until the listener has run once, a cycle reports Slack as failed:
+Until the listener has run once, a cycle reports its input as failed:
 
 ```
 check: degraded · 1 failed · 0 new · 1 inputs · watermark none (not advanced)
@@ -395,8 +375,8 @@ What happens next:
    every tool until the bot has read that file whole.
 3. The bot reads the pack (the rule card, the kit's house rules, what it owes, its recent log)
    and runs `cycle begin`.
-4. With `schedule: monitor`, it ends each cycle by arming one bounded watch. A Slack message
-   wakes it within seconds; otherwise the next cycle is due within 29 minutes.
+4. With `schedule: monitor`, it ends each cycle by arming one bounded watch. A message on its
+   control surface wakes it within seconds; otherwise the next cycle is due within 29 minutes.
 
 You can detach from herdr and log out. The session keeps running.
 
@@ -414,7 +394,8 @@ After a restart of the host or of herdr, resume the same session rather than a n
 ## 9. Check that it is alive
 
 DM the bot in Slack. 👀 appears within seconds (the listener heard it), ⚙️ once the bot's check
-has read it, then the answer in a thread.
+has read it, then the answer in a thread. On WhatsApp or Google Chat, each guide's last step
+says what you should see.
 
 From a shell in the checkout:
 
@@ -510,8 +491,10 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
 - **CLAUDE.md.** Give the bot's repo a `CLAUDE.md` with a "Routine operations" section that
   says what is inside the bot's boundary: its accounts, its channels, its repo. Claude Code's
   auto permission mode reads it.
-- **More channels**: [Google](../skills/opsbot-google/README.md),
-  [GitHub](../skills/opsbot-github/README.md), [WhatsApp](../skills/opsbot-whatsapp/README.md).
+- **More control surfaces**: [WhatsApp](surfaces/whatsapp.md),
+  [Google Chat](surfaces/google-chat.md), [Slack](surfaces/slack.md).
+- **More inputs**: Gmail and Meet transcripts ([Google](../skills/opsbot-google/README.md)),
+  [GitHub](../skills/opsbot-github/README.md).
 - **The host**: `.agents/skills/opsbot-host/scripts/opsbot-host status`, then the desktop, the
   browser and the worktree pool ([SKILL.md](../skills/opsbot-host/SKILL.md#how-to-use-it)).
 - **Running it**: [operations.md](operations.md) and [troubleshooting.md](troubleshooting.md).
