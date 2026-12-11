@@ -1,6 +1,7 @@
 ---
 status: done
 done: 2026-12-11
+pr: 190
 depends:
   - bots-evolve-themselves
 specs:
