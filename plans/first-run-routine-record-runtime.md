@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-12
+pr: 198
 depends: [sync-gitsheets-index, routines]
 specs:
   - specs/skills/opsbot-core.md
@@ -64,18 +66,27 @@ Out: a tmux adapter; any change in gitsheets-axi; `settings validate` and `infra
 
 ## Validation
 
-- [ ] The template copied into a bot and committed is not due (`routines due`, the check's
+- [x] The template copied into a bot and committed is not due (`routines due`, the check's
       `routines` input), and is due one interval after that commit, keyed `after:added:`.
-- [ ] A slot routine without `since` has no due slot before its adding commit.
-- [ ] With the real gitsheets-axi: a record upsert on the program branch shows in `git status`;
+- [x] A slot routine without `since` has no due slot before its adding commit.
+- [x] With the real gitsheets-axi: a record upsert on the program branch shows in `git status`;
       `record status` says `stale` with the count; `record refresh` puts it back and leaves
       `git status` clean with the record's file present; `cycle end` with no `repo_sync` does
       the same; a person's own edit under the sheet root is left alone.
-- [ ] `start --dry-run` without `HERDR_ENV` has the `runtime` field; with it, none.
-- [ ] `infra status` prints the `runtime` line both when the adapter finds the session and when
+- [x] `start --dry-run` without `HERDR_ENV` has the `runtime` field; with it, none.
+- [x] `infra status` prints the `runtime` line both when the adapter finds the session and when
       it does not.
-- [ ] `bun run type-check`, `bun run check`, full `bun test` pass; bundle and SKILL.md rebuilt.
+- [x] `bun run type-check`, `bun run check`, full `bun test` pass; bundle and SKILL.md rebuilt.
 
 ## Notes
 
+- A routine with no `since` and no runs used to be due at once; it now counts from the commit
+  that added it. A bot that relied on that sets `since`.
+- The stale index's root cause is in gitsheets-axi; the proposed upstream issue text is in the
+  PR body (not filed).
+- Full suite on the rebased branch: 1098 pass, 2 skip, 0 fail. Earlier runs had two timing
+  failures in Google tests this change does not touch; both passed on rerun.
+
 ## Follow-ups
+
+- None.
