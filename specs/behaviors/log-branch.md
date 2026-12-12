@@ -1,8 +1,8 @@
 # Behavior: the loop's log lives on its own branch
 
-> Planned: `plans/log-branch-core.md`, `plans/log-branch-ledgers.md`,
-> `plans/log-branch-migrate.md`. A bot opts in with `log.branch` until the migration plan
-> makes it the only writer.
+> Built by `plans/log-branch-core.md`, `plans/log-branch-ledgers.md` and
+> `plans/log-branch-migrate.md`, all done: the branch is the loop's only log writer, and a bot
+> still on the old log files moves with `log migrate`.
 
 ## Rule
 
