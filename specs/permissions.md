@@ -36,7 +36,10 @@ may not weigh.
   scripts (`.agents/skills/opsbot-*/scripts/`) and `skills-lock.json` merge only as exactly a
   published kit release, which the command checks against the kit's repository at the tag the
   lock names; any other change to them is a person's merge, and the sync never pushes one.
-  The command's own scope (`merge` in `opsbot.json`) is a person's merge too. Before it reads
+  The command's own scope (`merge` in `opsbot.json`) is a person's merge too, and with it
+  `merge.required_checks`, the checks a pull request must pass by name: a test job the bot
+  must not merge without belongs there, where the bot cannot remove it, not in a hook under
+  `opsbot.d/merge.d/`, which is the bot's own file. Before it reads
   anything, the command checks that its own installed copy is that release and identical to
   the default branch ([opsbot-github](skills/opsbot-github.md#the-merge-command-opsbot-github-merge)).
   Why: a copy of the guard in each bot's `bin/` drifted, and was missing where it was needed;
@@ -75,7 +78,10 @@ may not weigh.
 - `bin/<verb>` scripts, one per routine action, each with: the target hardcoded; argument
   validation; a `--check` or `--dry-run`; a refusal list in its header comment. Merging its own
   pull requests is not one of them: that is the kit's `opsbot-github merge`, allowed by
-  `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)`.
+  `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` and typed from the
+  checkout's root. Every command line the merge command prints for the bot (its usage, its
+  next step after a `--dry-run`) is in that repo-relative form, so a bot that copies it lands
+  on the rule ([architecture](architecture.md#the-composition)).
 - `.claude/settings.json`: `permissions.allow` naming each script and the bot's own AXI
   tools whose scope is already the bot's identity (its Slack token, its mailbox, its
   record); `autoCompactEnabled: true`, so no host default can turn compaction off; never

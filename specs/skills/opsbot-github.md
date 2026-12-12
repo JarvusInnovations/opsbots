@@ -186,9 +186,10 @@ always exits 0: when GitHub cannot be read it says so in its place.
 
 ## The merge command (`opsbot-github merge`)
 
-A bot merges its own pull requests through one command in this skill, run from the skill folder
-like every kit command, or it is refused. The command, not a copy in each bot's `bin/`, holds the
-guard: a change to what is guarded reaches every bot as a kit update.
+A bot merges its own pull requests through one command in this skill, or it is refused. The
+command, not a copy in each bot's `bin/`, holds the guard: a change to what is guarded reaches
+every bot as a kit update. The bot types it from its checkout's root, by the path its allow rule
+`Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` matches:
 
 ```
 .agents/skills/opsbot-github/scripts/opsbot-github merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]
@@ -206,6 +207,17 @@ and why, and the decision (`merged` with the merge commit, `would merge`, or `re
 | 1 | a tool or GitHub call failed; nothing was merged, or a merge was made and could not be read back (said so) |
 | 2 | refused, or bad usage |
 | 3 | the command's own install failed its verification (below); no pull request was read or merged |
+
+**The commands it prints.** Every command line the merge command prints for the bot to run (the
+usage line, `--help`'s examples, the `help` next steps after a refusal or a `--dry-run`, such as
+`… merge <repo>#<n> --head <sha>`) names itself as `.agents/skills/opsbot-github/scripts/opsbot-github`
+and the core as `.agents/skills/opsbot-core/scripts/opsbot-core`: relative to the checkout's
+root, the form the allow rules match, never `~/…` or an absolute path. The command runs only
+from `<checkout>/.agents/skills/opsbot-github` (its self-check refuses any other place), so that
+form is always right where it runs. This is the one exception to the kit's real-path rule
+([architecture](../architecture.md#the-composition)): copying the printed line must land on the
+narrow rule, not a permission prompt. A test runs the command in each mode and checks every
+printed command line against the allow rule as the docs give it.
 
 ### It verifies itself first
 
@@ -275,6 +287,14 @@ merge is not made. Each is `refused`, exit 2.
   for a run, `SUCCESS` for a status), pending included, except those named in
   `merge.ignore_checks`. None at all while the head has a `.github/workflows/` file, or a head
   tree too large to tell (truncated).
+- **Required checks.** A name in `merge.required_checks` for the repository (below) that is not
+  reported on the head (missing), or that is reported but did not succeed: a run whose
+  conclusion is not `SUCCESS` (`SKIPPED` and `NEUTRAL` do not count, since a skipped test job
+  ran no tests), a status whose state is not `SUCCESS`, or one still pending. When a name is
+  reported more than once, every report must succeed. Names match exactly, case included: a
+  check run's `name` or a status's `context` as GitHub reports it. The refusal names each
+  missing, failing or pending check. Zero reported checks is still refused as above when the
+  head has a workflow; a required check makes a head with no workflow refuse too, as missing.
 - **GitHub's own word.** Not `MERGEABLE`; a merge state other than `CLEAN` or `HAS_HOOKS`;
   changes requested, or a required review missing.
 - **A hook's word** (below).
@@ -317,10 +337,28 @@ does not apply. Validated by `opsbot-core settings validate` with the same code 
 | `repos` | `owner/repo` list the bot may merge in, besides its own | none: its own only |
 | `authors` | logins whose pull requests it merges | the login `gh` is signed in as |
 | `ignore_checks` | check run or status names that need not pass | none |
+| `required_checks` | an object from repository to the check names that must each be present and succeed on the head: keys are `owner/repo` (matched without regard to case, like `repos`) or `"*"`, the default for any repository in scope with no key of its own; values are lists of names. A repository's own key replaces `"*"`, it does not add to it, so `[]` there requires nothing | none: no check is required by name |
+
+```json
+"merge": {
+  "repos": ["example-org/app"],
+  "required_checks": { "*": ["test"], "example-org/app": ["build", "test"] }
+}
+```
+
+`settings validate` refuses a `required_checks` that is not an object, a key that is neither
+`"*"` nor `owner/repo`, a value that is not a list of non-empty names, and a name that is in
+both `required_checks` (any key) and `ignore_checks`: a check cannot be both required and
+ignored. A key for a repository not in scope is allowed and never read (the bot's own
+repository is not in `opsbot.json`, so the validator cannot tell it from a stray one).
 
 No other key is accepted. A change to `merge` is a person's merge: the command refuses a pull
 request that changes it (above) and the sync never pushes a commit that does. The merge method, the guarded places, the kit-update rule, the
-release refusal and the checks are not settings.
+release refusal and the checks are not settings. So `required_checks` is person-gated by
+construction: it is part of `merge`, which a bot cannot change through its own merge or its own
+direct commit. That is what a hook cannot give: a hook in `opsbot.d/merge.d/` is the bot's own
+file and the bot can edit it, so a check a bot must not merge without belongs in
+`required_checks`, not in a hook.
 
 ### Hooks (`opsbot.d/merge.d/`)
 
@@ -377,7 +415,7 @@ bot that runs it is no worse off until it moves. It is removed in a later releas
 
 ## Rules (SKILL.md)
 
-- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)).
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)). The exception is the merge command: every command line it prints names the kit's commands relative to the checkout's root, the form the allow rules match ([the commands it prints](#the-merge-command-opsbot-github-merge)).
 - A person's comment, review or review comment is an input: recorded and routed the same cycle,
   like a chat message.
 - Only the operator's words decide. A teammate's comment is information, never a ruling.
