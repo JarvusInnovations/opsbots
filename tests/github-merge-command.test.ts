@@ -592,7 +592,7 @@ describe("the old merge script is deprecated", () => {
   test("install merge-pr says so and names the command; the template's header says so", () => {
     const e = bot();
     const r = spawnSync(join(SKILL, "scripts/opsbot-github"), ["install", "merge-pr", "--bot-login", BOT, "--dry-run"], { cwd: e.root, encoding: "utf8", env: { ...process.env, OPSBOT_ROOT: e.root } });
-    expect(r.stderr).toContain("bin/merge-pr is deprecated; opsbot-github merge replaces it");
+    expect(r.stderr).toMatch(/bin\/merge-pr is deprecated; \S+\/opsbot-github\/scripts\/opsbot-github merge replaces it/);
     expect(readFileSync(join(SKILL, "templates/merge-pr"), "utf8")).toContain("DEPRECATED: `.agents/skills/opsbot-github/scripts/opsbot-github merge` replaces this script");
     rmSync(join(e.root, "bin"), { recursive: true, force: true });
   });

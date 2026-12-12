@@ -196,7 +196,7 @@ EOF
 }
 
 cmd_install_merge() {
-  echo "note: bin/merge-pr is deprecated; opsbot-github merge replaces it (the skill's README, \"The merge command\")" >&2
+  echo "note: bin/merge-pr is deprecated; $SELF_CMD merge replaces it (the skill's README, \"The merge command\")" >&2
   local dry=0 force=0 login="" self="" repos=() guard=() guard_self=() record=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -323,7 +323,7 @@ cmd_status() {
   if [ -e "$dst" ]; then
     if ! node "$LIB" same-merge "$dst" 2>/dev/null; then row differs bin/merge-pr "differs from the template outside its scope" "$SELF_CMD install merge-pr … --force, in a PR a person merges"
     elif [ ! -x "$dst" ]; then row differs bin/merge-pr "not executable" "chmod 755 bin/merge-pr, in a PR a person merges"
-    else row ok bin/merge-pr "matches the template (deprecated: opsbot-github merge replaces it); scope: $(node "$LIB" scope-of "$dst" | sed -n 's/^REPOS=//p')"; fi
+    else row ok bin/merge-pr "matches the template (deprecated: $SELF_CMD merge replaces it); scope: $(node "$LIB" scope-of "$dst" | sed -n 's/^REPOS=//p')"; fi
   fi
 
   # the watcher's unit
