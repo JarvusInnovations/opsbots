@@ -15,7 +15,7 @@ const REPO = resolve(import.meta.dir, "..");
 const CORE_ENTRY = join(REPO, "src", "opsbot-core", "bin.ts");
 const HOST_ENTRY = join(REPO, "src", "opsbot-host", "bin.ts");
 const NODE = spawnSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
-const TOOLS = ["opsbot-core", "opsbot-host", "opsbot-slack", "opsbot-github", "opsbot-google", "opsbot-whatsapp"];
+const TOOLS = ["opsbot-core", "opsbot-host", "opsbot-slack", "opsbot-github", "opsbot-google", "opsbot-whatsapp", "opsbot-discord"];
 
 /**
  * Lines naming a kit command bare: the name, not inside a path or a unit name (`opsbot-<bot>-…`),
@@ -72,7 +72,7 @@ describe("printed commands name the kit's commands by their path", () => {
     expect(bareNames("# <<< opsbot-host worktrees <<<")).toHaveLength(0);
   });
 
-  for (const skill of ["opsbot-slack", "opsbot-github", "opsbot-google", "opsbot-whatsapp"]) {
+  for (const skill of ["opsbot-slack", "opsbot-github", "opsbot-google", "opsbot-whatsapp", "opsbot-discord"]) {
     test(`${skill}: usage, install --dry-run, install and status`, () => {
       const { root, env } = setup();
       const cli = join(REPO, "skills", skill, "scripts", skill);

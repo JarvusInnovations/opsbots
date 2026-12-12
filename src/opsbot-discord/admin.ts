@@ -12,6 +12,7 @@ import { stateFile } from "./listener.js";
 import { splitMessage, toDiscord } from "./markdown.js";
 import { rest } from "./rest.js";
 import { send } from "./post.js";
+import { DISCORD_CMD, CORE_CMD } from "./paths.js";
 
 export const PIECES = ["monitor.d/10-discord-listener", "heartbeat.d/20-discord-events", "escalate.d/10-discord-dm"];
 /** VIEW_CHANNEL, SEND_MESSAGES, ADD_REACTIONS, ATTACH_FILES, READ_MESSAGE_HISTORY, CREATE_PUBLIC_THREADS, SEND_MESSAGES_IN_THREADS. */
@@ -135,7 +136,7 @@ Attach Files):
 
   https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot&permissions=${PERMISSIONS}
 
-Then: opsbot-core infra install, and opsbot-discord status.`);
+Then: ${CORE_CMD} infra install, and ${DISCORD_CMD} status.`);
   return 0;
 }
 
@@ -168,10 +169,10 @@ export async function status(args: string[], env: NodeJS.ProcessEnv = process.en
   }
 
   // streams.discord
-  if (!raw) row("missing", "streams.discord", "no streams.discord in opsbot.json", "opsbot-discord install prints the block to merge");
+  if (!raw) row("missing", "streams.discord", "no streams.discord in opsbot.json", `${DISCORD_CMD} install prints the block to merge`);
   else {
     const problems = discordProblems(raw);
-    if (problems.length) row("differs", "streams.discord", problems.join("; "), "fix streams.discord in opsbot.json; opsbot-core settings validate lists the same");
+    if (problems.length) row("differs", "streams.discord", problems.join("; "), `fix streams.discord in opsbot.json; ${CORE_CMD} settings validate lists the same`);
     else row("ok", "streams.discord", `bot_user_id, operator_user_id and ${s.guildIds.length} guild${s.guildIds.length === 1 ? "" : "s"} set; listen_to ${s.listenTo}`);
   }
 
@@ -194,7 +195,7 @@ export async function status(args: string[], env: NodeJS.ProcessEnv = process.en
       const guilds = await api.call<any[]>("GET", "/users/@me/guilds", { query: { limit: "200" } });
       const have = new Set((Array.isArray(guilds) ? guilds : []).map((g) => String(g.id)));
       const out = s.guildIds.filter((g) => !have.has(g));
-      if (out.length) row("differs", "guilds", `the bot is not in ${out.join(", ")}`, "invite it with the URL opsbot-discord install prints, or drop the id from streams.discord.guild_ids");
+      if (out.length) row("differs", "guilds", `the bot is not in ${out.join(", ")}`, `invite it with the URL ${DISCORD_CMD} install prints, or drop the id from streams.discord.guild_ids`);
       else row("ok", "guilds", `in all ${s.guildIds.length}`);
     } catch (e) { row("missing", "guilds", `GET /users/@me/guilds failed: ${e instanceof Error ? e.message : e}`); }
     for (const [what, list] of [["watch", s.watch], ["internal_channels", s.internalChannels]] as const) {
@@ -214,8 +215,8 @@ export async function status(args: string[], env: NodeJS.ProcessEnv = process.en
   const tdir = templatesDir();
   for (const p of PIECES) {
     const dst = join(root, "opsbot.d", p);
-    if (!existsSync(dst)) row("missing", p, "not installed", "opsbot-discord install");
-    else if (!readFileSync(join(tdir, p)).equals(readFileSync(dst))) row("differs", p, "differs from the template", "opsbot-discord install --force   (after keeping any change you meant)");
+    if (!existsSync(dst)) row("missing", p, "not installed", `${DISCORD_CMD} install`);
+    else if (!readFileSync(join(tdir, p)).equals(readFileSync(dst))) row("differs", p, "differs from the template", `${DISCORD_CMD} install --force   (after keeping any change you meant)`);
     else if ((statSync(dst).mode & 0o111) === 0) row("differs", p, "not executable", `chmod 755 opsbot.d/${p}`);
     else row("ok", p, "matches the template");
   }
@@ -232,11 +233,11 @@ export async function status(args: string[], env: NodeJS.ProcessEnv = process.en
   // the listener: its unit, and its own last word
   const unit = `opsbot-${name}-monitor-10-discord-listener.service`;
   const sc = spawnSync("systemctl", ["--user", "is-active", unit], { encoding: "utf8" });
-  if (sc.error) row("missing", "listener", `${unit}: no systemctl on this host`, "opsbot-core infra install (on a systemd host)");
+  if (sc.error) row("missing", "listener", `${unit}: no systemctl on this host`, `${CORE_CMD} infra install (on a systemd host)`);
   else {
     const st = (sc.stdout || "").trim().split("\n")[0] || "unknown";
     if (st === "active") row("ok", "listener", `${unit} active`);
-    else row("missing", "listener", `${unit} ${st}`, `opsbot-core infra install; journalctl --user -u ${unit}`);
+    else row("missing", "listener", `${unit} ${st}`, `${CORE_CMD} infra install; journalctl --user -u ${unit}`);
   }
   try {
     const st = JSON.parse(readFileSync(stateFile(s.eventsFile), "utf8"));

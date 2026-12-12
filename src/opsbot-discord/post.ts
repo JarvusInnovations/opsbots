@@ -16,6 +16,7 @@ import { expandHome, SNOWFLAKE } from "./config.js";
 import { allowedMentions, mentionsOf, splitMessage, toDiscord } from "./markdown.js";
 import { DiscordError, rest, type Rest } from "./rest.js";
 import { DM_TYPE } from "./rules.js";
+import { DISCORD_CMD, CORE_CMD } from "./paths.js";
 
 export const EXIT = { ok: 0, discord: 1, usage: 2, blocked: 3, screenFailed: 4, identity: 5, peerGuard: 6, mentions: 7 } as const;
 export const MAX_FILES = 10;
@@ -135,7 +136,7 @@ async function loopGuard(ctx: Ctx, api: Rest, target: string, channel: string, c
     }
   }
   const lines = postLines(ctx.root, Date.now() - 3600000);
-  if (lines === null) return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to bots in ${channel} in the last hour cannot be counted; ask the operator`, next: "run opsbot-core log read posts/discord to see why, or ask the operator" } };
+  if (lines === null) return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to bots in ${channel} in the last hour cannot be counted; ask the operator`, next: `run ${CORE_CMD} log read posts/discord to see why, or ask the operator` } };
   const n = lines.filter((l) => (l.channel === channel || l.conv === channel) && l.posted === true && l.peer && !l.peer_exempt && Date.parse(l.at) > Date.now() - 3600000).length;
   if (n >= s.peerPostsPerHour) return { refuse: { peer_guard: "hourly", peer, error: `${n} posts to bots in ${channel} in the last hour; ask the operator`, next: "wait, or ask the operator" } };
   return { peer, kind: asks ? "sa" : "s" };
@@ -273,7 +274,7 @@ function parsePost(args: string[]) {
 export async function post(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<{ out: Record<string, unknown>; code: number }> {
   try { return await postInner(args, env); } catch (e) {
     if (e instanceof Done) return { out: e.out, code: e.code };
-    if (e instanceof UsageError) return { out: { posted: false, error: e.message, help: "opsbot-discord post <channel> [--reply <message id>] [--file <path>]... [--dry-run] [<markdown> | -]" }, code: EXIT.usage };
+    if (e instanceof UsageError) return { out: { posted: false, error: e.message, help: `${DISCORD_CMD} post <channel> [--reply <message id>] [--file <path>]... [--dry-run] [<markdown> | -]` }, code: EXIT.usage };
     throw e;
   }
 }

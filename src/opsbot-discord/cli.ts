@@ -16,8 +16,9 @@ import { UsageError } from "./common.js";
 import { listen } from "./listener.js";
 import { classifyCommand, post } from "./post.js";
 import { VERSION } from "./version.js";
+import { DISCORD_CMD } from "./paths.js";
 
-export const USAGE = `usage: opsbot-discord <command> [flags]
+export const USAGE = `usage: ${DISCORD_CMD} <command> [flags]
 commands:
   install [--dry-run] [--force]  copy the listener, the reader and the escalation sink into opsbot.d/
                                  (a file that differs is left unless --force), then print the
