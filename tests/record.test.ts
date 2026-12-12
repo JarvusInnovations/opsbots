@@ -167,7 +167,7 @@ describe("the pack sections", () => {
     const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
     expect(files.indexOf("24-changing-yourself.md")).toBe(files.indexOf("22-worktrees.md") + 1);
     bot = makeBot();
-    expect(cli(bot, ["cold-start"], { now: T0 }).out).toContain("Only `bin/` (your scripts) and");
+    expect(cli(bot, ["cold-start"], { now: T0 }).out).toContain("Only `bin/` (your scripts),");
   });
 
   test("the attention section sorts after the references section and before the mode sections, and rides every pack", () => {

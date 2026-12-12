@@ -23,7 +23,7 @@ let envs: Env[] = [];
 afterEach(() => { for (const e of envs) e.cleanup(); envs = []; });
 
 const f = (filename: string, status = "modified", o: any = {}) => ({ filename, status, additions: 3, deletions: status === "added" ? 0 : 1, ...o });
-function goodPr(repo = APP, n = 12, files = [f("docs/a.md"), f("protocols/inputs.md"), f("opsbot.json"), f("opsbot.d/heartbeat.d/40-x"), f(".agents/skills/x/SKILL.md"), f("CLAUDE.md"), f("routines/weekly-check.md"), f("protocols/rule-card.md"), f(".claude/skills/x/SKILL.md"), f(".github/workflows/ci.yml")]) {
+function goodPr(repo = APP, n = 12, files = [f("docs/a.md"), f("protocols/inputs.md"), f("opsbot.json"), f("opsbot.d/heartbeat.d/40-x"), f(".agents/skills/x/SKILL.md"), f("CLAUDE.md"), f("routines/weekly-check.md"), f("protocols/rule-card.md"), f(".claude/skills/x/SKILL.md"), f(".claude/CLAUDE.md")]) {
   return {
     pr: {
       number: n, url: `https://github.com/${repo}/pull/${n}`, state: "OPEN", isDraft: false, title: "docs: a note", author: { login: BOT },
@@ -82,7 +82,7 @@ describe("install merge-pr", () => {
     expect(s).toContain(`SELF_REPO=${SELF}\nBOT_LOGIN=${BOT}\n`);
     expect(s).toContain(`REPOS=('${SELF}' '${APP}' 'example-org/infra')`);
     expect(s).toContain(`TAGS=('APP=${APP}' 'BOT=${SELF}')`);
-    expect(s).toContain("GUARD=('.claude/settings*.json' '*/.claude/settings*.json')");
+    expect(s).toContain("GUARD=('.github/*' '.claude/settings.json' '.claude/settings.local.json' '*/.claude/settings.json' '*/.claude/settings.local.json')");
     expect(s).toContain("GUARD_SELF=('bin/*')");
     expect(s).toContain("RECORD=()");
     // status: the installed script matches its template outside the scope block
@@ -104,7 +104,7 @@ describe("install merge-pr", () => {
 });
 
 describe("bin/merge-pr", () => {
-  test("a ready PR merges once, a merge commit pinned to the reviewed head; protocols, the rule card, routines, opsbot.json, opsbot.d, skills and .github are not guarded", () => {
+  test("a ready PR merges once, a merge commit pinned to the reviewed head; protocols, the rule card, routines, opsbot.json, opsbot.d, skills and .claude/CLAUDE.md are not guarded", () => {
     const e = bot();
     const r = merge(e, ok);
     expect(r.status, r.out).toBe(0);
@@ -154,6 +154,7 @@ describe("bin/merge-pr", () => {
     ["a release head", (pr) => { pr.headRefName = "develop"; pr.title = "chore: sync"; }, /release PR \(its head is develop\)/],
     ["a head other than the reviewed one", (pr) => { pr.headRefOid = "b2".repeat(20); }, /head is b2b2b2b, not the reviewed a1a1a1a: review the new head/],
     ["a file list shorter than changedFiles", (pr) => { pr.changedFiles = 3001; }, /lists 10 files but changes 3001/],
+    [".github/", (_pr, files) => { files.push(f(".github/workflows/ci.yml")); }, /guarded path, so a person merges it: \.github\/workflows\/ci\.yml/],
     [".claude/settings.json", (_pr, files) => { files.push(f(".claude/settings.json")); }, /guarded path, so a person merges it: \.claude\/settings\.json/],
     [".claude/settings.local.json in a subdirectory", (_pr, files) => { files.push(f("app/.claude/settings.local.json")); }, /guarded path.*app\/\.claude\/settings\.local\.json/],
     ["a rename out of a guarded path", (_pr, files) => { files.push(f("docs/old-settings.json", "renamed", { previous_filename: ".claude/settings.local.json" })); }, /guarded path.*\.claude\/settings\.local\.json/],

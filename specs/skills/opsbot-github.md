@@ -203,12 +203,15 @@ of `--reviewed`. It refuses, each as `refused: <reason>` and exit 2:
 - **A file list it cannot read whole**: the paged files list must have exactly `changedFiles`
   entries.
 - **A guarded path**, tested against every changed file and every renamed file's old path. By
-  default exactly the two paths a person must merge, by the operators' rule for the fleet
+  default exactly the three paths a person must merge, by the operators' rule for the fleet
   ("only bin/ and .claude/settings.json should require human review, the rest should all be
-  self evolving"; [permissions](../permissions.md)): `.claude/settings*.json` in every repo, and
-  `bin/` in the bot's own repo. Nothing else by default: the rule card, protocols, routines,
-  `opsbot.json`, `opsbot.d/`, installed skills and `.github/` merge here (a workflow change is
-  still held by the checks rule below until its checks pass). A PR that mixes a guarded path
+  self evolving", then "ok yeah lets guard .github/ too"; [permissions](../permissions.md)):
+  `.github/`, `.claude/settings.json` and `.claude/settings.local.json` (at any depth) in every
+  repo, and `bin/` in the bot's own repo. The settings files are named exactly, not
+  `.claude/*`: `.claude/CLAUDE.md` and `.claude/skills/` are the bot's to improve and merge.
+  `.github/` holds the checks the bot's own merge depends on, so a bot must not be able to
+  rewrite its own test gate. Nothing else by default: the rule card, protocols, routines,
+  `opsbot.json`, `opsbot.d/` and installed skills merge here. A PR that mixes a guarded path
   with anything else is refused whole; the bot splits it. `--guard` and `--guard-self` widen it
   at install.
 - **Checks**: any failing or pending; none reported while the head has a
