@@ -25,15 +25,16 @@ You run the bot on your own Linux host, as its own Linux user, with its own acco
 
 - [What you need](#what-you-need)
 - [Quick start](#quick-start): a bot that runs a cycle and answers in Slack (or
-  [WhatsApp](docs/surfaces/whatsapp.md), or [Google Chat](docs/surfaces/google-chat.md))
-- [Capabilities](#capabilities): Slack, WhatsApp, Google, GitHub, the host, routines, the record, screening, fleets
+  [WhatsApp](docs/surfaces/whatsapp.md), [Google Chat](docs/surfaces/google-chat.md) or
+  [Discord](docs/surfaces/discord.md))
+- [Capabilities](#capabilities): Slack, WhatsApp, Google, Discord, GitHub, the host, routines, the record, screening, fleets
 - [How the bot is governed](#how-the-bot-is-governed)
 - [Day two](#day-two) · [Troubleshooting](#troubleshooting) · [Security](#security)
 - [Where everything is](#where-everything-is)
 
 ```mermaid
 flowchart LR
-  listeners["Listeners<br/>(Slack, WhatsApp, Google, GitHub)"] -->|a line in a wake file| session
+  listeners["Listeners<br/>(Slack, WhatsApp, Google, Discord, GitHub)"] -->|a line in a wake file| session
   timers["systemd timers<br/>(watchdog, nudge)"] -->|nudge types the loop prompt| session
   subgraph session["The bot's Claude Code session"]
     begin["cycle begin<br/>lock, check every stream"] -->|"0: nothing new"| wake["wait for the next wake"]
@@ -157,9 +158,10 @@ git commit -m "feat: mybot settings, rule card and the kit"
 the hooks and the first prompt.
 
 **7. Add a control surface**: the chat where you and your teams talk to the bot. Slack,
-WhatsApp and Google Chat are available, each with its own setup guide:
+WhatsApp, Google Chat and Discord are available, each with its own setup guide:
 [Slack](docs/surfaces/slack.md), [WhatsApp](docs/surfaces/whatsapp.md),
-[Google Chat](docs/surfaces/google-chat.md). Discord is not built yet. With Slack, create the
+[Google Chat](docs/surfaces/google-chat.md), [Discord](docs/surfaces/discord.md) (built and
+tested against a stand-in, not yet run against a live server). With Slack, create the
 app from the kit's manifest, store its two tokens, and install the scripts.
 [The Slack guide](docs/surfaces/slack.md) has every click; the commands are:
 
@@ -206,10 +208,10 @@ has read the message, and the answer follows in a thread. From a shell in the ch
 
 ## Capabilities
 
-Slack, WhatsApp and Google Chat (part of the Google skill) are the **control surfaces**
-available today: the chats where the operator and their teams talk to the bot. Each has a
-setup guide in [docs/surfaces/](docs/surfaces/). Discord is not built yet: the kit has no
-Discord skill.
+Slack, WhatsApp, Google Chat (part of the Google skill) and Discord are the **control
+surfaces** available today: the chats where the operator and their teams talk to the bot. Each
+has a setup guide in [docs/surfaces/](docs/surfaces/). Discord is the newest, and has not yet
+run against a live server.
 
 Each skill installs with `npx skills add JarvusInnovations/opsbots -s <skill> -y` in the bot's
 repo. Each has a README for the person setting it up and a `SKILL.md` the bot reads. Below,
@@ -241,6 +243,25 @@ each skill's command.
 - **Check:** `opsbot-whatsapp status`; then message the bot.
 - **Tested state:** the kit's tests use a stand-in for the daemon. A run against a live account
   is not part of its plan's validation.
+
+### Discord (`opsbot-discord`)
+
+- **What it gives you:** the bot as its own Discord bot user, from an application you create. A
+  Gateway listener reacts 👀 the moment a DM or @mention lands and wakes the loop; ⚙️ follows once
+  the bot has read it. Once a person tags the bot in a thread, it hears everything in that
+  thread, as in Slack, and items have the Slack reader's shape. `opsbot-discord post` is the
+  only way it posts: it refuses a token that is not the bot's, a typed `@name` that would
+  notify nobody, and `@everyone` or role pings you have not allowed; it splits long answers at
+  2,000 characters, stops two bots answering each other forever, and can screen the draft. It
+  DMs you when the loop stops.
+- **Add it when:** your teams or community work in a Discord server. It needs the Message
+  Content intent switched on for the application.
+- **Steps:** [docs/surfaces/discord.md](docs/surfaces/discord.md); every option in
+  [skills/opsbot-discord/README.md](skills/opsbot-discord/README.md).
+- **Check:** `opsbot-discord status`, every row `ok`; then DM the bot.
+- **Tested state:** built from Discord's developer documentation and tested against a stand-in
+  Gateway and HTTP API. **Never run against a live Discord server**; the guide lists what a
+  first live run must confirm.
 
 ### Google (`opsbot-google`)
 
@@ -320,7 +341,7 @@ purpose.
   in the file's header comment), commit, and run `opsbot-core settings validate --head`.
 - **Check:** `opsbot-core record status`. A sheet no recall names is flagged.
 
-### Screening outgoing posts (`opsbot-slack`, `opsbot-whatsapp`)
+### Screening outgoing posts (`opsbot-slack`, `opsbot-whatsapp`, `opsbot-discord`)
 
 - **What it gives you:** before a post goes to an internal or external conversation, one model
   call sees only the draft, the kind of audience and your written policy, and passes or blocks
@@ -331,7 +352,9 @@ purpose.
   and adapt the two `policy-*.md` files. Put an Anthropic API key **of the bot's own** in a file
   only its user can read, and name the file in `streams.slack.screen.key_file`:
   `install -d -m 700 ~/.config/mybot && (umask 077; cat > ~/.config/mybot/anthropic-api-key)`.
-  The settings block is in the Slack skill's `SKILL.md`, *Posting*.
+  The settings block is in the Slack skill's `SKILL.md`, *Posting*. For Discord the same block
+  goes under `streams.discord.screen`, with `internal_channels` naming the channels whose
+  readers are all inside your organization.
 - **Check:** `opsbot-slack status`: the `screen` and `screen-key` rows say `ok`.
 
 ### Several bots, and the mothership
@@ -448,8 +471,9 @@ The full checklist is in [docs/operations.md](docs/operations.md#security-checkl
 | [skills/opsbot-google/](skills/opsbot-google/) | Gmail, Meet and Chat push, and the Gmail readers ([README](skills/opsbot-google/README.md), [SKILL.md](skills/opsbot-google/SKILL.md)) |
 | [skills/opsbot-github/](skills/opsbot-github/) | GitHub activity, the watch list, the merge script ([README](skills/opsbot-github/README.md), [SKILL.md](skills/opsbot-github/SKILL.md)) |
 | [skills/opsbot-whatsapp/](skills/opsbot-whatsapp/) | WhatsApp ([README](skills/opsbot-whatsapp/README.md), [SKILL.md](skills/opsbot-whatsapp/SKILL.md)) |
+| [skills/opsbot-discord/](skills/opsbot-discord/) | Discord ([README](skills/opsbot-discord/README.md), [SKILL.md](skills/opsbot-discord/SKILL.md)) |
 | [skills/mothership/](skills/mothership/) | Fleet sheets for a mothership repo ([SKILL.md](skills/mothership/SKILL.md)) |
-| [docs/](docs/) | [Getting started](docs/getting-started.md), [operations](docs/operations.md), [troubleshooting](docs/troubleshooting.md), and a setup guide per control surface: [Slack](docs/surfaces/slack.md), [WhatsApp](docs/surfaces/whatsapp.md), [Google Chat](docs/surfaces/google-chat.md) |
+| [docs/](docs/) | [Getting started](docs/getting-started.md), [operations](docs/operations.md), [troubleshooting](docs/troubleshooting.md), and a setup guide per control surface: [Slack](docs/surfaces/slack.md), [WhatsApp](docs/surfaces/whatsapp.md), [Google Chat](docs/surfaces/google-chat.md), [Discord](docs/surfaces/discord.md) |
 | [specs/](specs/) | What must be true of the kit: [principles](specs/principles.md), [architecture](specs/architecture.md), [permissions](specs/permissions.md), one spec per skill |
 | [plans/](plans/) | Work in flight and done, including what each change left unverified |
 | `src/<skill>/` | Source of the bundled CLIs; `bun run build` writes `skills/<skill>/scripts/` |

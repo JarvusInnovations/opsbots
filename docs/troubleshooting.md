@@ -94,6 +94,20 @@ $core hook status                                      # the session's hooks
 | `FIRST_CONTACT` | The bot never starts a chat with someone new | The person writes to the bot first |
 | `mark failed: <reason>` in the waker's journal | The blue ticks could not be sent | The waker retries three times; nothing to do unless it repeats |
 
+## Discord
+
+Not yet seen in a running bot: the Discord skill has only run against the kit's stand-in. These
+are the failures it is built to report; the full table is in the
+[Discord guide](surfaces/discord.md#when-it-does-not-work).
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| Degraded: `no Discord events file at …; is the listener running?` | The listener has not started | `$core infra install`; `journalctl --user -u opsbot-<bot>-monitor-10-discord-listener` |
+| `opsbot-discord status`: `gateway differs parked … 4014` | The Message Content intent is off | Developer Portal, the application's **Bot** page: switch it on; restart the listener |
+| `gateway differs parked … 4004` | The token is wrong or was reset | Write the new token to the token file; the parked listener tries again |
+| `opsbot-discord post` exits 5 | The token file holds a person's token, or another bot's | Use this bot's token; a bot never posts from a person's account |
+| `opsbot-discord post` exits 7 | A typed `@name`, `@everyone`, `@here` or a role | Write a person as `<@id>`; allow the rest in `allow_mentions` |
+
 ## The host
 
 | What you see | Why | Fix |
