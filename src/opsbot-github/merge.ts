@@ -30,12 +30,15 @@ import {
   SETTINGS_FILE_NAME,
 } from "../shared/guard.js";
 import { lockHashMatch } from "./lockhash.js";
+import { kitCmd } from "../shared/kit-paths.js";
 
 export const SKILL_NAME = "opsbot-github";
 const SHA_RE = /^[0-9a-f]{40}$/;
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const HOOK_TIMEOUT_MS = 60_000;
-const USAGE = "opsbot-github merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]";
+const GH_CMD = kitCmd("opsbot-github");
+const CORE_CMD = kitCmd("opsbot-core");
+const USAGE = `${GH_CMD} merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]`;
 
 // ------------------------------------------------------------------ failures
 
@@ -283,7 +286,7 @@ function parse(argv: string[]): Args | "help" {
   a.pr = pos[0]!;
   if (a.repo !== null && !REPO_RE.test(a.repo)) throw usage(`--repo is owner/name, not ${a.repo.slice(0, 60)}`);
   if (a.head !== null && !SHA_RE.test(a.head)) throw usage("--head is the full head commit SHA, 40 hex characters");
-  if (a.head === null && !a.dry) throw usage("--head <sha> is required: the head commit that was reviewed (--dry-run prints it)", [`opsbot-github merge ${a.pr} --dry-run`]);
+  if (a.head === null && !a.dry) throw usage("--head <sha> is required: the head commit that was reviewed (--dry-run prints it)", [`${GH_CMD} merge ${a.pr} --dry-run`]);
   return a;
 }
 
@@ -478,9 +481,9 @@ Refuses: ${GUARDED_PATHS}; the kit's scripts unless a kit release; merge in opsb
 PR; checks not green; anything not opened by merge.authors. Exit 0 merged · 1 failed · 2 refused · 3
 this install failed its own verification.
 examples:
-  opsbot-github merge 12 --dry-run
-  opsbot-github merge 12 --head <sha>
-  opsbot-github merge example-org/app#7 --head <sha>
+  ${GH_CMD} merge 12 --dry-run
+  ${GH_CMD} merge 12 --head <sha>
+  ${GH_CMD} merge example-org/app#7 --head <sha>
 `);
     return 0;
   }
@@ -499,7 +502,7 @@ examples:
     }
   }
   const problems = mergeSettingsProblems(cfg.merge);
-  if (problems.length) throw new Refused(`${SETTINGS_FILE_NAME} on origin's ${self.defaultBranch}: ${problems.join("; ")}`, ["opsbot-core settings validate"]);
+  if (problems.length) throw new Refused(`${SETTINGS_FILE_NAME} on origin's ${self.defaultBranch}: ${problems.join("; ")}`, [`${CORE_CMD} settings validate`]);
   const ms = mergeSettings(cfg.merge);
   const refs = (cfg.references as { repos?: Record<string, unknown> } | undefined)?.repos ?? {};
   const tags = Object.fromEntries(Object.entries(refs).filter((e): e is [string, string] => typeof e[1] === "string"));
@@ -603,7 +606,7 @@ examples:
     return 2;
   }
   if (args.dry) {
-    print({ merge: { ...head, decision: `would merge into ${def} as a merge commit` }, checks: rows, help: [`opsbot-github merge ${name} --head ${pr.headRefOid}`] });
+    print({ merge: { ...head, decision: `would merge into ${def} as a merge commit` }, checks: rows, help: [`${GH_CMD} merge ${name} --head ${pr.headRefOid}`] });
     return 0;
   }
 

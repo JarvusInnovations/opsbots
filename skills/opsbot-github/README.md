@@ -113,7 +113,7 @@ Before it reads a pull request it checks itself: installed under `.agents/skills
 tag, identical to the default branch at origin, and the same bytes as that release. It merges with
 a merge commit, never squash, and never deletes the branch.
 
-**Settings**, optional, in `opsbot.json` (`opsbot-core settings validate` checks them):
+**Settings**, optional, in `opsbot.json` (`.agents/skills/opsbot-core/scripts/opsbot-core settings validate` checks them):
 
 ```json
 "merge": {
@@ -145,6 +145,6 @@ They are the bot's own files and can only refuse, so never rely on one as a safe
 
 After that, a change to the guard is a kit release, and the bot lands the update itself.
 
-`opsbot-github install merge-pr`, which wrote `bin/merge-pr`, still works and is deprecated; it
+`.agents/skills/opsbot-github/scripts/opsbot-github install merge-pr`, which wrote `bin/merge-pr`, still works and is deprecated; it
 will be removed in a later release.
 

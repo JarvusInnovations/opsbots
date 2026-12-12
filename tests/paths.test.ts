@@ -78,6 +78,7 @@ describe("printed commands name the kit's commands by their path", () => {
       const cli = join(REPO, "skills", skill, "scripts", skill);
       const sources = skill === "opsbot-google" ? [["--source", "gmail,meet,chat,gmail-read"], ["--source", "gmail-read"]] : [[]];
       const outputs: string[] = [sh("bash", [cli, "--help"], root, env), sh("bash", [cli, "bogus-command"], root, env)];
+      if (skill === "opsbot-github") outputs.push(sh("bash", [cli, "merge", "--help"], root, env), sh("bash", [cli, "merge", "12"], root, env));
       for (const src of sources) {
         outputs.push(sh("bash", [cli, "install", "--dry-run", ...src], root, env));
         outputs.push(sh("bash", [cli, "install", ...src], root, env));
