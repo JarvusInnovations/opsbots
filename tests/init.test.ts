@@ -98,6 +98,15 @@ describe("init", () => {
     expect(r.out).toContain("templates/claude/routine-operations.md");
   });
 
+  test("a rule card path outside the repo is never written", () => {
+    const root = emptyRepo();
+    writeFileSync(join(root, "opsbot.json"), JSON.stringify({ name: "helper", mark: "🦉", rule_card: "../card.md", runtime: { agent: "helper" } }));
+    const r = run(root, ["init"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("rule_card is outside the repo");
+    expect(existsSync(join(root, "..", "card.md"))).toBe(false);
+  });
+
   test("--surface slack allows its guarded post and names its install by path", () => {
     const root = emptyRepo();
     const r = run(root, ["init", "--surface", "slack"]);

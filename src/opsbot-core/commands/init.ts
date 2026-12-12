@@ -5,7 +5,7 @@
  * steps with every file by its absolute path and every command by the path it runs from.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { parseArgs, usageError } from "../args.js";
 import { cliInvocation, collapseHome, skillDir } from "../invocation.js";
@@ -129,7 +129,8 @@ export function initCommand(args: string[]): Record<string, unknown> {
   } else {
     planned.push({ path: SETTINGS_FILE, content: "" }); // exists: listed as skipped
   }
-  if (ruleCard) planned.push({ path: ruleCard, content: fill(template("rule-card.md"), vars) });
+  const outside = !!ruleCard && (isAbsolute(ruleCard) || !resolve(root, ruleCard).startsWith(`${root}/`));
+  if (ruleCard && !outside) planned.push({ path: ruleCard, content: fill(template("rule-card.md"), vars) });
   planned.push({ path: "bin/start", content: template("bin/start"), mode: 0o755 });
   planned.push({ path: "CLAUDE.md", content: `# ${displayName}\n\n${fill(template("claude/routine-operations.md"), vars)}` });
   const cs = JSON.parse(template("claude/settings.json")) as { permissions: { allow: string[] } };
@@ -159,6 +160,7 @@ export function initCommand(args: string[]): Record<string, unknown> {
     wrote.push(f.path);
   }
   if (existing && !ruleCard) skipped.push({ path: "(rule card)", why: "opsbot.json names no rule_card" });
+  if (ruleCard && outside) skipped.push({ path: ruleCard, why: "rule_card is outside the repo; init writes only inside it" });
 
   const core = cliInvocation();
   const at = (p: string) => collapseHome(resolve(root, p));
