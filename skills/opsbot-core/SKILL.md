@@ -482,11 +482,13 @@ record.** They live apart.
   what). Keys: `id` (the file's name), `title`, then one schedule, either an interval
   (`cadence = "daily"`, `"weekly"`, `"monthly"`, `"quarterly"`, `"yearly"`, or
   `every = "10d"`) or a preferred time (`at = "08:30"` with `days = [1, 2, 3, 4, 5]`, ISO
-  weekdays, in `timezone`); optional `since` (a date or time counting starts from),
+  weekdays, in `timezone`); optional `since` (a date or time counting starts from; without it,
+  the commit that added the file),
   `active` (default `true`), `owner`, `hands_to`. Start from
   `templates/routines/weekly-backup-check.md`; check with `routines validate`.
 - **Due is computed, never stored.** An interval routine is due once its interval has
-  passed since its newest run (or `since`; with neither, at once). A slot routine is due
+  passed since its newest run (or `since`, else the commit that added its file; a copied
+  template is not due on arrival). A slot routine is due
   when its latest slot at or before now has no run at or after it.
 - A due routine is **one item** in the check, keyed by the occurrence
   (`routine:<id>:after:<last run>` or `routine:<id>:slot:<slot time>`), so it is reported

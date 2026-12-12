@@ -383,7 +383,9 @@ You can detach from herdr and log out. The session keeps running.
 The nudge finds the session by `runtime.agent`, or as the one agent running in the checkout.
 To give the pane the name, run `herdr agent list` to find its id and `herdr agent rename <id>
 mybot`. Other terminal multiplexers, such as tmux, work for running the session, but the nudge
-cannot reach it there.
+cannot reach it there: herdr is the only runtime the kit supports. `start` says so when it runs
+outside herdr, and `infra status` prints a `runtime` line saying whether the nudge can find the
+session.
 
 After a restart of the host or of herdr, resume the same session rather than a new one:
 
@@ -473,8 +475,9 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
   Commit, then `$core settings validate --head` and `$core record status`. A recall on a sheet
   that is not committed yet is refused: commit the sheet first.
 - **Routines.** Copy `templates/routines/weekly-backup-check.md` to `routines/`. It is an
-  example: its `since` is in the past, so it is due the moment you copy it. Change the schedule
-  and the instructions, then `$core routines validate`.
+  example with no `since`, so it counts from the commit that adds it: first due one interval
+  after that commit, not the moment you copy it. Change the schedule and the instructions, then
+  `$core routines validate`.
 - **Permissions.** In `.claude/settings.json`, allow the commands the bot runs every cycle, each
   by its own path, so they need no approval. For example:
 
