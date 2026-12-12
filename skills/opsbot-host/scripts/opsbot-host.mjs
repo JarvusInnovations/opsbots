@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-host/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-54-ga0ec4b8" : "dev";
+    VERSION = true ? "v0.24.0-70-gfa84167" : "dev";
   }
 });
 
@@ -1708,6 +1708,11 @@ function shimPath() {
   if (existsSync2(repoShim)) return repoShim;
   return self;
 }
+function skillDir() {
+  const self = selfPath();
+  if (self.endsWith(".mjs")) return resolve(dirname2(self), "..");
+  return resolve(dirname2(self), "..", "..", "skills", TOOL);
+}
 function cliInvocation() {
   if (cached) return cached;
   const self = selfPath();
@@ -1720,6 +1725,11 @@ function cliInvocation() {
   }
   cached = `node ${quote(collapseHome(self))}`;
   return cached;
+}
+function siblingInvocation(tool) {
+  const shim = resolve(skillDir(), "..", tool, "scripts", tool);
+  if (isExecutable(shim)) return quote(collapseHome(shim));
+  return `.agents/skills/${tool}/scripts/${tool}`;
 }
 function isExecutable(p) {
   try {
@@ -1765,13 +1775,13 @@ var init_reference = __esm({
       {
         group: "Status",
         commands: [
-          { usage: "status", summary: "One row per piece (lingering, session retention, node, each tool with gitsheets-axi's version (differs below 2.15.0, which the log branch needs), the desktop units, the VNC password, Chrome, the browser MCP, the environment in repo settings, environment.d and .bashrc; treehouse's version, the worktree root, its pool directory, its filesystem and free space (differs when it shares / while a data disk has a directory for this user), the root in the user config, environment.d and .bashrc, and the root treehouse itself resolves; with host.docker not false, Docker, the docker group in the database and in this session, and docker info): ok, missing or differs, with the command that fixes it. Exit 1 while anything is to fix." }
+          { usage: "status", summary: "One row per piece (lingering, session retention, node, each tool with gitsheets-axi's version (differs below 2.15.0, which the log branch needs), jq (opsbot-github needs it; its fix is the root command), the desktop units, the VNC password, Chrome, the browser MCP, the environment in repo settings, environment.d and .bashrc; treehouse's version, the worktree root, its pool directory, its filesystem and free space (differs when it shares / while a data disk has a directory for this user), the root in the user config, environment.d and .bashrc, and the root treehouse itself resolves; with host.docker not false, Docker, the docker group in the database and in this session, and docker info): ok, missing or differs, with the command that fixes it. Exit 1 while anything is to fix." }
         ]
       },
       {
         group: "Install",
         commands: [
-          { usage: 'bootstrap [--dry-run] [--tools "a b"|none] [--node <version>] [--no-herdr]', summary: "A fresh Linux user up to a session that can start, with no root: ~/.local/bin and the asdf shims on PATH above .bashrc's interactive guard, asdf, node (the repo's pinned version, else the latest 22; a system node does not count), the GitHub CLI, the AXI tools (gh-axi, gws-axi, slack-axi, gitsheets-axi, agent-recall-axi, chrome-devtools-axi unless --tools names others; a gitsheets-axi older than 2.15.0 is upgraded), agent-recall-axi's session hook for the user, Claude Code, herdr and its agent skill (user-wide: npx skills add -g ogulcancelik/herdr --skill herdr), and the repo's skills from skills-lock.json. Installs only what is missing and prints the sign-ins only a person can do. It is scripts/bootstrap.sh, plain bash, so a machine with no node yet pipes it from the repo; for a bot's user or a person's fresh VM alike." },
+          { usage: 'bootstrap [--dry-run] [--tools "a b"|none] [--node <version>] [--no-herdr]', summary: "A fresh Linux user up to a session that can start, with no root: ~/.local/bin and the asdf shims on PATH above .bashrc's interactive guard, asdf, node (the repo's pinned version, else the latest 22; a system node does not count), the GitHub CLI, the AXI tools (gh-axi, gws-axi, slack-axi, gitsheets-axi, agent-recall-axi, chrome-devtools-axi unless --tools names others; a gitsheets-axi older than 2.15.0 is upgraded), agent-recall-axi's session hook for the user, Claude Code, herdr and its agent skill (user-wide: npx skills add -g ogulcancelik/herdr --skill herdr), and the repo's skills from skills-lock.json. Checks jq and, when it is missing, prints its root-only install. Installs only what is missing and prints the root-only commands and the sign-ins only a person can do. It is scripts/bootstrap.sh, plain bash, so a machine with no node yet pipes it from the repo; for a bot's user or a person's fresh VM alike." },
           { usage: "desktop install [--dry-run]", summary: "Xvfb, Openbox and x11vnc as user units on the bot's display, VNC bound to the tailnet address only, a VNC password generated once into ~/.config/<bot>/vnc-password. Idempotent; --dry-run prints every file whole and every command." },
           { usage: "sessions keep [--dry-run]", summary: "Set cleanupPeriodDays to 36500 in the bot's user-level ~/.claude/settings.json, every other key untouched, so Claude Code stops pruning its session logs after 30 days: they are its full-resolution memory." },
           { usage: "worktrees install [--dry-run]", summary: "treehouse at the kit's pinned version (the release archive, its SHA-256 checked against the kit, into ~/.local/bin), the root host.worktrees.root names (default ~) and its pool directory <root>/.treehouse at mode 700, and the root in every place treehouse reads it: ~/.config/treehouse/config.toml (root only, the rest kept), environment.d and above .bashrc's interactive guard, with TREEHOUSE_NO_UPDATE_CHECK=1. A root whose parent this user cannot write prints the root-only command. Idempotent; --dry-run prints every file whole." },
@@ -2741,6 +2751,7 @@ var TREEHOUSE_VERSION, TREEHOUSE_SHA256, VOLATILE, inside;
 var init_treehouse = __esm({
   "src/opsbot-core/treehouse.ts"() {
     "use strict";
+    init_invocation2();
     init_dist2();
     init_repo();
     TREEHOUSE_VERSION = "3.1.8";
@@ -3142,6 +3153,8 @@ function statusRows(h) {
     }
     add(`tool ${t}`, w.code === 0, w.out.trim() || "not on PATH", t === "claude" ? "curl -fsSL https://claude.ai/install.sh | bash" : t === "herdr" ? "install herdr (see the kit README)" : `npm i -g ${t}`);
   }
+  const jq = shell("command -v jq && jq --version");
+  add("tool jq", jq.code === 0, jq.code === 0 ? jq.out.split("\n").reverse().join(" \xB7 ") : "not on PATH (opsbot-github needs it)", "as root: apt install -y jq");
   const ip = tailnetIp();
   const want = renderUnits(h, ip ?? "<tailnet-ip>");
   for (const u of ["xvfb", "openbox", "x11vnc"]) {
@@ -3559,7 +3572,7 @@ function worktreesCommand(args) {
     ...rootOnly.length ? { root_only: rootOnly } : {},
     help: [
       ...rootOnly.length ? ["Ask a person with sudo to run the root_only command, then run this again"] : [],
-      `Restart the bot's session with \`opsbot-core start --continue\` so it carries TREEHOUSE_ROOT and the worktree hooks`,
+      `Restart the bot's session with \`${siblingInvocation("opsbot-core")} start --continue\` so it carries TREEHOUSE_ROOT and the worktree hooks`,
       `${cliInvocation()} status`
     ]
   };

@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-54-ga0ec4b8" : "dev";
+    VERSION = true ? "v0.24.0-70-gfa84167" : "dev";
   }
 });
 
@@ -1848,6 +1848,11 @@ function absoluteInvocation() {
   if (isExecutable(shim) && !shim.endsWith(".ts") && !shim.endsWith(".mjs")) return shim;
   return `${process.execPath} ${shim}`;
 }
+function siblingInvocation(tool) {
+  const shim = resolve(skillDir(), "..", tool, "scripts", tool);
+  if (isExecutable(shim)) return quote(collapseHome(shim));
+  return `.agents/skills/${tool}/scripts/${tool}`;
+}
 function isExecutable(p) {
   try {
     accessSync(p, constants.X_OK);
@@ -2042,7 +2047,7 @@ var init_reference = __esm({
           },
           {
             usage: "infra install|uninstall|status [--dry-run]",
-            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state."
+            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, and an `escalate` warning when `opsbot.d/escalate.d/` holds no script."
           }
         ]
       },
@@ -3420,6 +3425,9 @@ ${r.stdout}`.split("\n").map((l) => l.replace(/^🌳\s*/u, "").trim()).filter(Bo
 function missingTreehouse(r) {
   return r.code === 127;
 }
+function installHint() {
+  return `Install it as the bot's user: ${siblingInvocation("opsbot-host")} worktrees install (the opsbot-host skill)`;
+}
 function hasIfClean() {
   if (ifCleanCache === null) {
     const r = run(treehouseBin(), ["return", "--help"], { env: { ...process.env, ...TREEHOUSE_ENV } });
@@ -3513,17 +3521,17 @@ function blockerLines(b) {
   if (b.processes.length) out.push(`processes: ${b.processes.map((p) => `${p.name} (pid ${p.pid})`).join(", ")} running there`);
   return out;
 }
-var TREEHOUSE_ENV, WORKTREE_HOOKS_ENV, VOLATILE, inside, INSTALL_HINT, ifCleanCache, LEASES;
+var TREEHOUSE_ENV, WORKTREE_HOOKS_ENV, VOLATILE, inside, ifCleanCache, LEASES;
 var init_treehouse = __esm({
   "src/opsbot-core/treehouse.ts"() {
     "use strict";
+    init_invocation();
     init_dist2();
     init_repo();
     TREEHOUSE_ENV = { TREEHOUSE_NO_UPDATE_CHECK: "1" };
     WORKTREE_HOOKS_ENV = "OPSBOT_WORKTREE_HOOKS";
     VOLATILE = ["/tmp", "/var/tmp", "/dev/shm", "/run", "/proc", "/sys"];
     inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
-    INSTALL_HINT = "Install it as the bot's user: opsbot-host worktrees install (the opsbot-host skill)";
     ifCleanCache = null;
     LEASES = "opsbot-worktree-leases.json";
   }
@@ -14486,7 +14494,7 @@ var init_liveness = __esm({
 
 // src/opsbot-core/commands/infra.ts
 import { existsSync as existsSync23, mkdirSync as mkdirSync7, readFileSync as readFileSync23, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync16 } from "node:fs";
-import { homedir as homedir15 } from "node:os";
+import { homedir as homedir15, userInfo } from "node:os";
 import { join as join27 } from "node:path";
 function unitDir() {
   const base2 = process.env.XDG_CONFIG_HOME || join27(homedir15(), ".config");
@@ -14512,13 +14520,41 @@ function fill(t, vars) {
 function prefix(s) {
   return `opsbot-${s.name}-`;
 }
+function dedupePath(p) {
+  const seen = /* @__PURE__ */ new Set();
+  return p.split(":").filter((d) => d && !seen.has(d) && (seen.add(d), true)).join(":");
+}
+function loginPath() {
+  if (loginCache) return loginCache;
+  const u = userInfo();
+  const shell = process.env.OPSBOT_LOGIN_SHELL || "/bin/bash";
+  const script = `[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 </dev/null; printf '
+${LOGIN_MARK}%s
+' "$PATH"`;
+  const r = run(shell, ["-lc", script], {
+    cwd: u.homedir,
+    env: { HOME: u.homedir, USER: u.username, LOGNAME: u.username, SHELL: u.shell || "/bin/bash", PATH: BASE_PATH },
+    timeoutMs: 2e4
+  });
+  const line = r.stdout.split("\n").reverse().find((l) => l.startsWith(LOGIN_MARK));
+  const path = line ? dedupePath(line.slice(LOGIN_MARK.length).trim()) : "";
+  loginCache = path ? { path, why: "" } : { path: null, why: `${shell} -l exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n")[0]}` : ""}` };
+  return loginCache;
+}
+function unitPathValue() {
+  return loginPath().path ?? process.env.PATH ?? BASE_PATH;
+}
+function unitPathOf(content) {
+  const m = content.match(/^Environment=PATH=(.*)$/m);
+  return m ? m[1] : null;
+}
 function renderUnits(root, s) {
   const core = absoluteInvocation();
   const interval = s.liveness.interval_minutes;
   const base2 = {
     NAME: s.name,
     ROOT: root,
-    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    PATH: unitPathValue(),
     CORE: core,
     INTERVAL: String(interval).padStart(2, "0"),
     OFFSET: String(Math.floor(interval / 2)).padStart(2, "0")
@@ -14599,10 +14635,13 @@ function infraCommand(args) {
   const dir = unitDir();
   if (sub === "status") {
     const { units, problems } = renderUnits(root, settings);
+    const login = loginPath();
     const want = new Set(units.map((u) => u.file));
     const rows = units.map((u) => {
       const p = join27(dir, u.file);
-      const state = !existsSync23(p) ? "missing" : samePathless(readFileSync23(p, "utf8"), u.content) ? "current" : "stale";
+      const have = existsSync23(p) ? readFileSync23(p, "utf8") : null;
+      const pathDiffers = have !== null && login.path !== null && unitPathOf(have) !== null && unitPathOf(have) !== login.path;
+      const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
       let active = "-";
       if (u.enable && state !== "missing") {
         const r = systemctl(["is-active", u.file]);
@@ -14620,6 +14659,14 @@ function infraCommand(args) {
       units: rows
     };
     if (problems.length) out.problems = problems;
+    if (rows.some((r) => r.state === "path-differs")) {
+      out.path = `path-differs: a service's PATH is not the bot user's login PATH (${login.path}); \`infra install\` writes it`;
+    } else if (login.path === null) {
+      out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
+    }
+    if (discover(root, "escalate").scripts.length === 0) {
+      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
+    }
     if (settings.sleep) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
@@ -14657,6 +14704,8 @@ function infraCommand(args) {
     const w = markWriter(root);
     if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
     if (!reload2.ok || !en.ok) setExit(1);
+    const login = loginPath();
+    if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
     return {
       infra: `${reload2.ok && en.ok ? "installed" : "written, but systemctl failed"} \xB7 ${units.length} units in ${dir}${stale2.length ? ` \xB7 removed ${stale2.length} no longer wanted` : ""}`,
       steps,
@@ -14678,7 +14727,7 @@ function infraCommand(args) {
     ]
   };
 }
-var INFRA_USAGE, SPAN_RE, UNIT_SUFFIXES;
+var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_SUFFIXES;
 var init_infra = __esm({
   "src/opsbot-core/commands/infra.ts"() {
     "use strict";
@@ -14692,6 +14741,8 @@ var init_infra = __esm({
     init_logbranch();
     INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
     SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
+    LOGIN_MARK = "__OPSBOT_LOGIN_PATH__=";
+    BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
     UNIT_SUFFIXES = [".service", ".timer"];
   }
 });
@@ -15607,7 +15658,7 @@ ${r.stderr}`.split("\n").map((l) => l.replace(/^🌳\s*/u, "").trim()).filter(Bo
       }
     }
   }
-  if (poolMissing) notes.push(`treehouse is not installed for this user, so the pool is not listed. ${INSTALL_HINT}`);
+  if (poolMissing) notes.push(`treehouse is not installed for this user, so the pool is not listed. ${installHint()}`);
   const strays = views.flatMap((v) => v.strays.map((w) => ({ v, w })));
   const procs = strayProcesses(checkout, [...strays.map(({ w }) => ({ path: w.path, label: "stray" })), ...clones.map((c) => ({ path: c.path, label: "clone" }))], now);
   if (procs.note) notes.push(procs.note);
@@ -15885,15 +15936,15 @@ var init_guard2 = __esm({
 
 // src/opsbot-core/commands/worktree.ts
 import { existsSync as existsSync26 } from "node:fs";
-import { userInfo } from "node:os";
+import { userInfo as userInfo2 } from "node:os";
 import { resolve as resolve14 } from "node:path";
 function context(checkout) {
   if (checkout) {
     const s = trySettings(checkout);
     const value = s ? s.worktrees.root ?? void 0 : rootSetting(checkout);
-    return { checkout, name: s?.name ?? userInfo().username, info: rootFrom(value, checkout) };
+    return { checkout, name: s?.name ?? userInfo2().username, info: rootFrom(value, checkout) };
   }
-  return { checkout: null, name: userInfo().username, info: rootFrom(process.env.TREEHOUSE_ROOT || void 0, null) };
+  return { checkout: null, name: userInfo2().username, info: rootFrom(process.env.TREEHOUSE_ROOT || void 0, null) };
 }
 function lease(ctx, repo, holder, opts) {
   const args = ["get", "--lease", "--json", "--lease-holder", holder];
@@ -15927,7 +15978,7 @@ function getCommand(args) {
   const got = lease(ctx, repo, holder, { branch, base: str2("base"), noFetch: flags["no-fetch"] === true });
   if ("error" in got) {
     setExit(1);
-    return { error: got.error, help: got.missing ? [INSTALL_HINT] : [`${cli} worktrees`] };
+    return { error: got.error, help: got.missing ? [installHint()] : [`${cli} worktrees`] };
   }
   recordLease(ctx.checkout, { path: got.path, lease_id: got.lease_id, holder: got.holder, label, repo, branch: branch ?? null, base: got.base, at: nowIso() });
   return {
@@ -16001,7 +16052,7 @@ function returnCommand(args) {
   const f = findSlot(ctx, path);
   if ("error" in f) {
     setExit(1);
-    const help = f.stray ? [`A worktree outside the pool is a stray: ${cli} worktrees lists it, and --prune removes it when it is safe`] : f.missing ? [INSTALL_HINT] : [`${cli} worktrees`];
+    const help = f.stray ? [`A worktree outside the pool is a stray: ${cli} worktrees lists it, and --prune removes it when it is safe`] : f.missing ? [installHint()] : [`${cli} worktrees`];
     return { error: f.error, help };
   }
   if (!f.slot.lease_id && f.slot.status !== "leased") {
@@ -16091,7 +16142,7 @@ async function createHookCommand(args) {
   const branch = `worktree-${slug}`;
   const exists = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).code === 0;
   const got = lease(ctx, repo, `${ctx.name}:agent:${slug}`, exists ? {} : { branch });
-  if ("error" in got) return fail(`${got.error}${got.missing ? `. ${INSTALL_HINT}` : ""}`);
+  if ("error" in got) return fail(`${got.error}${got.missing ? `. ${installHint()}` : ""}`);
   if (ctx.checkout) {
     recordLease(ctx.checkout, { path: got.path, lease_id: got.lease_id, holder: got.holder, label: `agent:${slug}`, repo, branch: exists ? null : branch, base: got.base, at: nowIso() });
   }
@@ -16656,7 +16707,7 @@ function logMigrate(args) {
   }
   const v = gitsheetsVersion();
   if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
-    throw new AxiError(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"})`, "CANNOT_RUN", ["`opsbot-host bootstrap` installs it"]);
+    throw new AxiError(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"})`, "CANNOT_RUN", [`\`${siblingInvocation("opsbot-host")} bootstrap\` installs it`]);
   }
   const ensured = ensureBranch(root, branch);
   if (ensured) throw new AxiError(`cannot make the log branch ${branch}: ${ensured}`, "CANNOT_RUN");
@@ -16945,7 +16996,7 @@ function settingsCommand(args) {
     const branch = isLogObj(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
     const v = gitsheetsVersion();
     if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
-      problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`opsbot-host bootstrap\` installs it`);
+      problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`${siblingInvocation("opsbot-host")} bootstrap\` installs it`);
     }
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
