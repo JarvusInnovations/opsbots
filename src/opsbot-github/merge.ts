@@ -27,17 +27,24 @@ import {
   mergeSettings,
   mergeSettingsProblems,
   parseLock,
+  requiredChecksFor,
+  requiredCheckProblems,
   SETTINGS_FILE_NAME,
 } from "../shared/guard.js";
 import { lockHashMatch } from "./lockhash.js";
-import { kitCmd } from "../shared/kit-paths.js";
+import { installedCmd } from "../shared/kit-paths.js";
 
 export const SKILL_NAME = "opsbot-github";
 const SHA_RE = /^[0-9a-f]{40}$/;
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const HOOK_TIMEOUT_MS = 60_000;
-const GH_CMD = kitCmd("opsbot-github");
-const CORE_CMD = kitCmd("opsbot-core");
+// Every command line this prints names the kit's commands relative to the checkout's root, the
+// form the allow rules match (`Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)`),
+// never the real path: the self-check refuses any copy that is not
+// <checkout>/.agents/skills/opsbot-github, so this form is always right where it runs
+// (specs/architecture.md, The composition).
+export const GH_CMD = installedCmd("opsbot-github");
+const CORE_CMD = installedCmd("opsbot-core");
 const USAGE = `${GH_CMD} merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]`;
 
 // ------------------------------------------------------------------ failures
@@ -478,7 +485,8 @@ async function mergeRun(argv: string[]): Promise<number> {
   --head      the head commit that was reviewed, 40 hex characters; required to merge
   --dry-run   print every check and the decision; merge nothing
 Refuses: ${GUARDED_PATHS}; the kit's scripts unless a kit release; merge in opsbot.json; a release
-PR; checks not green; anything not opened by merge.authors. Exit 0 merged · 1 failed · 2 refused · 3
+PR; checks not green; a merge.required_checks name missing or not passed; anything not opened by
+merge.authors. Type it from the checkout's root, as below: that is the form the allow rule matches. Exit 0 merged · 1 failed · 2 refused · 3
 this install failed its own verification.
 examples:
   ${GH_CMD} merge 12 --dry-run
@@ -572,6 +580,11 @@ examples:
     if (tr.truncated) check("checks", false, "", "no check reported, and the head's tree is too large to tell whether CI exists");
     else check("checks", !wf, "no checks, and the head has no workflow to report one", "workflows but no check reported yet");
   }
+  const required = requiredChecksFor(ms, repo);
+  if (required.length) {
+    const bad = requiredCheckProblems(pr.statusCheckRollup, required);
+    check("required-checks", bad.length === 0, `${required.join(", ")} passed`, `required by merge.required_checks: ${bad.join(", ")}`);
+  } else check("required-checks", true, "none named for this repository", "");
   check("mergeable", pr.mergeable === "MERGEABLE", "mergeable", pr.mergeable === "UNKNOWN" ? "GitHub has not worked out whether it can merge (UNKNOWN): try again" : `not mergeable (${pr.mergeable})`);
   check("merge-state", pr.mergeStateStatus === "CLEAN" || pr.mergeStateStatus === "HAS_HOOKS", `merge state ${String(pr.mergeStateStatus).toLowerCase()}`, `merge state is ${pr.mergeStateStatus}, not clean`);
   const dec = pr.reviewDecision ?? "";

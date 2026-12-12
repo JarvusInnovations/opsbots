@@ -1,0 +1,169 @@
+# Capabilities
+
+What each skill in the kit gives a bot: what it is, when to add it, the steps, and how to check it.
+The [README](../README.md) has the one-line tour; the setup guides for each chat are under
+[surfaces/](surfaces/).
+
+Slack, WhatsApp, Google Chat (part of the Google skill) and Discord are the **control
+surfaces** available today: the chats where the operator and their teams talk to the bot. Each
+has a setup guide in [docs/surfaces/](surfaces/). Discord is the newest, and has not yet
+run against a live server.
+
+Each skill installs with `npx skills add JarvusInnovations/opsbots -s <skill> -y` in the bot's
+repo. Each has a README for the person setting it up and a `SKILL.md` the bot reads. Below,
+`opsbot-core` is short for `.agents/skills/opsbot-core/scripts/opsbot-core`, and the same for
+each skill's command.
+
+### Slack (`opsbot-slack`)
+
+- **What it gives you:** the bot as its own Slack bot user. A listener reacts 👀 the moment a DM
+  or @mention lands and wakes the loop; ⚙️ follows once the bot has read it. Once a person tags
+  the bot in a thread, it hears everything in that thread. `opsbot-slack post` is the only way
+  it posts: it refuses to post as anyone but the bot, stops two bots answering each other
+  forever, and can screen the draft. It DMs you when the loop stops.
+- **Add it when:** your teams work in Slack. It is the most complete control surface.
+- **Steps:** [docs/surfaces/slack.md](surfaces/slack.md); every option in
+  [skills/opsbot-slack/README.md](../skills/opsbot-slack/README.md).
+- **Check:** `opsbot-slack status`, every row `ok`; then DM the bot.
+- **Tested state:** extracted from running bots. The kit's own tests never call Slack.
+
+### WhatsApp (`opsbot-whatsapp`)
+
+- **What it gives you:** the bot as its own WhatsApp account, held by a whatsapp-axi daemon. It
+  wakes on a message, sends the blue ticks once it has read it, and posts through a guarded
+  command that can screen the draft.
+- **Add it when:** the people the bot works with are on WhatsApp. It needs its own number; it
+  never uses a person's account.
+- **Steps:** [docs/surfaces/whatsapp.md](surfaces/whatsapp.md); every option in
+  [skills/opsbot-whatsapp/README.md](../skills/opsbot-whatsapp/README.md).
+- **Check:** `opsbot-whatsapp status`; then message the bot.
+- **Tested state:** the kit's tests use a stand-in for the daemon. A run against a live account
+  is not part of its plan's validation.
+
+### Discord (`opsbot-discord`)
+
+- **What it gives you:** the bot as its own Discord bot user, from an application you create. A
+  Gateway listener reacts 👀 the moment a DM or @mention lands and wakes the loop; ⚙️ follows once
+  the bot has read it. Once a person tags the bot in a thread, it hears everything in that
+  thread, as in Slack, and items have the Slack reader's shape. `opsbot-discord post` is the
+  only way it posts: it refuses a token that is not the bot's, a typed `@name` that would
+  notify nobody, and `@everyone` or role pings you have not allowed; it splits long answers at
+  2,000 characters, stops two bots answering each other forever, and can screen the draft. It
+  DMs you when the loop stops.
+- **Add it when:** your teams or community work in a Discord server. It needs the Message
+  Content intent switched on for the application.
+- **Steps:** [docs/surfaces/discord.md](surfaces/discord.md); every option in
+  [skills/opsbot-discord/README.md](../skills/opsbot-discord/README.md).
+- **Check:** `opsbot-discord status`, every row `ok`; then DM the bot.
+- **Tested state:** built from Discord's developer documentation and tested against a stand-in
+  Gateway and HTTP API. **Never run against a live Discord server**; the guide lists what a
+  first live run must confirm.
+
+### Google (`opsbot-google`)
+
+- **What it gives you:** push from Google. The bot hears within seconds that mail reached its
+  inbox, that Meet wrote a transcript for a meeting its account organized, or that someone sent
+  its Google Chat account a direct message or a mention. Chat can react on receipt and on read,
+  as Slack does. Two Gmail readers turn the inbox and sent mail into items. Nothing here sends,
+  labels or deletes mail. OpenTofu modules for the cloud objects are included. For Chat the kit
+  only wakes the bot and reacts: it reads and answers through gws-axi and a reader you add, with
+  no guarded post command.
+- **Add it when:** the bot has its own Google account and should hear its mail, meetings or chat.
+- **Steps:** for Chat as a control surface, [docs/surfaces/google-chat.md](surfaces/google-chat.md);
+  for mail and Meet, [skills/opsbot-google/README.md](../skills/opsbot-google/README.md): the cloud
+  objects, an OAuth client, `install --source …`, `login`, `ensure`, then `opsbot-core infra install`.
+- **Check:** `opsbot-google status --source <source>`; then send the bot an email.
+- **Tested state:** Chat push has run against a real Workspace account, and Meet's rule (only
+  meetings the account organized) was seen on a running bot. The plans still list details not
+  yet confirmed against Google, among them a first Gmail push run against a real mailbox and
+  Chat's pacing against a real per-space limit.
+
+### GitHub (`opsbot-github`)
+
+- **What it gives you:** GitHub activity as items: comments, inline review comments with path
+  and line, reviews, merges and releases, each person's text whole. A watcher polls with ETags,
+  so an idle poll costs nothing, and wakes the loop within about a minute. Optional inputs read
+  failed Actions runs and one person's notifications. `opsbot-github merge` merges the bot's own
+  pull requests at the reviewed head, or refuses. Its guard ships in the kit: `bin/`, `.github/`
+  and the settings files always wait for a person, the kit's own scripts merge only as a
+  published release, and a change to the guard reaches every bot as a kit update.
+- **Add it when:** the bot follows repos, or opens pull requests of its own.
+- **Steps:** [skills/opsbot-github/README.md](../skills/opsbot-github/README.md): `gh auth login` as
+  the bot's account, `install`, merge the settings, `opsbot-core infra install`.
+- **Check:** `opsbot-github status`. Comment on an issue in a watched repo; within about a
+  minute the watcher's journal says `1 by people woke the loop`.
+- **Tested state:** extracted from four running bots' scripts. The kit's tests use a stand-in
+  for `gh` and GitHub's API.
+
+### The host (`opsbot-host`)
+
+- **What it gives you:** the bootstrap above; `status`, one row per piece the bot's user needs,
+  each with its fix; a virtual desktop with VNC bound to the Tailscale address only, so a person
+  can sign the bot's browser in; **the one browser**, a signed-in Chrome on its own profile that
+  the bot drives through `chrome-devtools-axi`; the **worktree pool**, every git worktree leased
+  from [treehouse](https://github.com/kunchenguid/treehouse) under one root, which can sit on a
+  data disk; and Docker rows when the bot's user is in the `docker` group.
+- **Add it when:** always, for `bootstrap` and `status`. The rest when the bot needs a browser,
+  builds code, or the root disk is small.
+- **Steps:** [skills/opsbot-host/SKILL.md](../skills/opsbot-host/SKILL.md), *How to use it*.
+- **Check:** `opsbot-host status` until every row is `ok`.
+
+Membership in the `docker` group is root on the host. Give it only to a bot's own user, on
+purpose.
+
+### Routines (`opsbot-core`)
+
+- **What it gives you:** recurring work on a schedule. A definition is `routines/<id>.md`: the
+  schedule in TOML frontmatter, the instructions in the body. When one is due, it is one item in
+  the check and a line in its cold-start pack. The bot records each run with
+  `opsbot-core routines done`, with what it found and whether it finished. A routine is
+  satisfied only by a run.
+- **Who changes them:** the definitions are the bot's working material: when its operator asks,
+  it changes a routine, lands the change itself and says what changed. A run never edits its own
+  definition. (Through v0.27.0 the bot proposed a change and a person made it.)
+- **Add it when:** the bot owes something every day, week or month.
+- **Steps:** copy `.agents/skills/opsbot-core/templates/routines/weekly-backup-check.md` to
+  `routines/`, edit it, run `opsbot-core routines validate`, commit. It sets no `since`, so it is
+  first due one interval after the commit that adds it; set `since` an interval back to have it
+  due at once.
+- **Check:** `opsbot-core routines due --all`. The built-in `memory-review` is listed too.
+
+### Memory and records (`opsbot-core`)
+
+- **What it gives you:** Claude Code's auto memory kept in the repo (`memory/`), committed with
+  the cycles and reviewed every 7 days. **Records**: rows in
+  [gitsheets](https://www.npmjs.com/package/gitsheets) (`.gitsheets/<sheet>.toml`) for what must
+  outlive a compaction. Each sheet has a **recall** that puts its open rows back in front of the
+  bot at a cold start, at the end of a cycle, or when the person they are about writes.
+- **Add it when:** from the first day. A bot with no record forgets what it was doing.
+- **Steps:** copy `templates/sheets/work.toml` (or `promises.toml`) from the core skill to
+  `.gitsheets/` and commit it. Add its recall to `record.recall` in `opsbot.json` (the line is
+  in the file's header comment), commit, and run `opsbot-core settings validate --head`.
+- **Check:** `opsbot-core record status`. A sheet no recall names is flagged.
+
+### Screening outgoing posts (`opsbot-slack`, `opsbot-whatsapp`, `opsbot-discord`)
+
+- **What it gives you:** before a post goes to an internal or external conversation, one model
+  call sees only the draft, the kind of audience and your written policy, and passes or blocks
+  it. A block means nothing is posted. Posts to your own DM with the bot are never screened.
+- **Add it when:** the bot holds anything that must not reach a channel with guests or another
+  company in it.
+- **Steps:** copy `templates/screen/screen` from the Slack skill to `bin/slack-screen`, and copy
+  and adapt the two `policy-*.md` files. Put an Anthropic API key **of the bot's own** in a file
+  only its user can read, and name the file in `streams.slack.screen.key_file`:
+  `install -d -m 700 ~/.config/mybot && (umask 077; cat > ~/.config/mybot/anthropic-api-key)`.
+  The settings block is in the Slack skill's `SKILL.md`, *Posting*. For Discord the same block
+  goes under `streams.discord.screen`, with `internal_channels` naming the channels whose
+  readers are all inside your organization.
+- **Check:** `opsbot-slack status`: the `screen` and `screen-key` rows say `ok`.
+
+### Several bots, and the mothership
+
+- **Several bots on one host:** give each its own Linux user and repo. Display, VNC and browser
+  ports are derived from the user id, so they do not collide. Two of your bots can share a Slack
+  channel: list each as the other's peer in `streams.slack.peers`. After six messages in a row
+  between bots with no person in between, the post command refuses the next one.
+- **The mothership** (`mothership` skill): a separate repo that tracks a fleet. It ships four
+  gitsheets configs, `bots`, `hosts`, `incidents` and `lessons`. Copy them to `.gitsheets/` and
+  commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
+  The mechanic that examines bots from outside is not built yet.

@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-93-g09833fb" : "dev";
+    VERSION = true ? "v0.24.0-104-g51f8dc1" : "dev";
   }
 });
 
@@ -2131,7 +2131,7 @@ function mergeSettingsProblems(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
   const o = v;
   const out = [];
-  for (const k of Object.keys(o)) if (k !== "//" && !MERGE_KEYS.includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors and ignore_checks`);
+  for (const k of Object.keys(o)) if (k !== "//" && !MERGE_KEYS.includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors, ignore_checks and required_checks`);
   const list = (k, re, what) => {
     const x = o[k];
     if (x === void 0) return;
@@ -2140,6 +2140,23 @@ function mergeSettingsProblems(v) {
   list("repos", REPO_RE, "a list of owner/repo");
   list("authors", LOGIN_RE, "a list of GitHub logins");
   list("ignore_checks", null, "a list of check names");
+  const rc = o.required_checks;
+  if (rc !== void 0) {
+    if (!rc || typeof rc !== "object" || Array.isArray(rc)) out.push(`merge.required_checks must be an object from owner/repo or "*" to a list of check names`);
+    else {
+      const ignored = new Set(Array.isArray(o.ignore_checks) ? o.ignore_checks : []);
+      for (const [k, names] of Object.entries(rc)) {
+        if (k === "//") continue;
+        if (k !== "*" && !REPO_RE.test(k)) out.push(`merge.required_checks key ${JSON.stringify(k.slice(0, 60))} is neither owner/repo nor "*"`);
+        if (!Array.isArray(names) || !names.every((s) => typeof s === "string" && s.trim() !== "")) {
+          out.push(`merge.required_checks[${JSON.stringify(k.slice(0, 60))}] must be a list of check names`);
+          continue;
+        }
+        const both2 = names.filter((n) => ignored.has(n));
+        if (both2.length) out.push(`merge.required_checks[${JSON.stringify(k.slice(0, 60))}] names ${both2.join(", ")}, which merge.ignore_checks ignores: a check cannot be both`);
+      }
+    }
+  }
   return out;
 }
 var GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
@@ -2153,7 +2170,7 @@ var init_guard = __esm({
     MERGE_KEY = "merge";
     REPO_RE = /^[\w.-]+\/[\w.-]+$/;
     LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
-    MERGE_KEYS = ["repos", "authors", "ignore_checks"];
+    MERGE_KEYS = ["repos", "authors", "ignore_checks", "required_checks"];
   }
 });
 

@@ -96,6 +96,11 @@ bot runs the same one and a change to it arrives as a kit update.
 .agents/skills/opsbot-github/scripts/opsbot-github merge 12 --head <that sha>  # merge, or refuse
 ```
 
+Type it from the bot's checkout root, exactly as above: that is the form the allow rule
+`Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` matches. Every command the
+merge command prints (its usage, the next step after a `--dry-run`) uses the same form, so the
+bot can copy it as printed.
+
 It always refuses, with no setting to change it:
 
 - `bin/`, `.github/`, and `.claude/settings.json` or `.claude/settings.local.json` at any depth, in
@@ -106,8 +111,9 @@ It always refuses, with no setting to change it:
   `JarvusInnovations/opsbots` at a release tag, and its scripts are that release's, byte for
   byte, as GitHub has them). So kit updates go by pull request, and the bot lands them itself;
 - a change to `merge` in `opsbot.json`, the command's own scope;
-- a release pull request, a head other than `--head`, any check failing or pending, and anything
-  GitHub will not merge cleanly.
+- a release pull request, a head other than `--head`, any check failing or pending, a check named
+  in `merge.required_checks` that is missing or did not succeed, and anything GitHub will not
+  merge cleanly.
 
 Before it reads a pull request it checks itself: installed under `.agents/skills/` from a release
 tag, identical to the default branch at origin, and the same bytes as that release. It merges with
@@ -119,17 +125,23 @@ a merge commit, never squash, and never deletes the branch.
 "merge": {
   "repos": ["example-org/app"],
   "authors": ["example-bot-account"],
-  "ignore_checks": ["flaky-e2e"]
+  "ignore_checks": ["flaky-e2e"],
+  "required_checks": { "*": ["test"], "example-org/app": ["build", "test"] }
 }
 ```
 
 `repos` adds repositories beside the bot's own; `authors` replaces the default, the login `gh` is
-signed in as; `ignore_checks` names checks that need not pass. A change to `merge` is a person's
-merge.
+signed in as; `ignore_checks` names checks that need not pass. `required_checks` names checks
+that must each be reported on the head and succeed, per repository: `"*"` covers every repository
+in scope that has no key of its own, and a repository's own list replaces it (`[]` requires
+nothing there). Names match exactly, case included, as GitHub reports the check run or status;
+a skipped or neutral run does not count as passing. A name cannot be both required and ignored.
+A change to `merge` is a person's merge, so a bot cannot drop a required check itself.
 
 **Hooks**, optional: executables in `opsbot.d/merge.d/` run after the command's checks pass, with
 the pull request as JSON on stdin; a non-zero exit refuses the merge with what the hook printed.
-They are the bot's own files and can only refuse, so never rely on one as a safety gate.
+They are the bot's own files and can only refuse, so never rely on one as a safety gate. A
+check the bot must never merge without goes in `required_checks`, which only a person changes.
 
 **Moving a bot to it** (one pull request a person merges):
 

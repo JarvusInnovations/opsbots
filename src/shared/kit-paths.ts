@@ -26,3 +26,13 @@ export function kitCmd(tool: string): string {
   const shown = h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
   return /\s/.test(shown) ? `"${shown}"` : shown;
 }
+
+/**
+ * A kit skill's command where `npx skills` installs it, relative to a bot checkout's root:
+ * `.agents/skills/<tool>/scripts/<tool>`. The form the documented allow rules match, printed by
+ * a command that runs only from a bot's installed checkout (specs/architecture.md, The
+ * composition: the one exception to the real-path rule; today `opsbot-github merge`).
+ */
+export function installedCmd(tool: string): string {
+  return `.agents/skills/${tool}/scripts/${tool}`;
+}
