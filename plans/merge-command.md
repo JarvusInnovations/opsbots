@@ -1,7 +1,7 @@
 ---
 status: done
 done: 2026-12-12
-pr: 193
+pr: 195
 depends:
   - guard-github
 specs:
@@ -89,7 +89,8 @@ template.
 - The sync now holds a commit that changes the kit's code or `merge` in `opsbot.json`, so kit
   updates go by pull request through the command.
 - CI on the pull request: type-check clean, every bundle and generated SKILL.md up to date,
-  1046 pass, 0 fail of 1059 tests across 45 files; `tests/github-merge-command.test.ts` is 71
+  1081 pass, 0 fail of 1094 tests across 47 files (after the rebase onto the Discord skill;
+  #193, the same work before it, was 1046 of 1059 and was closed as superseded); `tests/github-merge-command.test.ts` is 71
   of them. One local full run under heavy machine load failed `tests/setup.test.ts` (start
   --continue) on its 5-second timeout; that file passes alone (15/15) and in CI.
 
