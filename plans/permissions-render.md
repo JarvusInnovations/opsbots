@@ -28,3 +28,8 @@ diff. `settings validate` warns when the bot's project `.claude/settings.json` l
 
 - 2026-11-07: planned when the second bot was being blocked on every routine action; the
   hand-written version went in that day. Not started.
+- 2026-12-11: still planned. `specs/permissions.md` now marks the render as planned, not
+  built (`plans/specs-status-refresh.md`). Open before it is built: `opsbot.json` holds no
+  organization, sensitive data or audiences, so the spec does not yet say where the render
+  reads them; and the first validation item needs a running bot's hand-written block to
+  compare against, which no public test can hold. Settle both in the spec first.

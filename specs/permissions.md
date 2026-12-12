@@ -90,11 +90,15 @@ may not weigh.
 
 ## What the operator applies once per host
 
-`autoMode.environment` and `autoMode.allow` for the bot user, rendered by
-`opsbot-core permissions render` from `opsbot.json` and the repo (organization, trusted
-repo, the bot's accounts and surfaces, host containment, sensitive data and its audiences)
-and reviewed before it is written to `~/.claude/settings.json`. It cannot be committed, by
-Claude Code's design; the render makes it reproducible.
+`autoMode.environment` and `autoMode.allow` for the bot user, reviewed before it is written
+to `~/.claude/settings.json`. It cannot be committed, by Claude Code's design. Today the
+operator writes it by hand.
+
+> Planned, not built: `plans/permissions-render.md`. `opsbot-core permissions render` will
+> render the block from `opsbot.json` and the repo (organization, trusted repo, the bot's
+> accounts and surfaces, host containment, sensitive data and its audiences), so it is
+> reproducible. Open before it is built: `opsbot.json` holds no organization, sensitive data
+> or audiences today, so where the render reads them is not yet specified.
 
 ## What this does not do
 
