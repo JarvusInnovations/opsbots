@@ -19,6 +19,15 @@ card and channel configuration are its own.
 | Delivery | `opsbot-deliver` | hand a file to a person and prove they can open it |
 | The bot's own | the bot's repo | its specs, its principal's sheets (people, accounts, clips…), its rule card's contents, its tools in `bin/` |
 
+No skill's command is on `PATH`: each lives in its skill's `scripts/` directory
+(`.agents/skills/<skill>/scripts/<skill>` in a bot's repo). So every command the kit prints
+(a next step, a status row's fix, a usage line, a hint in an error) and every command in a
+skill's README names the command by its real path, never the bare name. A script computes the
+path from its own location (a sibling skill's from the skills directory they share), with the
+home directory shown as `~`, as the core's own help does. Why: a newcomer pastes what the kit
+prints; a bare `opsbot-core infra install` fails with "command not found" at the first step
+that matters. Tools that are on `PATH` (`gh`, `slack-axi`, `gitsheets-axi`, `jq`) stay bare.
+
 A mothership is a repo with the `mothership` skill: the fleet sheets and, later, the
 mechanic. Many motherships; each tracks its own fleet.
 
@@ -232,6 +241,10 @@ accounts, clips, tasks) are its own.
   Slack's listener is [`opsbot-slack`](skills/opsbot-slack.md)'s: it reacts once on
   arrival and again only when the check has reported the item, so the second reaction means
   read.
+- **Unit environment.** The units run as the bot's user with the `PATH` of that user's
+  login environment, read when they are rendered, never the `PATH` of the shell that ran
+  `infra install`: run from a person's shell (`sudo -u <bot>` without `-i`, or a session that
+  set its own paths), the units would carry that person's directories.
 - **Watchdog** (system timer, every 10 minutes): if no cycle has logged within the limit,
   escalates once per outage with what it can see (rebase, lock held, agent missing),
   records the outage, and records its end when cycles resume.

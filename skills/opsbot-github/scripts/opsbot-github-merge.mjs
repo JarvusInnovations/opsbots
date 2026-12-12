@@ -634,6 +634,32 @@ var init_lockhash = __esm({
   }
 });
 
+// src/shared/kit-paths.ts
+import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+function skillsDir() {
+  let self;
+  try {
+    self = fileURLToPath(import.meta.url);
+  } catch {
+    self = process.argv[1] ?? "";
+  }
+  if (self.endsWith(".mjs")) return resolve(dirname(self), "..", "..");
+  return resolve(dirname(self), "..", "..", "skills");
+}
+function kitCmd(tool) {
+  const p = resolve(skillsDir(), tool, "scripts", tool);
+  const h = homedir();
+  const shown = h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
+  return /\s/.test(shown) ? `"${shown}"` : shown;
+}
+var init_kit_paths = __esm({
+  "src/shared/kit-paths.ts"() {
+    "use strict";
+  }
+});
+
 // src/opsbot-github/merge.ts
 var merge_exports = {};
 __export(merge_exports, {
@@ -646,8 +672,8 @@ __export(merge_exports, {
 });
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync as readdirSync2, readFileSync as readFileSync2, realpathSync as realpathSync2, statSync as statSync2 } from "node:fs";
-import { dirname, join as join2, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname as dirname2, join as join2, relative } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 function toolEnv() {
   const env = {};
   for (const k of KEEP_ENV) if (process.env[k] !== void 0) env[k] = process.env[k];
@@ -822,7 +848,7 @@ function parse(argv2) {
   a.pr = pos[0];
   if (a.repo !== null && !REPO_RE2.test(a.repo)) throw usage(`--repo is owner/name, not ${a.repo.slice(0, 60)}`);
   if (a.head !== null && !SHA_RE.test(a.head)) throw usage("--head is the full head commit SHA, 40 hex characters");
-  if (a.head === null && !a.dry) throw usage("--head <sha> is required: the head commit that was reviewed (--dry-run prints it)", [`opsbot-github merge ${a.pr} --dry-run`]);
+  if (a.head === null && !a.dry) throw usage("--head <sha> is required: the head commit that was reviewed (--dry-run prints it)", [`${GH_CMD} merge ${a.pr} --dry-run`]);
   return a;
 }
 function target(pr, repoFlag, selfRepo, tags) {
@@ -964,13 +990,13 @@ Refuses: ${GUARDED_PATHS}; the kit's scripts unless a kit release; merge in opsb
 PR; checks not green; anything not opened by merge.authors. Exit 0 merged \xB7 1 failed \xB7 2 refused \xB7 3
 this install failed its own verification.
 examples:
-  opsbot-github merge 12 --dry-run
-  opsbot-github merge 12 --head <sha>
-  opsbot-github merge example-org/app#7 --head <sha>
+  ${GH_CMD} merge 12 --dry-run
+  ${GH_CMD} merge 12 --head <sha>
+  ${GH_CMD} merge example-org/app#7 --head <sha>
 `);
     return 0;
   }
-  const skillDir = realpathSync2(join2(dirname(fileURLToPath(import.meta.url)), ".."));
+  const skillDir = realpathSync2(join2(dirname2(fileURLToPath2(import.meta.url)), ".."));
   const self = verifySelf(skillDir);
   const ref = `refs/remotes/origin/${self.defaultBranch}`;
   const cfgText = git(self.root, ["show", `${ref}:${SETTINGS_FILE_NAME}`]);
@@ -983,7 +1009,7 @@ examples:
     }
   }
   const problems = mergeSettingsProblems(cfg.merge);
-  if (problems.length) throw new Refused(`${SETTINGS_FILE_NAME} on origin's ${self.defaultBranch}: ${problems.join("; ")}`, ["opsbot-core settings validate"]);
+  if (problems.length) throw new Refused(`${SETTINGS_FILE_NAME} on origin's ${self.defaultBranch}: ${problems.join("; ")}`, [`${CORE_CMD} settings validate`]);
   const ms = mergeSettings(cfg.merge);
   const refs = cfg.references?.repos ?? {};
   const tags = Object.fromEntries(Object.entries(refs).filter((e) => typeof e[1] === "string"));
@@ -1085,7 +1111,7 @@ examples:
     return 2;
   }
   if (args.dry) {
-    print({ merge: { ...head, decision: `would merge into ${def} as a merge commit` }, checks: rows, help: [`opsbot-github merge ${name} --head ${pr.headRefOid}`] });
+    print({ merge: { ...head, decision: `would merge into ${def} as a merge commit` }, checks: rows, help: [`${GH_CMD} merge ${name} --head ${pr.headRefOid}`] });
     return 0;
   }
   const put = gh(["api", "-X", "PUT", `repos/${repo}/pulls/${n}/merge`, "-f", "merge_method=merge", "-f", `sha=${pr.headRefOid}`]);
@@ -1100,18 +1126,21 @@ examples:
   print({ merge: { ...head, decision: "merged", merge_commit: String(st.mergeCommit?.oid ?? "unknown") } });
   return 0;
 }
-var SKILL_NAME, SHA_RE, REPO_RE2, HOOK_TIMEOUT_MS, USAGE, ToolError, Refused, usage, SelfCheck, KEEP_ENV, firstLine, trees, tagCommits, FIELDS;
+var SKILL_NAME, SHA_RE, REPO_RE2, HOOK_TIMEOUT_MS, GH_CMD, CORE_CMD, USAGE, ToolError, Refused, usage, SelfCheck, KEEP_ENV, firstLine, trees, tagCommits, FIELDS;
 var init_merge = __esm({
   "src/opsbot-github/merge.ts"() {
     "use strict";
     init_dist();
     init_guard();
     init_lockhash();
+    init_kit_paths();
     SKILL_NAME = "opsbot-github";
     SHA_RE = /^[0-9a-f]{40}$/;
     REPO_RE2 = /^[\w.-]+\/[\w.-]+$/;
     HOOK_TIMEOUT_MS = 6e4;
-    USAGE = "opsbot-github merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]";
+    GH_CMD = kitCmd("opsbot-github");
+    CORE_CMD = kitCmd("opsbot-core");
+    USAGE = `${GH_CMD} merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]`;
     ToolError = class extends Error {
     };
     Refused = class extends Error {
@@ -1140,7 +1169,7 @@ var init_merge = __esm({
 });
 
 // src/opsbot-github/version.ts
-var VERSION = true ? "v0.24.0-54-ga0ec4b8" : "dev";
+var VERSION = true ? "v0.24.0-84-gd92dd9b" : "dev";
 
 // src/opsbot-github/bin.ts
 var argv = process.argv.slice(2);

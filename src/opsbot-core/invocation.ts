@@ -79,6 +79,18 @@ export function absoluteInvocation(): string {
   return `${process.execPath} ${shim}`;
 }
 
+/**
+ * Another kit skill's command, as a runnable path: its shim in the skills directory this one
+ * is installed in (`.agents/skills/<tool>/scripts/<tool>`), home as `~`. When that skill is not
+ * installed beside this one, the path it would have in a bot's repo, relative to the repo root.
+ * Never the bare name: no skill's command is on PATH.
+ */
+export function siblingInvocation(tool: string): string {
+  const shim = resolve(skillDir(), "..", tool, "scripts", tool);
+  if (isExecutable(shim)) return quote(collapseHome(shim));
+  return `.agents/skills/${tool}/scripts/${tool}`;
+}
+
 function isExecutable(p: string): boolean {
   try {
     accessSync(p, constants.X_OK);

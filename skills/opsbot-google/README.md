@@ -153,7 +153,7 @@ read it:
   (the API Explorer on that method's reference page runs it from a browser); or
 - in the Admin console, on the user's page: the page's address ends in the id.
 
-Put it in `streams.meet_push.user_id`. `opsbot-google status --source meet` shows the same
+Put it in `streams.meet_push.user_id`. `.agents/skills/opsbot-google/scripts/opsbot-google status --source meet` shows the same
 instructions while it is missing.
 
 For Chat, `user_id` is the account's Chat user, `users/` and the same id. It is also the sender

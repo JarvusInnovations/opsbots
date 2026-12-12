@@ -182,7 +182,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       },
       {
         usage: "infra install|uninstall|status [--dry-run]",
-        summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`; `status` names stale units and the sleep state.",
+        summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, and an `escalate` warning when `opsbot.d/escalate.d/` holds no script.",
       },
     ],
   },

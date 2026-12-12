@@ -63,7 +63,7 @@ Commit `opsbot.json`.
 ## 4. Start the watcher
 
 ```bash
-opsbot-core infra install
+.agents/skills/opsbot-core/scripts/opsbot-core infra install
 .agents/skills/opsbot-github/scripts/opsbot-github status
 ```
 
@@ -78,9 +78,9 @@ says `1 by people woke the loop`, and the bot's next cycle shows the comment.
 Set `"watch_state": "github-watch"` in `streams.github`. Then the bot, or you, can run:
 
 ```bash
-opsbot-github watch add example-org/other-repo#42 "the fix we are waiting on"
-opsbot-github watch list
-opsbot-github watch remove example-org/other-repo#42
+.agents/skills/opsbot-github/scripts/opsbot-github watch add example-org/other-repo#42 "the fix we are waiting on"
+.agents/skills/opsbot-github/scripts/opsbot-github watch list
+.agents/skills/opsbot-github/scripts/opsbot-github watch remove example-org/other-repo#42
 ```
 
 The list lives on the bot's log branch, so changing it needs no pull request.
@@ -113,7 +113,7 @@ Before it reads a pull request it checks itself: installed under `.agents/skills
 tag, identical to the default branch at origin, and the same bytes as that release. It merges with
 a merge commit, never squash, and never deletes the branch.
 
-**Settings**, optional, in `opsbot.json` (`opsbot-core settings validate` checks them):
+**Settings**, optional, in `opsbot.json` (`.agents/skills/opsbot-core/scripts/opsbot-core settings validate` checks them):
 
 ```json
 "merge": {
@@ -145,6 +145,6 @@ They are the bot's own files and can only refuse, so never rely on one as a safe
 
 After that, a change to the guard is a kit release, and the bot lands the update itself.
 
-`opsbot-github install merge-pr`, which wrote `bin/merge-pr`, still works and is deprecated; it
+`.agents/skills/opsbot-github/scripts/opsbot-github install merge-pr`, which wrote `bin/merge-pr`, still works and is deprecated; it
 will be removed in a later release.
 

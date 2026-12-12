@@ -15,7 +15,7 @@ This page covers what the bot can see, and the options.
 | Discord's Developer Portal | an application with a bot user; **Public Bot** off; **Message Content Intent** on |
 | Your server | the bot invited with scope `bot` and permissions `309237746752` |
 | The bot's host | the token in `~/.config/<bot>/discord-bot-token`, mode 600 |
-| The bot's repo | three scripts in `opsbot.d/` (`opsbot-discord install`), and `streams.discord` in `opsbot.json` |
+| The bot's repo | three scripts in `opsbot.d/` (`.agents/skills/opsbot-discord/scripts/opsbot-discord install`), and `streams.discord` in `opsbot.json` |
 
 ## What the bot can and cannot see
 

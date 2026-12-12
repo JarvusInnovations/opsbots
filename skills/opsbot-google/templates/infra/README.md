@@ -57,7 +57,7 @@ Google Workspace Events API (`workspaceevents.googleapis.com`) for Meet; the Goo
 
 ## Meet, by hand
 
-The Workspace Events subscription itself is not a cloud object you make here: `opsbot-google
+The Workspace Events subscription itself is not a cloud object you make here: `.agents/skills/opsbot-google/scripts/opsbot-google
 ensure --source meet` (and the listener) create and renew it with the bot's grant. It needs the
 topic in the **same project as the OAuth client** the listener signs in with.
 
@@ -70,12 +70,12 @@ topic in the **same project as the OAuth client** the listener signs in with.
 3. A **pull subscription** on the topic, as for Gmail.
 4. The **subscriber grant** for the bot's address, as for Gmail.
 
-`opsbot-google status` then shows the subscription row `ok`. It never creates or changes one.
+`.agents/skills/opsbot-google/scripts/opsbot-google status` then shows the subscription row `ok`. It never creates or changes one.
 
 ## Chat, by hand
 
 As for Meet, the Workspace Events subscriptions (one per Chat space) are not cloud objects you
-make here: `opsbot-google ensure --source chat` and the listener create and renew them with the
+make here: `.agents/skills/opsbot-google/scripts/opsbot-google ensure --source chat` and the listener create and renew them with the
 bot's grant, and the topic must be in the **same project as the OAuth client**.
 
 1. A **topic** in that project.
@@ -90,4 +90,4 @@ bot's grant, and the topic must be in the **same project as the OAuth client**.
 No Chat app needs configuring: the listener reads with the bot's own user grant, and Google's
 Chat API guide says read-only calls with user authentication need only the API enabled and an
 OAuth client. Whether creating an event subscription counts as read-only there is not said;
-`opsbot-google ensure --source chat` shows it at once if it does not.
+`.agents/skills/opsbot-google/scripts/opsbot-google ensure --source chat` shows it at once if it does not.

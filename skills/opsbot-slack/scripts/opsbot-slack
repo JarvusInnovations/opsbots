@@ -19,11 +19,22 @@ set -uo pipefail
 
 SKILL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 TEMPLATES="$SKILL/templates"
+# The kit's commands are not on PATH: everything this script prints names them by their real
+# path, found from this skill's own location (a sibling skill in the same skills directory), with
+# the home directory shown as ~.
+kit_cmd() {
+  local p; p="$(dirname "$SKILL")/$1/scripts/$1"
+  case "$p" in "$HOME"/*) p="~${p#"$HOME"}" ;; esac
+  case "$p" in *" "*) p="\"$p\"" ;; esac
+  printf '%s' "$p"
+}
+SELF_CMD="$(kit_cmd opsbot-slack)"
+CORE_CMD="$(kit_cmd opsbot-core)"
 PIECES=(monitor.d/10-slack-listener heartbeat.d/20-slack-events escalate.d/10-slack-dm)
 
 usage() {
-  cat <<'EOF'
-usage: opsbot-slack <command> [flags]
+  cat <<EOF
+usage: $SELF_CMD <command> [flags]
 commands:
   install [--dry-run] [--force]  copy the listener, the reader and the escalation sink into
                                  opsbot.d/ (a file that differs is left unless --force), then
@@ -156,8 +167,8 @@ list: channels where the bot reads every message without being tagged.
 
 The Slack app manifest: $TEMPLATES/manifest.yaml
 Copy it into the repo (for example slack/manifest.yaml), fill in the placeholders, and
-create the app from it (README.md beside SKILL.md). Then: opsbot-core infra install,
-and opsbot-slack status.
+create the app from it (README.md beside SKILL.md). Then: $CORE_CMD infra install,
+and $SELF_CMD status.
 EOF
   return 0
 }
@@ -216,15 +227,15 @@ cmd_status() {
   local p dst
   for p in "${PIECES[@]}"; do
     dst="$ROOT/opsbot.d/$p"
-    if [ ! -e "$dst" ]; then row missing "$p" "not installed" "opsbot-slack install"
-    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "opsbot-slack install --force   (after keeping any change you meant)"
+    if [ ! -e "$dst" ]; then row missing "$p" "not installed" "$SELF_CMD install"
+    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "$SELF_CMD install --force   (after keeping any change you meant)"
     elif [ ! -x "$dst" ]; then row differs "$p" "not executable" "chmod 755 opsbot.d/$p"
     else row ok "$p" "matches the template"; fi
   done
 
   # opsbot.json: streams.slack and wake.files
   local block; block=$(cfg streams.slack)
-  if [ -z "$block" ]; then row missing streams.slack "no streams.slack in opsbot.json" "opsbot-slack install prints the block to merge"
+  if [ -z "$block" ]; then row missing streams.slack "no streams.slack in opsbot.json" "$SELF_CMD install prints the block to merge"
   else
     local k absent=()
     for k in bot_user escalate_dm; do [ -n "$(cfg "streams.slack.$k")" ] || absent+=("$k"); done
@@ -327,11 +338,11 @@ cmd_status() {
 
   # the listener's unit, as opsbot-core infra install names it
   local unit="opsbot-$name-monitor-10-slack-listener.service"
-  if ! command -v systemctl >/dev/null; then row missing listener "$unit: no systemctl on this host" "opsbot-core infra install (on a systemd host)"
+  if ! command -v systemctl >/dev/null; then row missing listener "$unit: no systemctl on this host" "$CORE_CMD infra install (on a systemd host)"
   else
     local st; st=$(systemctl --user is-active "$unit" 2>/dev/null | head -1); st=${st:-unknown}
     if [ "$st" = active ]; then row ok listener "$unit active"
-    else row missing listener "$unit $st" "opsbot-core infra install; journalctl --user -u $unit"; fi
+    else row missing listener "$unit $st" "$CORE_CMD infra install; journalctl --user -u $unit"; fi
   fi
 
   echo

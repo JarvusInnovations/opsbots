@@ -12,7 +12,7 @@ import { parseArgs } from "../args.js";
 import { cliInvocation } from "../invocation.js";
 import { git, nowMs, requireRoot, run } from "../repo.js";
 import { trySettings } from "../settings.js";
-import { INSTALL_HINT, lastSaid, leaseRepos, poolStatus, rootFrom, rootSetting, th, type RootInfo, type Slot } from "../treehouse.js";
+import { installHint, lastSaid, leaseRepos, poolStatus, rootFrom, rootSetting, th, type RootInfo, type Slot } from "../treehouse.js";
 import {
   cloneRoots, cloneSafe, dueBack, keepReason, originUrl, relOrAbs, removeWorktree, repoView, stale, strayProcesses, tempClones, type Clone, type Removal, type RepoView,
   type Worktree,
@@ -104,7 +104,7 @@ export function worktreesCommand(args: string[]): Record<string, unknown> {
       }
     }
   }
-  if (poolMissing) notes.push(`treehouse is not installed for this user, so the pool is not listed. ${INSTALL_HINT}`);
+  if (poolMissing) notes.push(`treehouse is not installed for this user, so the pool is not listed. ${installHint()}`);
 
   const strays = views.flatMap((v) => v.strays.map((w) => ({ v, w })));
   const procs = strayProcesses(checkout, [...strays.map(({ w }) => ({ path: w.path, label: "stray" })), ...clones.map((c) => ({ path: c.path, label: "clone" }))], now);
