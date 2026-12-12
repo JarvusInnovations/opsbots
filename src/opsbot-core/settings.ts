@@ -4,7 +4,8 @@
  * `validateSettings` refuses an unknown key, a missing required key, a value of
  * the wrong shape, and a cadence value over the cap. A key named "//" is a
  * comment and is allowed anywhere. `streams.<name>` objects belong to the
- * heartbeat scripts and are not checked inside, but for the keys in STREAM_ENV.
+ * heartbeat scripts and are not checked inside, but for the keys in STREAM_ENV and
+ * `streams.discord`, checked whole by opsbot-discord's own validator.
  *
  * `loadSettings` reads the file as committed at HEAD (what runs is what was
  * reviewed) and fills defaults.
@@ -20,6 +21,7 @@ import { isValidTimeZone, showHead } from "./repo.js";
 import { recallEntries, recordProblems, type Recall } from "./record.js";
 import { hostWorktreesProblems } from "./treehouse.js";
 import { DEFAULT_TELLS } from "./askcheck.js";
+import { discordProblems } from "../opsbot-discord/config.js";
 
 export const SETTINGS_FILE = "opsbot.json";
 
@@ -412,6 +414,8 @@ export function validateSettings(raw: unknown): string[] {
       const v = (st as Json)[e.key];
       if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
+    // streams.discord is checked whole, by the validator the opsbot-discord bundle runs too
+    if (isObj(streams.discord)) problems.push(...discordProblems(streams.discord));
   }
   // `host` belongs to opsbot-host (display, ports); it is checked there, not here, except
   // `host.worktrees`, which the core reads too (worktree get, start)

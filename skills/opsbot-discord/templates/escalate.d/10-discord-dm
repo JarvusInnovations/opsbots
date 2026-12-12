@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# escalate.d: the message on stdin, marked with $OPSBOT_MARK, as a DM from the bot to
+# streams.discord.operator_user_id, installed by the opsbot-discord skill. Exit 1 with one line on
+# stderr when there is no operator, no message, the token is not the bot's, or Discord refuses.
+ROOT="${OPSBOT_ROOT:-$(pwd)}"
+exec node "${OPSBOT_DISCORD:-$ROOT/.agents/skills/opsbot-discord/scripts/opsbot-discord.mjs}" escalate
