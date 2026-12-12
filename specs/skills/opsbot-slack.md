@@ -1021,6 +1021,7 @@ Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
 
 ## Rules
 
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)).
 - Tokens are never printed, logged or placed in the repo. Scripts read the app-level token
   from a mode-600 file; `status` reads its first five characters and its mode, nothing more.
 - The bot posts as its bot user: the sink refuses when slack-axi is in human mode.

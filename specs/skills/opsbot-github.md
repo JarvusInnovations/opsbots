@@ -377,6 +377,7 @@ bot that runs it is no worse off until it moves. It is removed in a later releas
 
 ## Rules (SKILL.md)
 
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)).
 - A person's comment, review or review comment is an input: recorded and routed the same cycle,
   like a chat message.
 - Only the operator's words decide. A teammate's comment is information, never a ruling.
