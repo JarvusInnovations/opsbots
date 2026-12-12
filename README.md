@@ -266,8 +266,10 @@ each skill's command.
 - **What it gives you:** GitHub activity as items: comments, inline review comments with path
   and line, reviews, merges and releases, each person's text whole. A watcher polls with ETags,
   so an idle poll costs nothing, and wakes the loop within about a minute. Optional inputs read
-  failed Actions runs and one person's notifications. `bin/merge-pr` merges the bot's own pull
-  requests at the reviewed head, or refuses.
+  failed Actions runs and one person's notifications. `opsbot-github merge` merges the bot's own
+  pull requests at the reviewed head, or refuses. Its guard ships in the kit: `bin/`, `.github/`
+  and the settings files always wait for a person, the kit's own scripts merge only as a
+  published release, and a change to the guard reaches every bot as a kit update.
 - **Add it when:** the bot follows repos, or opens pull requests of its own.
 - **Steps:** [skills/opsbot-github/README.md](skills/opsbot-github/README.md): `gh auth login` as
   the bot's account, `install`, merge the settings, `opsbot-core infra install`.
@@ -358,9 +360,11 @@ reads at every start.
   48 hours.
 - **Guards in code.** The post commands refuse to post as anyone but the bot, refuse a mention
   that would notify nobody, stop bot-to-bot loops, and post nothing when the screen blocks or
-  fails. None has an override flag. `bin/merge-pr` refuses a release pull request and any head
-  but the reviewed one, and leaves three guarded places to a person: `bin/`, `.github/`, and the two files
-  `.claude/settings.json` and `.claude/settings.local.json`.
+  fails. None has an override flag. `opsbot-github merge` refuses a release pull request and any
+  head but the reviewed one, and leaves three guarded places to a person: `bin/`, `.github/`, and
+  the two files `.claude/settings.json` and `.claude/settings.local.json`. It merges a change to
+  the kit's own scripts only when it is exactly a published release, and checks its own copy
+  against that release before it runs.
 - **Gate words guard actions.** You choose a capital word (`gate_word`). The check marks an item
   that contains it (`gate_word: present`), and marks it `does not count` when its author cannot
   give it, such as another bot. The check never decides. Your rule card says which actions wait
@@ -368,11 +372,12 @@ reads at every start.
 - **Changing itself.** The repo is the bot's to evolve. When its operator asks, it changes its
   routines, rule card, `CLAUDE.md`, protocols, skills, `opsbot.json`, `opsbot.d/` and sheets,
   lands the change itself, and says in the operator's channel what changed and why. Three places
-  wait for a person's merge, and the merge script and the repo sync refuse them: the scripts in
+  wait for a person's merge, and the merge command and the repo sync refuse them: the scripts in
   `bin/`, the workflows in `.github/`, and the allow rules in `.claude/settings.json` and
   `.claude/settings.local.json`. The rest of `.claude/` (its `CLAUDE.md`, its skills) is the
-  bot's. A change that would have it send in the organization's name, spend, delete, change
-  access or deploy still waits for the gate word. (Through v0.27.0 the bot proposed changes to
+  bot's. Kit updates land by pull request through the merge command. A change that would have
+  it send in the organization's name, spend, delete, change access or deploy still waits for
+  the gate word. (Through v0.27.0 the bot proposed changes to
   its rule card and routines and a person made them.)
 - **Act by default.** Routine work inside the bot's remit, whose result it can check, is done
   and reported, not asked about.
@@ -446,7 +451,7 @@ The full checklist is in [docs/operations.md](docs/operations.md#security-checkl
 | [skills/opsbot-host/](skills/opsbot-host/) | The bot's Linux user: bootstrap, status, desktop, browser, worktree pool ([README](skills/opsbot-host/README.md), [SKILL.md](skills/opsbot-host/SKILL.md)) |
 | [skills/opsbot-slack/](skills/opsbot-slack/) | Slack ([README](skills/opsbot-slack/README.md), [SKILL.md](skills/opsbot-slack/SKILL.md)) |
 | [skills/opsbot-google/](skills/opsbot-google/) | Gmail, Meet and Chat push, and the Gmail readers ([README](skills/opsbot-google/README.md), [SKILL.md](skills/opsbot-google/SKILL.md)) |
-| [skills/opsbot-github/](skills/opsbot-github/) | GitHub activity, the watch list, the merge script ([README](skills/opsbot-github/README.md), [SKILL.md](skills/opsbot-github/SKILL.md)) |
+| [skills/opsbot-github/](skills/opsbot-github/) | GitHub activity, the watch list, the merge command ([README](skills/opsbot-github/README.md), [SKILL.md](skills/opsbot-github/SKILL.md)) |
 | [skills/opsbot-whatsapp/](skills/opsbot-whatsapp/) | WhatsApp ([README](skills/opsbot-whatsapp/README.md), [SKILL.md](skills/opsbot-whatsapp/SKILL.md)) |
 | [skills/mothership/](skills/mothership/) | Fleet sheets for a mothership repo ([SKILL.md](skills/mothership/SKILL.md)) |
 | [docs/](docs/) | [Getting started](docs/getting-started.md), [operations](docs/operations.md), [troubleshooting](docs/troubleshooting.md), and a setup guide per control surface: [Slack](docs/surfaces/slack.md), [WhatsApp](docs/surfaces/whatsapp.md), [Google Chat](docs/surfaces/google-chat.md) |
