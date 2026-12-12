@@ -84,6 +84,9 @@ $core hook status                                      # the session's hooks
 | Input degraded: `more than 10 pages` | The window is too large, usually the first check after a long outage | Narrow the scope in `streams.github` (`repos`, `org`, `involves`); see the skill's SKILL.md, *When something is wrong* |
 | Comments arrive only at full checks | The watcher is down, or its wake file is missing from `wake.files` | `opsbot-github status` names which; `$core infra install` |
 | `bin/merge-pr` refuses | The pull request touches a guarded path, its checks are not green, or its head moved | A person merges it, or the bot fixes the cause. `--dry-run` prints every check |
+| `opsbot-github merge` refuses (exit 2) | The pull request touches `bin/`, `.github/` or a settings file, changes the kit's scripts without being exactly a release, changes `merge` in `opsbot.json`, is a release, its checks are not green, or its head moved | A person merges it, or the bot splits it or fixes the cause. `--dry-run` prints every check |
+| `opsbot-github merge` exits 3 | Its own install is not a release by tag, differs from the default branch at origin, or its scripts are not that release's bytes | Reinstall the release by its tag (`npx skills add JarvusInnovations/opsbots#vX.Y.Z ...`), commit on a branch, and merge that by pull request; never edit the kit's scripts |
+| `records not pushed: … unless it is a kit release` | The bot committed a kit update (or an edit to the kit's scripts) straight to its branch | Move the commit to a branch and open a pull request; `opsbot-github merge` lands it if it is exactly a release |
 
 ## WhatsApp
 

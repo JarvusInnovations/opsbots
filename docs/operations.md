@@ -30,10 +30,14 @@ A bot runs a released kit and moves to the next release on purpose.
    ```
 
    Keep any change you made on purpose, then run `install --force` for that skill. A
-   `bin/merge-pr` you installed from the GitHub skill is refreshed the same way, and, being in
-   `bin/`, merges by a person's review.
-4. **Check and commit:** `$core settings validate`, then commit `.agents/`, `.claude/`,
-   `skills-lock.json` and `opsbot.d/`.
+   `bin/merge-pr` installed from the GitHub skill is deprecated: move to `opsbot-github merge`
+   (below) rather than refresh it.
+4. **Check and commit on a branch, then merge by pull request:** `$core settings validate`, then
+   commit `.agents/`, `.claude/`, `skills-lock.json` and `opsbot.d/` on a branch and open a pull
+   request. The bot merges it itself with `opsbot-github merge`, which lands a change to the
+   kit's scripts only when it is exactly the release the lock names; the repo sync never pushes
+   that commit straight to the default branch. A pull request that also touches `bin/`,
+   `.github/` or `.claude/settings.json` waits for a person.
 5. **Re-render the units** (`$core infra install`) and restart the session in its herdr pane
    with `$core start --continue`, so it carries the new hooks and settings.
 6. Watch the next few cycles: `$core log tail`.
@@ -181,3 +185,23 @@ A clone you keep for reading (a person's checkout of the bot's repo) should say 
 - [ ] VNC listens on the Tailscale address only (`desktop install` refuses anything wider).
 - [ ] The bot's repo is private. Issues and pull requests on this public kit carry no names,
       ids, hosts or numbers from your deployment.
+
+## Merging the bot's own pull requests
+
+`opsbot-github merge` is the one way a bot merges its own pull requests. It ships in the kit, so
+every bot runs the same guard, and a change to the guard reaches every bot as a kit update.
+
+- `opsbot-github merge <pr> --dry-run` prints every check and the head to pass; `--head <sha>`
+  merges, as a merge commit, only at that head.
+- It always refuses `bin/`, `.github/`, `.claude/settings.json` and `.claude/settings.local.json`;
+  the kit's scripts and `skills-lock.json` unless the pull request is exactly a kit release; a
+  change to `merge` in `opsbot.json`; and release pull requests.
+- Exit 3 means its own install failed its check: reinstall the release by its tag
+  (`npx skills add JarvusInnovations/opsbots#vX.Y.Z ...`) and land that by pull request.
+
+**Moving a bot to it**, once per bot, in one pull request a person merges: install the kit by
+its release tag; add `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` to the
+allow rules in `.claude/settings.json`; set `merge` in `opsbot.json` if the bot merges in other
+repos, for other authors, or must ignore a check; delete `bin/merge-pr` (or its own merge script)
+and its allow rule; and change the rule card and `CLAUDE.md`'s *Routine operations* to name the
+command. The opsbot-github README has the details.

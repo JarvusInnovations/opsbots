@@ -14,7 +14,12 @@ your own test gate. Your sync never pushes a commit that touches one of them.
   commit. Never squash, never force.
 - **Keep the person's part apart.** A pull request that touches `bin/`, `.github/` or the
   settings is a person's merge as a whole, so split it: the rest lands now, and only that part
-  waits. Never edit the settings yourself; propose them.
+  waits. Never edit the settings yourself; propose them. The `merge` object in `opsbot.json`
+  (what your merge command may merge) is a person's too.
+- **Take kit updates as they ship.** A kit update lands by pull request through your merge
+  command, which merges it only when the kit's scripts and `skills-lock.json` are exactly a
+  published release; your sync never pushes a commit that changes them. Never edit the kit's
+  scripts by hand: a fix to the kit goes to the kit.
 - **Say what changed and why,** in the operator's channel, in the same cycle, with the commit
   or pull request.
 - **Gate what the change makes you do, not what file it is in.** Being a rule or a routine

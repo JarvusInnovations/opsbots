@@ -37,7 +37,8 @@ const short = (h: string) => h.slice(0, 12);
 
 /**
  * A commit of the checkout's own that changes a guarded path (`bin/`, `.github/`, the two
- * settings files) is never pushed by the sync: a person merges it. Nothing is pushed, nothing is
+ * settings files), the kit's own code or the merge scope is never pushed by the sync: a person
+ * merges it, or a kit release lands through `opsbot-github merge`. Nothing is pushed, nothing is
  * changed, and it is one item keyed by that commit, so it is said once.
  */
 function guardedHold(root: string, branch: string): SyncResult | null {
@@ -54,7 +55,10 @@ function guardedHold(root: string, branch: string): SyncResult | null {
       conv: "repo",
       kind: "repo-sync",
       from: "opsbot-core",
-      text: `The checkout's own commits were not pushed: ${why} (${GUARDED_PATHS} wait for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`,
+      text:
+        g.kind === "kit"
+          ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.`
+          : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`,
     },
   };
 }
