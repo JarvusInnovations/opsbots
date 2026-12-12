@@ -10,8 +10,8 @@
  *                                       record one run; committed with the next cycle
  *   routines validate [--head]          every problem in the definitions and the run records
  *
- * No command here writes to the definitions directory: a definition is the bot's program and
- * changes through review, like the rule card.
+ * No command here writes to the definitions directory: a definition is the bot's working
+ * material, changed by the bot on the operator's request and committed like any other file.
  */
 import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit, usageError } from "../args.js";
@@ -101,7 +101,7 @@ function due(args: string[]): Record<string, unknown> {
   }
   if (r.problems.length) {
     out.problems = r.problems;
-    out.help = [`A definition changes through review, like the rule card; \`${cli} routines validate\` checks a fix`];
+    out.help = [`Fix the definition and commit it; \`${cli} routines validate\` checks a fix`];
   }
   return out;
 }
@@ -269,7 +269,7 @@ function done(args: string[]): Record<string, unknown> {
   const st = find(r.states, positionals[0], usage);
   if (!st.def.active) {
     setExit(1);
-    throw new AxiError(`refused: ${st.def.id} is inactive`, "REFUSED", ["An inactive routine is turned back on in its definition, through review"]);
+    throw new AxiError(`refused: ${st.def.id} is inactive`, "REFUSED", ["An inactive routine is turned back on in its definition"]);
   }
   const handed = typeof flags["handed-to"] === "string" ? flags["handed-to"].trim() : "";
   const run = writeRun(root, s, { routine: st.def.id, title: st.def.title, atMs, outcome, by: s.name, notes, checked, handed_to: handed || null });

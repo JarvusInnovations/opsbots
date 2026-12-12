@@ -55,7 +55,7 @@ function synced(settings: Record<string, unknown> = {}, sheet = WORK_SHEET): { b
 function commitFile(root: string, file: string, text: string, msg = `write ${file}`): string {
   mkdirSync(join(root, file, ".."), { recursive: true });
   writeFileSync(join(root, file), text);
-  git(root, "add", file);
+  git(root, "add", "-f", file);
   git(root, "commit", "-q", "-m", msg);
   return git(root, "rev-parse", "HEAD").trim();
 }
@@ -197,6 +197,49 @@ describe("repo_sync: sync", () => {
     expect(e2.out).not.toContain("records not pushed");
   });
 
+  test("a commit of the bot's own under bin/ is never pushed: one item keyed by the commit, the rest held", () => {
+    const { b, remote } = synced();
+    const before = originHead(remote);
+    const tool = commitFile(b.root, "bin/new-tool", "#!/bin/sh\n", "a new tool");
+    record(b, "after");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(10);
+    expect(r.out).toContain(`repo-sync:guarded:${tool}`);
+    expect(r.out).toContain("changes bin/new-tool, a path a person merges");
+    expect(r.out).toContain("records not pushed:");
+    expect(originHead(remote)).toBe(before);
+    expect(cli(b, ["cycle", "end", "--records", "0"], { now: "2026-03-02T15:01:00Z" }).code).toBe(0);
+    // said once: the same commit is no item again
+    const quiet = cli(b, ["cycle", "begin"], { now: T2 });
+    expect(quiet.code).toBe(0);
+    expect(quiet.out).toContain("records not pushed:");
+    expect(originHead(remote)).toBe(before);
+  });
+
+  for (const path of [".github/workflows/ci.yml", ".claude/settings.json", "app/.claude/settings.local.json"]) {
+    test(`a commit of the bot's own changing ${path} is held, diverged or not`, () => {
+      const { b, person, remote } = synced({ repo_sync_paths: ["records/work", ".claude/skills"] });
+      const mine = commitFile(b.root, path, "{}\n");
+      const theirs = push(person, "notes.md", "x\n");
+      const r = cli(b, ["cycle", "begin"], { now: T });
+      expect(r.code).toBe(10);
+      expect(r.out).toContain(`repo-sync:guarded:${mine}`);
+      expect(head(b.root)).toBe(mine);
+      expect(originHead(remote)).toBe(theirs);
+    });
+  }
+
+  test(".claude/CLAUDE.md and .claude/skills are the bot's own: listed in repo_sync_paths, rebased and pushed", () => {
+    const { b, person, remote } = synced({ repo_sync_paths: ["records/work", ".claude/CLAUDE.md", ".claude/skills"] });
+    commitFile(b.root, ".claude/CLAUDE.md", "# the bot\n", "a better CLAUDE.md");
+    commitFile(b.root, ".claude/skills/x/SKILL.md", "a better skill\n", "a better skill");
+    push(person, "notes.md", "x\n");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("records pushed");
+    expect(originHead(remote)).toBe(head(b.root));
+  });
+
   test("pull is unchanged: a diverged checkout is an item and nothing is pushed", () => {
     const { b, person, remote } = synced({ repo_sync: "pull" });
     const mine = record(b, "a");
@@ -239,6 +282,14 @@ describe("the allowlist", () => {
     expect(paths.code).toBe(1);
     expect(paths.out).toContain("repo_sync_paths[0]");
     expect(paths.out).toContain("repo_sync_paths[1]");
+    // the bot's own corners of .claude/ are fine; a path a person merges is not
+    writeFileSync(join(b.root, "opsbot.json"), JSON.stringify({ ...raw, repo_sync_paths: [".claude/CLAUDE.md", ".claude/skills"] }));
+    expect(cli(b, ["settings", "validate"]).code).toBe(0);
+    writeFileSync(join(b.root, "opsbot.json"), JSON.stringify({ ...raw, repo_sync_paths: [".claude", "bin", ".github/workflows", ".claude/settings.json", ".claude/settings.local.json"] }));
+    const guarded = cli(b, ["settings", "validate"]);
+    expect(guarded.code).toBe(1);
+    for (let i = 0; i < 5; i++) expect(guarded.out).toContain(`repo_sync_paths[${i}]`);
+    expect(guarded.out).toContain("which a person merges");
   });
 });
 
@@ -419,6 +470,17 @@ describe("repo_sync: push", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("records pushed");
     expect(originHead(remote)).toBe(mine);
+  });
+
+  test("ahead with a commit changing a settings file: held, one item, nothing pushed", () => {
+    const { b, remote } = synced({ repo_sync: "push" });
+    const before = originHead(remote);
+    const mine = commitFile(b.root, ".claude/settings.local.json", "{}\n", "a wider allow");
+    const r = cli(b, ["cycle", "begin"], { now: T });
+    expect(r.code).toBe(10);
+    expect(r.out).toContain(`repo-sync:guarded:${mine}`);
+    expect(r.out).toContain("records not pushed:");
+    expect(originHead(remote)).toBe(before);
   });
 
   test("behind: never fast-forwarded, nothing said", () => {

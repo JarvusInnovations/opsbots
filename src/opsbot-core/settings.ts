@@ -328,7 +328,7 @@ export function validateSettings(raw: unknown): string[] {
   }
   if (raw.repo_sync_paths !== undefined) {
     if (!Array.isArray(raw.repo_sync_paths)) problems.push("repo_sync_paths must be a list of repo-relative path prefixes");
-    else raw.repo_sync_paths.forEach((p, i) => problems.push(...repoDirProblems(p, `repo_sync_paths[${i}]`)));
+    else raw.repo_sync_paths.forEach((p, i) => problems.push(...syncPathProblems(p, `repo_sync_paths[${i}]`)));
   }
 
   const loop = obj(raw, "loop", "", false);
@@ -553,6 +553,29 @@ function repoDirProblems(v: unknown, key: string): string[] {
   if (segs.includes("..")) return [`${key} ${q} must not contain a .. segment: it stays inside the repo`];
   if (segs.length === 0) return [`${key} ${q} names the repo itself, not a directory in it`];
   if ([".git", ".claude", ".scratch"].includes(segs[0]!)) return [`${key} ${q} is under ${segs[0]}/, which is never committed`];
+  return [];
+}
+
+/**
+ * A `repo_sync_paths` entry: a repo-relative prefix the bot's direct commits may change. Refuses
+ * what `repoDirProblems` refuses, except that `.claude/` is allowed (`.claude/CLAUDE.md` and
+ * `.claude/skills` are the bot's own); and refuses a prefix that is or holds a path a person
+ * merges: `bin/`, `.github/`, `.claude/settings.json`, `.claude/settings.local.json` (all of
+ * `.claude` holds them).
+ */
+function syncPathProblems(v: unknown, key: string): string[] {
+  if (typeof v !== "string" || !v.trim()) return [`${key} must be a non-empty repo-relative path`];
+  const segs = v.split(/[\\/]+/).filter((x) => x !== "" && x !== ".");
+  const q = JSON.stringify(v);
+  if (segs[0] !== ".claude" || segs.includes("..")) {
+    const p = repoDirProblems(v, key);
+    if (p.length) return p;
+  }
+  if (segs[0] === "bin" || segs[0] === ".github") return [`${key} ${q} is under ${segs[0]}/, which a person merges: the sync never pushes it`];
+  if (segs[0] !== ".claude") return [];
+  const rest = segs.slice(1).join("/");
+  if (rest === "") return [`${key} ${q} holds .claude/settings.json and .claude/settings.local.json, which a person merges: name .claude/CLAUDE.md or .claude/skills instead`];
+  if (rest === "settings.json" || rest === "settings.local.json") return [`${key} ${q} is a settings file, which a person merges: the sync never pushes it`];
   return [];
 }
 

@@ -141,13 +141,49 @@ export function commitOnly(root: string, files: string[], subject: string): stri
 }
 
 /**
+ * The three places a person merges (specs/permissions.md): anything under `bin/` or `.github/`,
+ * and the two settings files, `.claude/settings.json` and `.claude/settings.local.json`, at the
+ * root or in any directory. The rest of `.claude/` (CLAUDE.md, skills) is the bot's own.
+ */
+export const GUARDED_PATHS = "bin/, .github/, .claude/settings.json and .claude/settings.local.json";
+export function isGuardedPath(p: string): boolean {
+  return p.startsWith("bin/") || p.startsWith(".github/") || /(^|\/)\.claude\/settings(\.local)?\.json$/.test(p);
+}
+
+/**
+ * The first of the checkout's own commits (on HEAD and not on its branch's remote-tracking ref;
+ * with none, on no `origin` ref) that changes a guarded path, as it was added or as it was before
+ * (renames are read as a delete and an add); null when none does.
+ */
+export function guardedCommit(root: string): { commit: string; subject: string; path: string } | null {
+  const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
+  const tracking = b && git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${b}`]).code === 0 ? `refs/remotes/origin/${b}` : null;
+  const range = tracking ? [`${tracking}..HEAD`] : ["HEAD", "--not", "--remotes=origin"];
+  const commits = git(root, ["rev-list", "--reverse", ...range]).stdout.split("\n").filter(Boolean);
+  for (const c of commits) {
+    const files = git(root, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", c]).stdout.split("\0").filter(Boolean);
+    const path = files.find(isGuardedPath);
+    if (path !== undefined) return { commit: c, subject: git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80), path };
+  }
+  return null;
+}
+
+/** Why the checkout's own commits are held back from origin, as the closing line says it. */
+export function guardedReason(g: { commit: string; subject: string; path: string }): string {
+  return `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
+}
+
+/**
  * Push the branch to origin, so what the cycle commits is where its links
- * point. Null when pushed; otherwise why not. Never forces, never pulls.
+ * point. Null when pushed; otherwise why not. Never forces, never pulls. Never
+ * pushes a commit of the checkout's own that changes a guarded path.
  */
 export function pushCommits(root: string): string | null {
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (b.code !== 0) return "not on a branch";
   if (git(root, ["remote", "get-url", "origin"]).code !== 0) return "no remote named origin";
+  const g = guardedCommit(root);
+  if (g) return guardedReason(g);
   const r = run("git", ["-C", root, "push", "-q", "origin", `HEAD:refs/heads/${b.stdout.trim()}`], {
     timeoutMs: 60_000,
   });

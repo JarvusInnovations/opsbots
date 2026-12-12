@@ -1,0 +1,105 @@
+# Troubleshooting
+
+Failures seen in running bots, what you see, and the command that fixes it. Run every command
+as the bot's user, from its checkout. `$core` stands for
+`.agents/skills/opsbot-core/scripts/opsbot-core`; a skill's command is
+`.agents/skills/<skill>/scripts/<skill>`.
+
+Start with the status commands. Each prints one row per piece and the fix beside every row
+that is not `ok`:
+
+```bash
+$core                                                  # last cycle, lock, next wake, failed inputs
+$core infra status                                     # the systemd units
+$core hook status                                      # the session's hooks
+.agents/skills/opsbot-host/scripts/opsbot-host status  # the bot's Linux user
+.agents/skills/opsbot-slack/scripts/opsbot-slack status
+```
+
+## The loop
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| `cycle begin` exits 20: `no heartbeat scripts are installed, so no stream can be read` | The bot has no input yet | Install a channel (`opsbot-slack install`) or add a script to `opsbot.d/heartbeat.d/` |
+| `cycle begin` exits 30: `wait · <who> · next <s>` | Another cycle, a rebase or merge, or `index.lock` holds the checkout | Wait. If it persists: `$core lock status`; finish or abort the git operation; `$core lock release --abandon` once the holder is gone |
+| `cycle begin` exits 2, naming `log migrate` | A bot from before v0.17.0 still keeps its log in files | `$core log migrate --dry-run`, then follow the core's SKILL.md, *Moving a bot to the log branch*. A bot more than one release behind updates to the release it names first |
+| No cycle for an hour; the watchdog DMs you | The session ended, waits on a prompt, hit a usage limit, or herdr restarted | In its herdr pane: `$core start --continue`. `$core nudge --dry-run` says why the nudge did not wake it |
+| `nudge` says `outcome: cannot` or `agent_not_found` | herdr is not running, or no agent has the name `runtime.agent` and none runs in the checkout | Start the session in herdr, in the checkout; `herdr agent rename <id> mybot` |
+| The listener's journal says `nudged after <n>s` for most messages | The session is not arming its own watch at the end of each cycle | Restart with `$core start --continue`; check that `loop.schedule` and the `wake` field in `cycle end` output agree |
+| A cycle prints a `session` line | The session was not started by `start`: a model, window or hook differs | `$core start --continue` in the bot's pane |
+| Every tool is refused: `Reground first: Read …/reground.md whole` | The read gate after a start or compaction | Normal. The bot reads the file whole, with no offset or limit, and the gate opens |
+| A `hook-times` item, or cycles that stall in `cycle.d/begin/` | One begin script is slow or hangs | `$core cycle begin --skip-hook <name>` while you fix it; `$core hooks list` shows every script |
+| `log push refused: the remote's opsbot/log is at …; another host may be running this bot` | Two checkouts are writing the same bot's log | Stop one: its session and `$core infra uninstall`. Mark a read-only clone with `git config opsbot.writer false` |
+| `start` exits 2 on a person's clone | That checkout has `opsbot.writer` set to `false` | Run the bot from its own checkout |
+| `infra status` says units `need infra install`, or are stale | `opsbot.json` or `monitor.d/` changed since the units were rendered | `$core infra install` |
+
+## Settings
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| `settings validate`: `opsbot.json at HEAD does not exist` | The file is not committed | Commit it; the bot runs the committed file |
+| `record.recall[0] (work) cannot run: … Sheet 'work' isn't in the committed tree` | The sheet config is in the working tree only | Commit `.gitsheets/<sheet>.toml`, then validate again |
+| Refused: no `gitsheets-axi` 2.15.0 or later | The log branch needs it | Run the bootstrap again (it upgrades an older one), or `npm install -g gitsheets-axi` |
+| Refused: `idleCompaction` or `autoMemoryEnabled` in `.claude/settings.json` | The kit sets both itself | Remove those keys from `.claude/settings.json`; use `memory` in `opsbot.json` |
+| `git status` shows staged changes under a sheet's folder that you did not make | `gitsheets-axi` commits records without touching the index, so the index still holds the old content | Leave them. With `repo_sync` `pull` or `sync` the next full cycle puts those paths back to `HEAD`. Never commit them with `git add -A` |
+| A `repo-sync` item: the checkout cannot fast-forward | Uncommitted changes, a person's unpushed commit, or a diverged branch | Commit or discard the change, or push the person's commit; the item names both commits |
+| `records not pushed: origin/<branch> has commits this checkout does not` | `repo_sync: push` and someone pushed to the bot's branch | Pull in the bot's checkout (`git pull --ff-only`); the next cycle pushes |
+
+## Slack
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| Degraded: `no Slack events file at …; is the listener running?` | The listener has not started | `$core infra install`; `journalctl --user -u opsbot-<bot>-monitor-10-slack-listener` |
+| `opsbot-slack status`: `app-token missing` | No app-level token file | `install -d -m 700 ~/.config/<bot> && (umask 077; cat > ~/.config/<bot>/slack-app-token)`, paste the `xapp-` token, Ctrl-D |
+| The listener will not start: the token file is readable by others | It must be mode 600 | `chmod 600 ~/.config/<bot>/slack-app-token` |
+| `slack-axi: signed in, but not in bot mode` | slack-axi holds a user token | `slack-axi auth login --token xoxb-...` with the Bot User OAuth Token |
+| `identity differs: posts as <someone>, not bot_user` | slack-axi on this Linux user holds a person's login | Sign the bot's own token in, or set `streams.slack.config_dir` to a store of the bot's own and sign in there: `SLACK_AXI_CONFIG_DIR=<dir> slack-axi auth login --token xoxb-...` |
+| `opsbot-slack post` exits 5 | The same check, at post time | As above. Never post another way |
+| No 👀 on an @mention | The `app_mentions:read` scope or the `app_mention` event is missing, or the bot is not in the channel | Check the listener's journal for `app_mention` lines; update the manifest, reinstall the app; `/invite @<bot>` |
+| A message in a channel thread is not heard | Nobody tagged the bot in that thread | @mention the bot in the thread once; it then hears the whole thread for 90 days. For a whole channel, add it to `watch` |
+| `opsbot-slack post` exits 6 (`peer_guard`) | Six bot-to-bot turns with no person, or 20 posts to bots in an hour | A person posts in the thread; tune `peer_turns`, `peer_posts_per_hour` |
+| `opsbot-slack post` exits 7 | A mention would notify nobody | Write `<@U…>` in a sentence, not in a list item, heading, table or link |
+| `opsbot-slack post` exits 3 or 4 | The screen blocked the draft (3), or failed (4) | 3: rewrite without the passage, or ask the operator. 4: check the `screen-key` row in `status` |
+| `status` says a script `differs from the template` | The kit was updated, or the copy was edited | Keep any change you meant, then `opsbot-slack install --force` |
+
+## Google
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| A `sign-in` problem, or `15-gmail-push` fails with it | The listener's grant expired or was revoked | `opsbot-google login --source <sources> --client <client.json>`; sign in for every source you use at once |
+| A `watch` problem | The topic, or Gmail's right to publish to it | Check the publisher grant (`templates/infra/README.md` in the skill) |
+| A `pull` problem | The subscription, or the bot's right to pull from it | Check the subscriber grant |
+| A Meet transcript never arrives | Google sends the event only for meetings the bot's account organized | Make the bot's account the organizer; then `opsbot-google status --source meet` |
+| A `chat space` row says `polled` | Google refused that space's subscription | Nothing to fix. It is checked every 20 seconds instead |
+| No Chat reaction lands | The grant lacks the reaction permission, or the wake entry does not name the bot's reader | `opsbot-google status --source chat`; sign in again with the row's command |
+| `10-gmail-inbox` fails | gws-axi is not signed in, or hit a quota | `gws-axi auth` for that account |
+| A `resync` line | Google dropped the cursor | The inbox reader reads back further once; nothing else to do |
+| A `write` problem | The disk is full | Free disk space ([operations.md](operations.md#when-the-disk-fills)) |
+
+## GitHub
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| Input degraded: `not found` | The bot's account cannot see that repo | Give the bot's GitHub account read access, or remove the repo from `streams.github.repos` |
+| Input degraded: `more than 10 pages` | The window is too large, usually the first check after a long outage | Narrow the scope in `streams.github` (`repos`, `org`, `involves`); see the skill's SKILL.md, *When something is wrong* |
+| Comments arrive only at full checks | The watcher is down, or its wake file is missing from `wake.files` | `opsbot-github status` names which; `$core infra install` |
+| `bin/merge-pr` refuses | The pull request touches a guarded path, its checks are not green, or its head moved | A person merges it, or the bot fixes the cause. `--dry-run` prints every check |
+
+## WhatsApp
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| Post refused `NOT_CONNECTED` | The phone link is down | `whatsapp-axi doctor --account <account>` |
+| The linked device was logged out | The bot's phone was offline for about two weeks | Relink: `whatsapp-axi auth link --phone <number> --account <account>`; keep the phone online |
+| `FIRST_CONTACT` | The bot never starts a chat with someone new | The person writes to the bot first |
+| `mark failed: <reason>` in the waker's journal | The blue ticks could not be sent | The waker retries three times; nothing to do unless it repeats |
+
+## The host
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| The bot's browser call fails to attach | The browser bridge lost its target | `opsbot-host browser session restart`, then retry once |
+| A site's sign-in is gone | The profile's session expired | A person signs in again over VNC; the bot never types credentials |
+| `docker` rows say the group is in place but not in this session | Group membership is read at login | `sudo systemctl restart user@<uid>.service`, or reboot |
+| `desktop install` refuses | The host has no Tailscale address | Join the host to the tailnet; until then the browser runs headless |
+| The root disk is full | Worktrees and scratch on `/` | [operations.md](operations.md#when-the-disk-fills) |

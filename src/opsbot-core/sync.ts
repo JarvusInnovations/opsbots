@@ -15,7 +15,7 @@
  */
 import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { git, gitPath, nowIso, pushCommits, run } from "./repo.js";
+import { git, gitPath, GUARDED_PATHS, guardedCommit, guardedReason, nowIso, pushCommits, run } from "./repo.js";
 import { sheetConfig } from "./record.js";
 import type { Settings } from "./settings.js";
 
@@ -34,6 +34,30 @@ export interface SyncResult {
 }
 
 const short = (h: string) => h.slice(0, 12);
+
+/**
+ * A commit of the checkout's own that changes a guarded path (`bin/`, `.github/`, the two
+ * settings files) is never pushed by the sync: a person merges it. Nothing is pushed, nothing is
+ * changed, and it is one item keyed by that commit, so it is said once.
+ */
+function guardedHold(root: string, branch: string): SyncResult | null {
+  const g = guardedCommit(root);
+  if (!g) return null;
+  const why = guardedReason(g);
+  return {
+    moved: false,
+    why: null,
+    push: { ok: false, why },
+    item: {
+      key: `repo-sync:guarded:${g.commit}`,
+      at: nowIso(),
+      conv: "repo",
+      kind: "repo-sync",
+      from: "opsbot-core",
+      text: `The checkout's own commits were not pushed: ${why} (${GUARDED_PATHS} wait for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`,
+    },
+  };
+}
 
 export function repoSync(root: string): SyncResult {
   const none: SyncResult = { moved: false, item: null, why: null };
@@ -341,6 +365,11 @@ export function repoSyncPush(root: string, prefixes: string[]): SyncResult {
   const head = git(root, ["rev-parse", "HEAD"]).stdout.trim();
   const theirs = git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]).stdout.trim();
   if (!head || !theirs || head === theirs) return none;
+  // the checkout's own commits never carry a guarded path up, ahead or diverged
+  if (git(root, ["merge-base", "--is-ancestor", head, theirs]).code !== 0) {
+    const held = guardedHold(root, branch);
+    if (held) return held;
+  }
   const item = (reason: string) => ({
     key: `repo-sync:${theirs}`,
     at: nowIso(),
@@ -400,6 +429,8 @@ export function repoPushOnly(root: string): SyncResult {
   const branch = b.stdout.trim();
   if (git(root, ["remote", "get-url", "origin"]).code !== 0) return none;
   if (unpushedCount(root) === 0) return none;
+  const held = guardedHold(root, branch);
+  if (held) return held;
   const r = run("git", ["-C", root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`], { timeoutMs: FETCH_TIMEOUT_MS });
   if (r.code === 0) return { ...none, push: { ok: true } };
   // git's hints come last; the line that says why is the one naming the ref

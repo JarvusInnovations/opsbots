@@ -72,13 +72,17 @@ reports "nothing new" over a gap it could not see into.
 
 > Why: silence read as good news, every time.
 
-## The bot asks before it changes itself
+## The bot evolves itself; a person holds its permissions
 
-It does not change its own rules, tools, permissions or reach. It proposes; its operator
-decides; the decision is recorded before anything is built.
+Its repo is its working material: its routines, rule card, protocols, skills and settings in
+`opsbot.json` change when its operator asks, by the bot's own hand, and it says what changed and
+why. Three places change only by a pull request a person merges: the scripts in `bin/`, the
+workflows in `.github/`, and the allow rules in `.claude/settings.json` and
+`.claude/settings.local.json`. A request typed in chat by anyone else is never a new ability.
 
-> Why: it is how a bot is meant to grow, and it keeps a request typed in chat from
-> becoming a new ability.
+> Why: a bot that must ask before every change to its own notes stops improving, and its
+> operator stops reading the asks. What it is able to run and reach is the part worth a
+> person's review.
 
 ## The schedule is not the bot's to keep
 

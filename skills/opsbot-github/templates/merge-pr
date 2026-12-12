@@ -56,7 +56,7 @@ SELF_REPO=example-org/example-bot
 BOT_LOGIN=example-bot-account
 REPOS=(example-org/example-bot)
 TAGS=()
-GUARD=('.github/*' '.claude/settings*' '*/.claude/settings*')
+GUARD=('.github/*' '.claude/settings.json' '.claude/settings.local.json' '*/.claude/settings.json' '*/.claude/settings.local.json')
 GUARD_SELF=('bin/*')
 RECORD=()
 # --- end scope
