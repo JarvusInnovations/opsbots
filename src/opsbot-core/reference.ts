@@ -34,7 +34,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       {
         usage: "cycle end --records N [--degraded] [--summary TEXT]",
         summary:
-          "Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (with `repo_sync: sync` or `push`, the checkout's own unpushed commits are synced or pushed as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle.",
+          "Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (first putting back the record paths gitsheets-axi left behind in the index, whatever `repo_sync` is) (with `repo_sync: sync` or `push`, the checkout's own unpushed commits are synced or pushed as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle.",
       },
       {
         usage: "check --peek",
@@ -60,7 +60,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       {
         usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
         summary:
-          "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. A bot's `bin/start` shim calls this.",
+          "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this.",
       },
       {
         usage: "cold-start [--write]",
@@ -96,7 +96,12 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       {
         usage: "record status",
         summary:
-          "Each sheet in `.gitsheets/` with the recalls that name it (`record.recall` in `opsbot.json`) and its open-row count by each recall's filter (`today` resolved in `timezone`); a sheet no recall names is flagged, and a recall that cannot run (a missing sheet, a failing query) says why. Runs `gitsheets-axi query` (or `OPSBOT_GITSHEETS_AXI`) and writes nothing.",
+          "Each sheet in `.gitsheets/` with the recalls that name it (`record.recall` in `opsbot.json`) and its open-row count by each recall's filter (`today` resolved in `timezone`); a sheet no recall names is flagged, and a recall that cannot run (a missing sheet, a failing query) says why. A `stale` line counts the record paths `git status` shows as staged changes that would undo their own commit (gitsheets-axi commits without updating the checkout) and names what puts them back. Runs `gitsheets-axi query` (or `OPSBOT_GITSHEETS_AXI`) and writes nothing.",
+      },
+      {
+        usage: "record refresh",
+        summary:
+          "Put back to `HEAD`, in the index and the working tree, the record paths gitsheets-axi left behind (each holds what an earlier commit holds, so nothing is lost), and print them; anything else, a person's edit included, is left alone. `cycle end` does the same every cycle.",
       },
     ],
   },
@@ -182,7 +187,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       },
       {
         usage: "infra install|uninstall|status [--dry-run]",
-        summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, and an `escalate` warning when `opsbot.d/escalate.d/` holds no script.",
+        summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it.",
       },
     ],
   },
