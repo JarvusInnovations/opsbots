@@ -37,6 +37,7 @@ Outside the repo, on the bot's user:
 | `discord-watch.jsonl`, beside the events file | written only when `watch` is set: one line per message in a watched channel; never in `wake.files`; lines recorded more than 14 days ago are dropped |
 | `discord-tagged-threads.jsonl`, beside the events file | the threads a person tagged the bot into: one `{conv, thread, id, by, recorded_at}` line each; written and read by the listener only; lines whose tag is more than 90 days old are dropped on each append |
 | `discord-own-threads.jsonl`, beside the events file | the bot's own top-level posts in guild channels and the threads it created, remembered as thread roots: one `{conv, thread, recorded_at}` line each; same 90-day bound |
+| `discord-listener.json`, beside the events file | the listener's last state, `{state: "connected" \| "parked", reason?, at}`, written on each change; `status` shows a parked listener and why |
 | `discord-channels.json`, beside the events file | the cache of channel lookups (`{<id>: {type, guild_id, parent_id, recipient, at}}`) and of the posting identity (`{identity: {token, user, at}}`, `token` the first 16 hex characters of the token's SHA-256); never in `wake.files` |
 
 In the repo: `posts/discord` on the log branch (the post command's decision log, written with
@@ -283,9 +284,10 @@ closed at the end of one message and opened again, with its language, at the sta
 The messages go out in order; files go with the first. A Discord reply's `message_reference` is
 on the first only. The output lists every message id.
 
-**Mentions.** The post carries `allowed_mentions` built from the draft, never `parse`: the
-users it names as `<@id>` (and none else), and the roles `allow_mentions.roles` lets it name;
-`everyone` only when `allow_mentions.everyone` is true; `replied_user: false`. Before that the
+**Mentions.** The post carries `allowed_mentions` built from the draft, never `parse` for users
+or roles: the users it names as `<@id>` (and none else), the roles `allow_mentions.roles` lets
+it name, `parse: ["everyone"]` only when `allow_mentions.everyone` is true and the draft says
+`@everyone` or `@here`, and `replied_user: false`. Before that the
 command refuses (exit 7, nothing sent, no Discord call):
 
 - `@everyone` or `@here` in the draft, unless `allow_mentions.everyone`;
@@ -361,8 +363,8 @@ output says which ids went out) · 2 bad usage, a bad setting, or a channel outs
   never picks a destination.
 - A fatal gateway close parks the listener instead of exiting. Why: the unit restarts every 30
   seconds, and Discord resets a bot's token after 1000 identifies in a day.
-- Mentions are allowed by the draft's own ids, never by `parse`. Why: the text a model writes
-  must not be able to ping a server.
+- Mentions are allowed by the draft's own ids, never by `parse` for users or roles. Why: the
+  text a model writes must not be able to ping a server.
 - No override flag on any refusal.
 
 ## Principles
