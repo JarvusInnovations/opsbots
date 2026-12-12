@@ -9,6 +9,7 @@ specs:
   - specs/skills/opsbot-github.md
   - specs/skills/opsbot-google.md
   - specs/skills/opsbot-whatsapp.md
+  - specs/skills/opsbot-discord.md
 ---
 
 # Plan: first-run fixes for printed paths, the units' PATH, jq and a bot with no escalation
@@ -41,7 +42,8 @@ install by the bootstrap, which never needs root.
 - `specs/skills/opsbot-core.md`: the `infra` row (login `PATH`, `path-differs`, the
   `escalate` field); the resolved-paths rule.
 - `specs/skills/opsbot-host.md`: the `jq` row, the bootstrap's root row, the paths rule.
-- The four channel specs: one rule each on printed paths.
+- The five channel specs (Discord's added once it landed on `develop`): one rule each on printed
+  paths.
 
 ## Approach
 
@@ -58,7 +60,8 @@ install by the bootstrap, which never needs root.
 4. Channel scripts: each computes `SELF_CMD` and `CORE_CMD` from its own location (home as
    `~`) and uses them in usage, `install`'s next steps and every `status` fix. The node
    libraries (`slack-post.mjs`, `whatsapp-post.mjs`, `google-push.mjs`, `gmail-read.mjs`,
-   `github-lib.mjs`) do the same from `import.meta.url`.
+   `github-lib.mjs`) do the same from `import.meta.url`; so does the Discord bundle
+   (`src/opsbot-discord/paths.ts`).
 5. Host: a `tool jq` row; bootstrap probes `jq` and prints a `root` row and the command.
 6. READMEs: the skill READMEs name commands by `.agents/skills/<skill>/scripts/<skill>`.
 7. A test runs each skill's `install --dry-run`, `status` and usage, and the core's and the
