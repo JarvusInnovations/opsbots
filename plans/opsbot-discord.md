@@ -42,27 +42,27 @@ Discord run: nobody has created an application for it.
 
 ## Validation
 
-- [ ] `streams.discord` validation: every rule in the spec's Settings, through both `opsbot-core
+- [x] `streams.discord` validation: every rule in the spec's Settings, through both `opsbot-core
       settings validate` and `opsbot-discord status`.
-- [ ] Listener against the fake gateway: DM heard; mention heard and tags its thread; every
+- [x] Listener against the fake gateway: DM heard; mention heard and tags its thread; every
       later message in a tagged thread heard, from a person, a peer, another bot, with the
       right marks; a thread started from a mention's message is heard; own top-level post and
       own threads are roots; untagged channel chatter dropped; another guild dropped; other
       bots dropped outside tagged threads; peer rules; watch lines and the watch wake; receipt
       and ack reactions (ack only after the key is seen); `from_operator: false` under
       `listen_to: "operators"`; DMs dropped under it.
-- [ ] Gateway: heartbeat with the last sequence; resume after a reconnect request and after a
+- [x] Gateway: heartbeat with the last sequence; resume after a reconnect request and after a
       resumable close; re-identify after invalid session false; park on 4014 without
       re-identifying; a READY that is not the bot parks.
-- [ ] Reader: item shape, `reply`, permalink, notes and `gate_word_void`, watch items, seen
+- [x] Reader: item shape, `reply`, permalink, notes and `gate_word_void`, watch items, seen
       watch keys skipped, exit 1 with no events file; the core's check drops seen keys and
       marks the gate word as not counting.
-- [ ] Post: refusals (bad usage, `@everyone`, a role, a typed `@name`, outside `guild_ids`,
+- [x] Post: refusals (bad usage, `@everyone`, a role, a typed `@name`, outside `guild_ids`,
       identity, loop guard turns and hourly), screen pass/block/error, splitting at 2,000 on
       paragraphs and inside code fences, tables to code blocks, a reply that starts a thread,
       files as multipart, 429 retry, the decision log, the token never in any output.
-- [ ] Install and status rows; the token never printed.
-- [ ] Full suite passes; `tsc --noEmit` clean; `bun run check` clean.
+- [x] Install and status rows; the token never printed.
+- [x] Full suite passes; `tsc --noEmit` clean; `bun run check` clean.
 
 ## Risks / unknowns
 
@@ -70,3 +70,23 @@ Discord run: nobody has created an application for it.
   against fakes; the first live install will find what the documents did not say.
 - **Message Content intent** must be switched on by hand; without it a tagged thread is heard
   with empty text. The listener and `status` say so.
+
+## Notes
+
+- 2026-12-12: built from Discord's public developer documentation (gateway, opcodes and close
+  codes, rate limits, message, channel, user, OAuth2, permissions, application flags) and tested
+  against a stand-in REST API and Gateway in `tests/discord-helpers.ts`. Never run against a live
+  server: no Discord application exists for it. The guide's *Tested state* lists what the first
+  live run must confirm; record what it finds here.
+- The fake core in `opsbot-core/testing` takes `--json-out PATH` as two arguments, not
+  `--json-out=PATH`; the post log reader uses the two-argument form, which the real core takes too.
+- A test HOME breaks a version manager's `node` shim, so the tests put the real node first on PATH.
+- Discord's writing rules stay in the skill's SKILL.md, not in `specs/writing.md` and the
+  cold-start pack, so bots without Discord do not carry them.
+
+## Follow-ups
+
+- The first install against a live server (the PR's *Try it* steps).
+- Parity gaps left for later, each needing a privileged intent or a use case first: the
+  intercept, `files.save`, `sender_lookup`, joins, `report_dropped`, typed-name resolution, and
+  a `thread` summary on items.
