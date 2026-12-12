@@ -2,7 +2,7 @@ import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit } from "../../opsbot-core/args.js";
 import { TREEHOUSE_VERSION } from "../../opsbot-core/treehouse.js";
 import { loadHost } from "../host.js";
-import { cliInvocation } from "../invocation.js";
+import { cliInvocation, siblingInvocation } from "../invocation.js";
 import { hostRoot, installSteps } from "../worktrees.js";
 
 const USAGE = "worktrees install [--dry-run]";
@@ -25,7 +25,7 @@ export function worktreesCommand(args: string[]): Record<string, unknown> {
     ...(rootOnly.length ? { root_only: rootOnly } : {}),
     help: [
       ...(rootOnly.length ? ["Ask a person with sudo to run the root_only command, then run this again"] : []),
-      `Restart the bot's session with \`opsbot-core start --continue\` so it carries TREEHOUSE_ROOT and the worktree hooks`,
+      `Restart the bot's session with \`${siblingInvocation("opsbot-core")} start --continue\` so it carries TREEHOUSE_ROOT and the worktree hooks`,
       `${cliInvocation()} status`,
     ],
   };

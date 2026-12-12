@@ -13,7 +13,7 @@ import { cliInvocation } from "../invocation.js";
 import { findRoot, git, nowIso, requireRoot } from "../repo.js";
 import { trySettings } from "../settings.js";
 import {
-  baseRef, blockerLines, blockers, dropLease, hasIfClean, inPool, inside, INSTALL_HINT, lastSaid, mainCheckout, missingTreehouse, poolStatus, readLeases,
+  baseRef, blockerLines, blockers, dropLease, hasIfClean, inPool, inside, installHint, lastSaid, mainCheckout, missingTreehouse, poolStatus, readLeases,
   recordLease, rootFrom, rootSetting, th, type RootInfo, type Slot,
 } from "../treehouse.js";
 import { defaultRef } from "../worktrees.js";
@@ -83,7 +83,7 @@ function getCommand(args: string[]): Record<string, unknown> {
   const got = lease(ctx, repo, holder, { branch, base: str("base"), noFetch: flags["no-fetch"] === true });
   if ("error" in got) {
     setExit(1);
-    return { error: got.error, help: got.missing ? [INSTALL_HINT] : [`${cli} worktrees`] };
+    return { error: got.error, help: got.missing ? [installHint()] : [`${cli} worktrees`] };
   }
   recordLease(ctx.checkout!, { path: got.path, lease_id: got.lease_id, holder: got.holder, label, repo, branch: branch ?? null, base: got.base, at: nowIso() });
   return {
@@ -175,7 +175,7 @@ function returnCommand(args: string[]): Record<string, unknown> {
     setExit(1);
     const help = f.stray
       ? [`A worktree outside the pool is a stray: ${cli} worktrees lists it, and --prune removes it when it is safe`]
-      : f.missing ? [INSTALL_HINT] : [`${cli} worktrees`];
+      : f.missing ? [installHint()] : [`${cli} worktrees`];
     return { error: f.error, help };
   }
   if (!f.slot.lease_id && f.slot.status !== "leased") {
@@ -274,7 +274,7 @@ async function createHookCommand(args: string[]): Promise<string> {
   const branch = `worktree-${slug}`;
   const exists = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).code === 0;
   const got = lease(ctx, repo, `${ctx.name}:agent:${slug}`, exists ? {} : { branch });
-  if ("error" in got) return fail(`${got.error}${got.missing ? `. ${INSTALL_HINT}` : ""}`);
+  if ("error" in got) return fail(`${got.error}${got.missing ? `. ${installHint()}` : ""}`);
   if (ctx.checkout) {
     recordLease(ctx.checkout, { path: got.path, lease_id: got.lease_id, holder: got.holder, label: `agent:${slug}`, repo, branch: exists ? null : branch, base: got.base, at: nowIso() });
   }

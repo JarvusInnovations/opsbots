@@ -45,6 +45,19 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { homedir as __kitHomedir } from "node:os";
+import { dirname as __kitDirname, resolve as __kitResolve } from "node:path";
+import { fileURLToPath as __kitFileURLToPath } from "node:url";
+
+// The kit's commands are not on PATH: a printed hint names one by its real path, found from this
+// file's own place in the skills directory, with the home directory shown as ~.
+const kitCmd = (tool) => {
+  const p = __kitResolve(__kitDirname(__kitFileURLToPath(import.meta.url)), "..", "..", tool, "scripts", tool);
+  const h = __kitHomedir();
+  return h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
+};
+const CORE_CMD = kitCmd("opsbot-core");
+const GOOGLE_CMD = kitCmd("opsbot-google");
 
 // ------------------------------------------------------------------ endpoints and scopes
 
@@ -271,7 +284,7 @@ const sourceArg = (list) => {
 function loginFix(source, cfg) {
   const file = settingsFor(source, cfg).tokenFile;
   const with_ = SOURCES.filter((x) => x === source || (() => { const o = settingsFor(x, cfg); return o.present && o.enabled && o.tokenFile === file; })());
-  return `opsbot-google login --source ${sourceArg(with_)} --client <client.json>`;
+  return `${GOOGLE_CMD} login --source ${sourceArg(with_)} --client <client.json>`;
 }
 
 // ------------------------------------------------------------------ private files
@@ -1500,11 +1513,11 @@ export function gmailHealth(cfg, env = process.env, now = Date.now()) {
   const why = [];
   if (s.missing.length) why.push(`streams.gmail_push is missing ${s.missing.join(", ")}`);
   const st = readState(s.stateFile);
-  if (!st) return [...why, `no state at ${s.stateFile}: the Gmail listener has not run (opsbot-core infra install; journalctl --user -u opsbot-${s.name}-monitor-30-gmail-push)`];
+  if (!st) return [...why, `no state at ${s.stateFile}: the Gmail listener has not run (${CORE_CMD} infra install; journalctl --user -u opsbot-${s.name}-monitor-30-gmail-push)`];
   for (const [kind, p] of Object.entries(st.problems || {})) if (p && p.raised) why.push(`the ${kind} problem stands since ${p.since}: ${p.detail || "no detail"}${kind === "sign-in" ? ` (${loginFix("gmail", cfg)})` : ""}`);
   const exp = st.watch && Date.parse(st.watch.expiration);
-  if (!st.watch) why.push("no Gmail watch on record (opsbot-google ensure)");
-  else if (!Number.isFinite(exp) || exp <= now) why.push(`the Gmail watch lapsed at ${st.watch.expiration || "an unknown time"} (opsbot-google ensure)`);
+  if (!st.watch) why.push(`no Gmail watch on record (${GOOGLE_CMD} ensure)`);
+  else if (!Number.isFinite(exp) || exp <= now) why.push(`the Gmail watch lapsed at ${st.watch.expiration || "an unknown time"} (${GOOGLE_CMD} ensure)`);
   const last = st.last_pull && Date.parse(st.last_pull);
   if (!last) why.push("no pull on record");
   else if (now - last > s.staleMs) why.push(`no pull since ${st.last_pull}, more than ${s.staleMs / 60000} min`);
@@ -1520,13 +1533,13 @@ export function meetHealth(cfg, now = Date.now()) {
   const why = [];
   if (s.missing.length) why.push(`streams.meet_push is missing ${s.missing.join(", ")}`);
   const st = readState(s.stateFile);
-  if (!st) return [...why, `no state at ${s.stateFile}: the Meet listener has not run (opsbot-core infra install; journalctl --user -u opsbot-${s.name}-monitor-35-meet-transcripts)`];
+  if (!st) return [...why, `no state at ${s.stateFile}: the Meet listener has not run (${CORE_CMD} infra install; journalctl --user -u opsbot-${s.name}-monitor-35-meet-transcripts)`];
   for (const [kind, p] of Object.entries(st.problems || {})) if (p && p.raised) why.push(`the ${kind} problem stands since ${p.since}: ${p.detail || "no detail"}${kind === "sign-in" ? ` (${loginFix("meet", cfg)})` : ""}`);
   const sub = st.subscription;
   const exp = sub && Date.parse(sub.expire_time);
-  if (!sub || !sub.name) why.push("no Meet transcript subscription on record (opsbot-google ensure --source meet)");
-  else if (sub.state && sub.state !== "ACTIVE") why.push(`the Meet transcript subscription is ${sub.state} (opsbot-google ensure --source meet)`);
-  else if (!Number.isFinite(exp) || exp <= now) why.push(`the Meet transcript subscription lapsed at ${sub.expire_time || "an unknown time"} (opsbot-google ensure --source meet)`);
+  if (!sub || !sub.name) why.push(`no Meet transcript subscription on record (${GOOGLE_CMD} ensure --source meet)`);
+  else if (sub.state && sub.state !== "ACTIVE") why.push(`the Meet transcript subscription is ${sub.state} (${GOOGLE_CMD} ensure --source meet)`);
+  else if (!Number.isFinite(exp) || exp <= now) why.push(`the Meet transcript subscription lapsed at ${sub.expire_time || "an unknown time"} (${GOOGLE_CMD} ensure --source meet)`);
   const last = st.last_pull && Date.parse(st.last_pull);
   if (!last) why.push("no pull on record");
   else if (now - last > s.staleMs) why.push(`no pull since ${st.last_pull}, more than ${s.staleMs / 60000} min`);
@@ -1546,10 +1559,10 @@ export function chatHealth(cfg, now = Date.now()) {
   if (s.missing.length) why.push(`streams.chat_push is missing ${s.missing.join(", ")}`);
   if (s.bad.length) why.push(`streams.chat_push: ${s.bad.join("; ")}`);
   const st = readState(s.stateFile);
-  if (!st) return [...why, `no state at ${s.stateFile}: the Chat listener has not run (opsbot-core infra install; journalctl --user -u opsbot-${s.name}-monitor-32-chat-push)`];
+  if (!st) return [...why, `no state at ${s.stateFile}: the Chat listener has not run (${CORE_CMD} infra install; journalctl --user -u opsbot-${s.name}-monitor-32-chat-push)`];
   for (const [kind, p] of Object.entries(st.problems || {})) if (p && p.raised) why.push(`the ${kind} problem stands since ${p.since}: ${p.detail || "no detail"}${kind === "sign-in" ? ` (${loginFix("chat", cfg)})` : ""}`);
   const spaces = Object.entries(st.spaces || {});
-  if (!spaces.length) why.push("no Chat space on record: the listener has listed none (opsbot-google ensure --source chat)");
+  if (!spaces.length) why.push(`no Chat space on record: the listener has listed none (${GOOGLE_CMD} ensure --source chat)`);
   const bad = [];
   const pollStale = Math.max(s.staleMs, 3 * s.pollMs);
   for (const [name, e] of spaces) {
@@ -1565,13 +1578,13 @@ export function chatHealth(cfg, now = Date.now()) {
     else if (sub.state && sub.state !== "ACTIVE") bad.push(`${name}: ${sub.state}`);
     else if (!(Date.parse(sub.expire_time) > now)) bad.push(`${name}: lapsed at ${sub.expire_time || "an unknown time"}`);
   }
-  if (bad.length) why.push(`${bad.length} of ${spaces.length} Chat space subscription(s) not healthy, so a message there wakes the bot only at its next check (opsbot-google status --source chat): ${bad.slice(0, 5).join("; ")}${bad.length > 5 ? "; …" : ""}`);
+  if (bad.length) why.push(`${bad.length} of ${spaces.length} Chat space subscription(s) not healthy, so a message there wakes the bot only at its next check (${GOOGLE_CMD} status --source chat): ${bad.slice(0, 5).join("; ")}${bad.length > 5 ? "; …" : ""}`);
   if (st.over) why.push(`${st.over} space(s) past max_spaces (${s.maxSpaces}) have no subscription`);
   if (s.newSpaceEvents) {
     const m = st.members;
-    if (!m) why.push("no new-space subscription on record: a first direct message waits for the next listing (opsbot-google ensure --source chat)");
+    if (!m) why.push(`no new-space subscription on record: a first direct message waits for the next listing (${GOOGLE_CMD} ensure --source chat)`);
     else if (m.error) why.push(`the new-space subscription could not be made, so a first direct message waits for the next listing: ${m.error}`);
-    else if ((m.state && m.state !== "ACTIVE") || !(Date.parse(m.expire_time) > now)) why.push(`the new-space subscription is ${m.state && m.state !== "ACTIVE" ? m.state : `lapsed at ${m.expire_time || "an unknown time"}`} (opsbot-google ensure --source chat)`);
+    else if ((m.state && m.state !== "ACTIVE") || !(Date.parse(m.expire_time) > now)) why.push(`the new-space subscription is ${m.state && m.state !== "ACTIVE" ? m.state : `lapsed at ${m.expire_time || "an unknown time"}`} (${GOOGLE_CMD} ensure --source chat)`);
   }
   const last = st.last_pull && Date.parse(st.last_pull);
   if (!last) why.push("no pull on record");
@@ -1650,8 +1663,8 @@ export async function meetItems(cfg, root, env = process.env) {
       items.push({
         key: l.key, at: l.recorded_at, conv, kind: "group", from: "google-meet",
         text: l.event === "expired"
-          ? "The Workspace Events subscription for Meet transcripts expired; the listener creates a new one (opsbot-google ensure --source meet does it now)."
-          : "The Workspace Events subscription for Meet transcripts was suspended; the listener reactivates it once its cause is fixed (opsbot-google status --source meet).",
+          ? `The Workspace Events subscription for Meet transcripts expired; the listener creates a new one (${GOOGLE_CMD} ensure --source meet does it now).`
+          : `The Workspace Events subscription for Meet transcripts was suspended; the listener reactivates it once its cause is fixed (${GOOGLE_CMD} status --source meet).`,
         event: l.event, ...(l.expire_time ? { expire_time: l.expire_time } : {}),
       });
       continue;
@@ -1821,7 +1834,7 @@ async function login(args) {
     try { writePrivate(f, JSON.stringify(token, null, 2) + "\n"); } catch (e) { console.error(`error: cannot write ${f}: ${e.code || "error"}`); return 1; }
     console.log(`signed in: ${f} (0600) holds a grant for ${scopes.map(short).join(", ")}`);
   }
-  console.log(`next: opsbot-google ensure${p.flags.source && p.flags.source !== "gmail" ? ` --source ${p.flags.source}` : ""}, then opsbot-core infra install`);
+  console.log(`next: ${GOOGLE_CMD} ensure${p.flags.source && p.flags.source !== "gmail" ? ` --source ${p.flags.source}` : ""}, then ${CORE_CMD} infra install`);
   return 0;
 }
 
@@ -1932,10 +1945,10 @@ async function statusRows(args) {
     const pre = source === "gmail" ? "" : `${source} `;
     const unit = { gmail: `opsbot-${s.name}-monitor-30-gmail-push`, meet: `opsbot-${s.name}-monitor-35-meet-transcripts`, chat: `opsbot-${s.name}-monitor-32-chat-push` }[source];
     const fixLogin = loginFix(source, cfg);
-    const ensureCmd = source === "gmail" ? "opsbot-google ensure" : `opsbot-google ensure --source ${source}`;
+    const ensureCmd = source === "gmail" ? `${GOOGLE_CMD} ensure` : `${GOOGLE_CMD} ensure --source ${source}`;
     const idHelp = source === "chat" ? CHAT_USER_ID_HELP : USER_ID_HELP;
 
-    if (!s.present) row("missing", `streams.${s.stream}`, "not in opsbot.json", `opsbot-google install${source === "gmail" ? "" : ` --source ${source}`} prints the block to merge`);
+    if (!s.present) row("missing", `streams.${s.stream}`, "not in opsbot.json", `${GOOGLE_CMD} install${source === "gmail" ? "" : ` --source ${source}`} prints the block to merge`);
     else if (s.missing.length) row("missing", `streams.${s.stream}`, `required: ${s.missing.join(", ")}`, s.missing.includes("user_id") ? `set them in opsbot.json (no defaults). ${idHelp}` : "set them in opsbot.json (no defaults)");
     else if (s.bad.length) row("differs", `streams.${s.stream}`, s.bad.join("; "), "fix the values in opsbot.json");
     else if (!s.enabled) row("differs", `streams.${s.stream}`, "enabled is not true: the listener and its heartbeat do nothing", 'set "enabled": true');
@@ -1963,7 +1976,7 @@ async function statusRows(args) {
     const st = readState(s.stateFile);
     if (source === "gmail") {
       const exp = st && st.watch && Date.parse(st.watch.expiration);
-      if (!st || !st.watch) row("missing", "watch", "none on record", "opsbot-google ensure (the listener also makes one at start)");
+      if (!st || !st.watch) row("missing", "watch", "none on record", `${GOOGLE_CMD} ensure (the listener also makes one at start)`);
       else if (!Number.isFinite(exp) || exp <= now) row("differs", "watch", `lapsed at ${st.watch.expiration}`, ensureCmd);
       else row("ok", "watch", `renewed ${st.watch.renewed_at}; expires ${st.watch.expiration}`);
     } else if (source === "chat") {
@@ -2006,7 +2019,7 @@ async function statusRows(args) {
       else row("ok", "meet events", `${sub.name} ${sub.state || "ACTIVE"}; renewed ${sub.renewed_at}; expires ${sub.expire_time}`);
     }
     const last = st && st.last_pull && Date.parse(st.last_pull);
-    if (!last) row("missing", `${pre}last pull`, "none on record", `opsbot-core infra install; journalctl --user -u ${unit}`);
+    if (!last) row("missing", `${pre}last pull`, "none on record", `${CORE_CMD} infra install; journalctl --user -u ${unit}`);
     else if (now - last > s.staleMs) row("differs", `${pre}last pull`, `${st.last_pull}, more than ${s.staleMs / 60000} min ago`, `journalctl --user -u ${unit}`);
     else row("ok", `${pre}last pull`, st.last_pull);
     const standing = Object.entries((st && st.problems) || {}).filter(([, q]) => q && q.raised);

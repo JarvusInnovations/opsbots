@@ -19,6 +19,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { homedir as __kitHomedir } from "node:os";
+import { dirname as __kitDirname, resolve as __kitResolve } from "node:path";
+import { fileURLToPath as __kitFileURLToPath } from "node:url";
+
+// The kit's commands are not on PATH: a printed hint names one by its real path, found from this
+// file's own place in the skills directory, with the home directory shown as ~.
+const kitCmd = (tool) => {
+  const p = __kitResolve(__kitDirname(__kitFileURLToPath(import.meta.url)), "..", "..", tool, "scripts", tool);
+  const h = __kitHomedir();
+  return h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
+};
+const GOOGLE_CMD = kitCmd("opsbot-google");
 
 // ---------------------------------------------------------------- settings
 
@@ -635,7 +647,7 @@ export function statusRows() {
   let cfg;
   try { cfg = loadConfig().cfg; } catch (e) { row("missing", "streams.gmail", `opsbot.json: ${e.message}`); return rows; }
   const { s, problems } = settings(cfg);
-  if (!s) { row("missing", "streams.gmail", "not in opsbot.json", "opsbot-google install --source gmail-read prints the block to merge"); return rows; }
+  if (!s) { row("missing", "streams.gmail", "not in opsbot.json", `${GOOGLE_CMD} install --source gmail-read prints the block to merge`); return rows; }
   if (problems.length) row("missing", "streams.gmail", problems.join("; "), "fix it in opsbot.json (no defaults name an address)");
   else if (!s.enabled) row("differs", "streams.gmail", "enabled is not true: the readers print nothing", 'set "enabled": true');
   else row("ok", "streams.gmail", `${plural(s.accounts.length, "account")}; cap ${s.cap}; privacy ${[...new Set(s.accounts.map((a) => a.privacy))].join(",")}; sent ${s.accounts.filter((a) => a.sent).length}`);
