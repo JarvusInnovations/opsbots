@@ -318,7 +318,7 @@ teams already use; a bot can have more than one.
 | Slack | `opsbot-slack` | [surfaces/slack.md](surfaces/slack.md) | Listener with 👀 and ⚙️, reader, guarded post command, screening, a DM to you when the loop stops | Extracted from running bots. The kit's tests never call Slack |
 | WhatsApp | `opsbot-whatsapp` | [surfaces/whatsapp.md](surfaces/whatsapp.md) | Its own number through a whatsapp-axi daemon: waker, reader, blue ticks on read, guarded post command, screening, a message to you when the loop stops | Tests use a stand-in daemon. Not yet run against a live account |
 | Google Chat | `opsbot-google` | [surfaces/google-chat.md](surfaces/google-chat.md) | Wakes on a DM or mention within seconds, with 👀 and ⚙️. Reading and sending go through gws-axi and a reader you add; no guarded post, no escalation script | The push has run against a real Workspace account. Some details are not yet confirmed against Google |
-| Discord | none | none | **Not built yet.** The kit has no Discord skill | |
+| Discord | `opsbot-discord` | [surfaces/discord.md](surfaces/discord.md) | Its own bot user: Gateway listener with 👀 and ⚙️, tagged-thread hearing, reader in Slack's item shape, guarded post command (mentions, 2,000-character split, loop guard), screening, a DM to you when the loop stops | Built from Discord's documentation and tested against a stand-in. Never run against a live server |
 
 This page uses **Slack**. Follow [the Slack guide](surfaces/slack.md) through its step 6, the
 status check, then come back here for step 8. With another surface, follow its guide instead;
@@ -492,7 +492,8 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
   says what is inside the bot's boundary: its accounts, its channels, its repo. Claude Code's
   auto permission mode reads it.
 - **More control surfaces**: [WhatsApp](surfaces/whatsapp.md),
-  [Google Chat](surfaces/google-chat.md), [Slack](surfaces/slack.md).
+  [Google Chat](surfaces/google-chat.md), [Slack](surfaces/slack.md),
+  [Discord](surfaces/discord.md).
 - **More inputs**: Gmail and Meet transcripts ([Google](../skills/opsbot-google/README.md)),
   [GitHub](../skills/opsbot-github/README.md).
 - **The host**: `.agents/skills/opsbot-host/scripts/opsbot-host status`, then the desktop, the

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# heartbeat.d: the Discord events the listener recorded, as check items, installed by the
+# opsbot-discord skill. One NDJSON item per line recorded since $OPSBOT_SINCE less
+# streams.discord.lookback_minutes, in the Slack reader's shape: {key, at, conv, kind, from, text,
+# id, reply, permalink, ...}; reply is the exact address of the answer for `opsbot-discord post`.
+# Exit 1 when the events file does not exist (the listener has not run). See the skill's SKILL.md.
+ROOT="${OPSBOT_ROOT:-$(pwd)}"
+exec node "${OPSBOT_DISCORD:-$ROOT/.agents/skills/opsbot-discord/scripts/opsbot-discord.mjs}" check

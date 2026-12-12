@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# monitor.d: the Discord listener, installed by the opsbot-discord skill. `opsbot-core infra
+# install` runs it as a user service. It holds a Gateway session on the bot token
+# (streams.discord.token_file, mode 600), records a DM, a mention, a message in a thread it was
+# tagged into or started, and a reaction on its own message in streams.discord.events_file, reacts
+# on arrival and again once the check has read it, and wakes the loop. Everything it does is in
+# the skill's bundle, so a kit update changes it without a reinstall; see the skill's SKILL.md.
+# OPSBOT_DISCORD names another copy of the bundle (tests).
+ROOT="${OPSBOT_ROOT:-$(pwd)}"
+exec node "${OPSBOT_DISCORD:-$ROOT/.agents/skills/opsbot-discord/scripts/opsbot-discord.mjs}" listen

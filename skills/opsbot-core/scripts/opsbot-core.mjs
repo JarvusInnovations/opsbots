@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-27-g853b3e6" : "dev";
+    VERSION = true ? "v0.24.0-45-g60f39ee" : "dev";
   }
 });
 
@@ -3575,6 +3575,184 @@ var init_askcheck = __esm({
   }
 });
 
+// src/opsbot-discord/config.ts
+function emojiProblem(v) {
+  if (v === void 0) return null;
+  if (typeof v !== "string" || !v.trim()) return "must be a non-empty string";
+  const s = v.trim().replace(/^:|:$/g, "");
+  if (EMOJI_NAMES[s]) return null;
+  if (/^[\w~-]{2,32}:\d{17,20}$/.test(s)) return null;
+  if (/^[\x20-\x7e]+$/.test(s)) return `${JSON.stringify(v)} is not an emoji: use the emoji itself, a custom one as name:id, or one of ${Object.keys(EMOJI_NAMES).join(", ")}`;
+  return null;
+}
+function discordProblems(raw, label = "streams.discord.") {
+  const problems = [];
+  if (!isObj2(raw)) return [`${label.replace(/\.$/, "")} must be an object`];
+  for (const k of Object.keys(raw)) if (!KEYS.includes(k)) problems.push(`${label}${k} is not a setting opsbot-discord knows`);
+  const one = (k, required) => {
+    const v = raw[k];
+    if (v === void 0) {
+      if (required) problems.push(`${label}${k} is required: a user id (a snowflake, as a string)`);
+      return "";
+    }
+    if (typeof v !== "string" || !SNOWFLAKE.test(v)) {
+      problems.push(`${label}${k} must be a user id (a snowflake, 17 to 20 digits, as a string): ${JSON.stringify(v)}`);
+      return "";
+    }
+    return v;
+  };
+  const bot = one("bot_user_id", true);
+  const operator = one("operator_user_id", true);
+  if (bot && operator && bot === operator) problems.push(`${label}operator_user_id is the bot itself`);
+  const operators = idList(raw.operators, "user", `${label}operators`, problems);
+  if (bot && operators.includes(bot)) problems.push(`${label}operators lists the bot itself`);
+  idList(raw.guild_ids, "guild", `${label}guild_ids`, problems, { nonEmpty: true });
+  pathString(raw.token_file, `${label}token_file`, problems);
+  pathString(raw.events_file, `${label}events_file`, problems);
+  if (raw.listen_to !== void 0 && !LISTEN_MODES.includes(raw.listen_to)) {
+    problems.push(`${label}listen_to must be "operators", "trusted" or "anyone" (got ${JSON.stringify(raw.listen_to)})`);
+  }
+  const trusted = idList(raw.trusted, "user", `${label}trusted`, problems);
+  if (Array.isArray(raw.trusted) && raw.trusted.length === 0) problems.push(`${label}trusted is an empty list`);
+  for (const t of trusted) {
+    if (t === bot) problems.push(`${label}trusted lists the bot itself`);
+    if (t === operator || operators.includes(t)) problems.push(`${label}trusted lists an operator, ${t}; an operator is heard as one already`);
+  }
+  idList(raw.watch, "channel", `${label}watch`, problems);
+  if (Array.isArray(raw.watch) && raw.watch.length === 0) problems.push(`${label}watch is an empty list`);
+  wholeNumber(raw.watch_wake_seconds, `${label}watch_wake_seconds`, 0, problems);
+  idList(raw.internal_channels, "channel", `${label}internal_channels`, problems);
+  if (raw.peers !== void 0) {
+    if (!Array.isArray(raw.peers)) problems.push(`${label}peers must be a list`);
+    else {
+      const names = /* @__PURE__ */ new Set();
+      raw.peers.forEach((p, i) => {
+        const name = isObj2(p) && typeof p.name === "string" && p.name.trim() ? p.name : `peer ${i + 1}`;
+        const bad = (m) => problems.push(`${label}peers: ${name}: ${m}`);
+        if (!isObj2(p)) return bad("not an object");
+        for (const k of Object.keys(p)) if (!["name", "user_id", "channels", "//"].includes(k)) bad(`${k} is not a peer setting (name, user_id, channels)`);
+        if (typeof p.name !== "string" || !p.name.trim()) return bad("name must be a non-empty string");
+        if (names.has(p.name)) return bad("name is used twice");
+        names.add(p.name);
+        if (typeof p.user_id !== "string" || !SNOWFLAKE.test(p.user_id)) return bad("user_id must be the peer bot's user id (a snowflake, as a string)");
+        if (p.user_id === bot) return bad("user_id is this bot's own");
+        if (p.user_id === operator || operators.includes(p.user_id)) return bad("user_id is an operator; a peer is never an operator");
+        if (!Array.isArray(p.channels) || p.channels.length === 0) return bad("channels must list at least one channel id");
+        const sub = [];
+        idList(p.channels, "channel", "channels", sub);
+        for (const s of sub) bad(s);
+      });
+    }
+  }
+  wholeNumber(raw.peer_turns, `${label}peer_turns`, 1, problems);
+  wholeNumber(raw.peer_posts_per_hour, `${label}peer_posts_per_hour`, 1, problems);
+  wholeNumber(raw.ack_timeout_minutes, `${label}ack_timeout_minutes`, 1, problems);
+  wholeNumber(raw.wake_grace_seconds, `${label}wake_grace_seconds`, 0, problems);
+  wholeNumber(raw.lookback_minutes, `${label}lookback_minutes`, 0, problems);
+  for (const k of ["receipt_emoji", "ack_emoji", "peer_receipt_emoji"]) {
+    const p = emojiProblem(raw[k]);
+    if (p) problems.push(`${label}${k} ${p}`);
+  }
+  if (raw.allow_mentions !== void 0) {
+    const a = raw.allow_mentions;
+    if (!isObj2(a)) problems.push(`${label}allow_mentions must be an object: {"everyone": true} and/or {"roles": [ids]}`);
+    else {
+      for (const k of Object.keys(a)) if (!["everyone", "roles", "//"].includes(k)) problems.push(`${label}allow_mentions.${k} is not a setting (everyone, roles)`);
+      if (a.everyone !== void 0 && typeof a.everyone !== "boolean") problems.push(`${label}allow_mentions.everyone must be true or false`);
+      idList(a.roles, "role", `${label}allow_mentions.roles`, problems);
+    }
+  }
+  if (raw.screen !== void 0) {
+    const s = raw.screen;
+    if (!isObj2(s)) problems.push(`${label}screen must be an object`);
+    else {
+      for (const k of Object.keys(s)) if (!["command", "policy", "timeout_seconds", "cache_seconds", "key_file", "//"].includes(k)) problems.push(`${label}screen.${k} is not a screen setting`);
+      if (typeof s.command !== "string" || !s.command.trim()) problems.push(`${label}screen.command must be a path inside the repo`);
+      if (s.policy !== void 0) {
+        if (!isObj2(s.policy)) problems.push(`${label}screen.policy must be an object with internal and/or external lists`);
+        else for (const k of Object.keys(s.policy)) {
+          const v = s.policy[k];
+          if (k === "//") continue;
+          if (k !== "internal" && k !== "external") problems.push(`${label}screen.policy.${k} is not a class (internal, external)`);
+          else if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x)) problems.push(`${label}screen.policy.${k} must be a list of repo paths`);
+        }
+      }
+      wholeNumber(s.timeout_seconds, `${label}screen.timeout_seconds`, 1, problems);
+      wholeNumber(s.cache_seconds, `${label}screen.cache_seconds`, 0, problems);
+      pathString(s.key_file, `${label}screen.key_file`, problems);
+    }
+  }
+  return problems;
+}
+var SNOWFLAKE, LISTEN_MODES, EMOJI_NAMES, KEYS, isObj2, idList, wholeNumber, pathString;
+var init_config = __esm({
+  "src/opsbot-discord/config.ts"() {
+    "use strict";
+    SNOWFLAKE = /^\d{17,20}$/;
+    LISTEN_MODES = ["operators", "trusted", "anyone"];
+    EMOJI_NAMES = {
+      eyes: "\u{1F440}",
+      gear: "\u2699\uFE0F",
+      robot_face: "\u{1F916}",
+      white_check_mark: "\u2705",
+      warning: "\u26A0\uFE0F",
+      hourglass: "\u231B"
+    };
+    KEYS = [
+      "//",
+      "bot_user_id",
+      "operator_user_id",
+      "operators",
+      "guild_ids",
+      "token_file",
+      "events_file",
+      "listen_to",
+      "trusted",
+      "watch",
+      "watch_wake_seconds",
+      "peers",
+      "peer_turns",
+      "peer_posts_per_hour",
+      "receipt_emoji",
+      "ack_emoji",
+      "peer_receipt_emoji",
+      "ack_timeout_minutes",
+      "wake_grace_seconds",
+      "lookback_minutes",
+      "internal_channels",
+      "allow_mentions",
+      "screen"
+    ];
+    isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+    idList = (raw, what, label, problems, { nonEmpty = false } = {}) => {
+      if (raw === void 0) {
+        if (nonEmpty) problems.push(`${label} is required: a list of ${what} ids`);
+        return [];
+      }
+      if (!Array.isArray(raw)) {
+        problems.push(`${label} must be a list of ${what} ids`);
+        return [];
+      }
+      const out = [];
+      for (const v of raw) {
+        if (typeof v !== "string" || !SNOWFLAKE.test(v)) problems.push(`${label}: not a ${what} id (a snowflake, 17 to 20 digits, as a string): ${JSON.stringify(v)}`);
+        else if (out.includes(v)) problems.push(`${label}: listed twice: ${v}`);
+        else out.push(v);
+      }
+      if (nonEmpty && raw.length === 0) problems.push(`${label} must list at least one ${what} id`);
+      return out;
+    };
+    wholeNumber = (raw, label, min, problems) => {
+      if (raw === void 0) return;
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw < min) problems.push(`${label} must be a whole number ${min} or more (got ${JSON.stringify(raw)})`);
+    };
+    pathString = (raw, label, problems) => {
+      if (raw === void 0) return;
+      if (typeof raw !== "string" || !raw.trim()) problems.push(`${label} must be a path`);
+    };
+  }
+});
+
 // src/opsbot-core/settings.ts
 import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
@@ -3601,20 +3779,20 @@ function wakeEntries(v) {
   }
   return out;
 }
-function isObj2(v) {
+function isObj3(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function keysOf(o) {
   return Object.keys(o).filter((k) => k !== "//");
 }
 function worktreesRoot(host) {
-  if (!isObj2(host) || !isObj2(host.worktrees)) return null;
+  if (!isObj3(host) || !isObj3(host.worktrees)) return null;
   const r = host.worktrees.root;
   return typeof r === "string" && r.trim() ? r : null;
 }
 function validateSettings(raw) {
   const problems = [];
-  if (!isObj2(raw)) return ["the file is not a JSON object"];
+  if (!isObj3(raw)) return ["the file is not a JSON object"];
   const allow = (o, where, allowed) => {
     for (const k of keysOf(o)) {
       if (!allowed.includes(k)) problems.push(`unknown key ${where}${k}`);
@@ -3645,7 +3823,7 @@ function validateSettings(raw) {
       if (required) problems.push(`missing required key ${where}${k}`);
       return null;
     }
-    if (!isObj2(v)) {
+    if (!isObj3(v)) {
       problems.push(`${where}${k} must be an object`);
       return null;
     }
@@ -3763,14 +3941,15 @@ function validateSettings(raw) {
   const streams = obj(raw, "streams", "", false);
   if (streams) {
     for (const k of keysOf(streams)) {
-      if (!isObj2(streams[k])) problems.push(`streams.${k} must be an object`);
+      if (!isObj3(streams[k])) problems.push(`streams.${k} must be an object`);
     }
     for (const e of STREAM_ENV) {
       const st = streams[e.stream];
-      if (!isObj2(st) || !(e.key in st)) continue;
+      if (!isObj3(st) || !(e.key in st)) continue;
       const v = st[e.key];
       if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
+    if (isObj3(streams.discord)) problems.push(...discordProblems(streams.discord));
   }
   const host = obj(raw, "host", "", false);
   if (host) problems.push(...hostWorktreesProblems(host));
@@ -3797,7 +3976,7 @@ function validateSettings(raw) {
     }
   }
   if (raw.memory !== void 0 && raw.memory !== false) {
-    if (!isObj2(raw.memory)) problems.push("memory must be an object ({dir, review_days}) or false");
+    if (!isObj3(raw.memory)) problems.push("memory must be an object ({dir, review_days}) or false");
     else {
       allow(raw.memory, "memory.", ["dir", "review_days"]);
       posInt(raw.memory, "review_days", "memory.");
@@ -3817,7 +3996,7 @@ function validateSettings(raw) {
     for (const k of ["ledgers", "state"]) {
       const v = log[k];
       if (v === void 0) continue;
-      if (!isObj2(v)) {
+      if (!isObj3(v)) {
         problems.push(`log.${k} must be an object: each name with the list of fields a record must carry`);
         continue;
       }
@@ -3843,7 +4022,7 @@ function validateSettings(raw) {
     for (const k of ["after_minutes", "probe_minutes", "max_minutes"]) posInt(sleep, k, "sleep.");
     if (sleep.compact !== void 0 && typeof sleep.compact !== "boolean") problems.push("sleep.compact must be true or false");
     if (typeof sleep.probe_minutes === "number" && sleep.probe_minutes > 60) problems.push("sleep.probe_minutes must be 60 or less");
-    const loopSchedule = isObj2(raw.loop) ? raw.loop.schedule : void 0;
+    const loopSchedule = isObj3(raw.loop) ? raw.loop.schedule : void 0;
     if (loopSchedule !== "monitor") {
       problems.push("sleep requires loop.schedule to be monitor: the prompt is then a plain message the sleep timer can type, and there is no self-paced loop to end");
     }
@@ -3851,12 +4030,12 @@ function validateSettings(raw) {
   return problems;
 }
 function referenceProblems(v) {
-  if (!isObj2(v)) return ["references must be an object ({repos})"];
+  if (!isObj3(v)) return ["references must be an object ({repos})"];
   const problems = [];
   for (const k of keysOf(v)) if (k !== "repos") problems.push(`unknown key references.${k}`);
   const repos = v.repos;
   if (repos === void 0) return problems;
-  if (!isObj2(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
+  if (!isObj3(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
   const byRepo = /* @__PURE__ */ new Map();
   for (const tag2 of keysOf(repos)) {
     const repo = repos[tag2];
@@ -3872,7 +4051,7 @@ function referenceProblems(v) {
   return problems;
 }
 function referenceRepos(v) {
-  if (!isObj2(v) || !isObj2(v.repos)) return {};
+  if (!isObj3(v) || !isObj3(v.repos)) return {};
   const out = {};
   for (const tag2 of keysOf(v.repos)) {
     const repo = v.repos[tag2];
@@ -3983,25 +4162,25 @@ function withDefaults(raw, root) {
     repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
-    check: { full_minutes: isObj2(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
-    sleep: isObj2(raw.sleep) ? {
+    check: { full_minutes: isObj3(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
+    sleep: isObj3(raw.sleep) ? {
       after_minutes: pick(raw.sleep.after_minutes, DEFAULT_SLEEP.after_minutes),
       probe_minutes: pick(raw.sleep.probe_minutes, DEFAULT_SLEEP.probe_minutes),
       max_minutes: pick(raw.sleep.max_minutes, DEFAULT_SLEEP.max_minutes),
       compact: pick(raw.sleep.compact, DEFAULT_SLEEP.compact)
     } : null,
     memory: raw.memory === false ? null : {
-      dir: isObj2(raw.memory) && typeof raw.memory.dir === "string" ? raw.memory.dir.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : DEFAULT_MEMORY.dir,
-      review_days: isObj2(raw.memory) && typeof raw.memory.review_days === "number" ? raw.memory.review_days : DEFAULT_MEMORY.review_days
+      dir: isObj3(raw.memory) && typeof raw.memory.dir === "string" ? raw.memory.dir.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : DEFAULT_MEMORY.dir,
+      review_days: isObj3(raw.memory) && typeof raw.memory.review_days === "number" ? raw.memory.review_days : DEFAULT_MEMORY.review_days
     },
     routines: {
-      dir: cleanDir(isObj2(raw.routines) ? raw.routines.dir : void 0, DEFAULT_ROUTINES.dir)
+      dir: cleanDir(isObj3(raw.routines) ? raw.routines.dir : void 0, DEFAULT_ROUTINES.dir)
     },
     record: { recall: recallEntries(raw.record) },
     log: {
-      branch: isObj2(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH,
-      ledgers: logNames(isObj2(raw.log) ? raw.log.ledgers : void 0),
-      state: logNames(isObj2(raw.log) ? raw.log.state : void 0)
+      branch: isObj3(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH,
+      ledgers: logNames(isObj3(raw.log) ? raw.log.ledgers : void 0),
+      state: logNames(isObj3(raw.log) ? raw.log.state : void 0)
     },
     references: { repos: referenceRepos(raw.references) },
     console: { ask_check: askCheckOf(raw.console) },
@@ -4010,7 +4189,7 @@ function withDefaults(raw, root) {
 }
 function logNames(v) {
   const out = {};
-  if (!isObj2(v)) return out;
+  if (!isObj3(v)) return out;
   for (const [name, fields] of Object.entries(v)) {
     if (name === "//" || !Array.isArray(fields)) continue;
     out[name] = fields.filter((f) => typeof f === "string" && f !== "");
@@ -4047,7 +4226,7 @@ function parseSettingsText(text, where) {
     return { raw: null, problems: [`${where} is not JSON: ${e.message}`] };
   }
   const problems = validateSettings(raw);
-  return { raw: isObj2(raw) ? raw : null, problems };
+  return { raw: isObj3(raw) ? raw : null, problems };
 }
 function loadSettings(root) {
   const text = showHead(root, SETTINGS_FILE);
@@ -4094,12 +4273,12 @@ function regexProblem(v, where, needGroup = false) {
   return null;
 }
 function consoleProblems(v) {
-  if (!isObj2(v)) return ["console must be an object ({ask_check})"];
+  if (!isObj3(v)) return ["console must be an object ({ask_check})"];
   const problems = [];
   for (const k of keysOf(v)) if (k !== "ask_check") problems.push(`unknown key console.${k}`);
   const a = v.ask_check;
   if (a === void 0) return problems;
-  if (!isObj2(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
+  if (!isObj3(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
   for (const k of keysOf(a)) if (!ASK_KEYS.includes(k)) problems.push(`unknown key console.ask_check.${k}`);
   if (typeof a.sheet !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(a.sheet)) problems.push("console.ask_check.sheet must name the gitsheet that holds the asks");
   if (a.open !== void 0 && (typeof a.open !== "string" || !a.open.trim())) problems.push('console.ask_check.open must be a gitsheets filter such as "status=open"');
@@ -4119,7 +4298,7 @@ function consoleProblems(v) {
   return problems;
 }
 function askCheckOf(v) {
-  if (!isObj2(v) || !isObj2(v.ask_check) || consoleProblems(v).length) return null;
+  if (!isObj3(v) || !isObj3(v.ask_check) || consoleProblems(v).length) return null;
   const a = v.ask_check;
   return {
     sheet: a.sheet,
@@ -4142,6 +4321,7 @@ var init_settings = __esm({
     init_record();
     init_treehouse();
     init_askcheck();
+    init_config();
     SETTINGS_FILE = "opsbot.json";
     LOOP_MODES = ["strategist", "dispatcher"];
     MODE_AUTOCOMPACT = { strategist: "750k", dispatcher: "300k" };
@@ -4731,7 +4911,7 @@ function parseDefinition(file, text) {
   }
   const problems = [];
   const p = (msg) => problems.push(`${where}: ${msg}`);
-  for (const k of Object.keys(fm)) if (!KEYS.includes(k)) p(`unknown key ${k} (allowed: ${KEYS.join(", ")})`);
+  for (const k of Object.keys(fm)) if (!KEYS2.includes(k)) p(`unknown key ${k} (allowed: ${KEYS2.join(", ")})`);
   const str2 = (k) => {
     const v = fm[k];
     if (v === void 0) return null;
@@ -4905,7 +5085,7 @@ function writeBranchRun(root, branch, r) {
   stage(root, { routines: [filed] });
   return { file: branchRunFile(branch, r.routine, at, filed.hash), id };
 }
-var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS, DOW;
+var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS2, DOW;
 var init_routine_store = __esm({
   "src/opsbot-core/routine-store.ts"() {
     "use strict";
@@ -4918,7 +5098,7 @@ var init_routine_store = __esm({
     ID_RE = /^[a-z0-9][a-z0-9-]{1,60}$/;
     HM_RE2 = /^([01]\d|2[0-3]):([0-5]\d)$/;
     DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-    KEYS = ["id", "title", "cadence", "every", "at", "days", "since", "active", "owner", "hands_to"];
+    KEYS2 = ["id", "title", "cadence", "every", "at", "days", "since", "active", "owner", "hands_to"];
     DOW = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   }
 });
@@ -5626,7 +5806,7 @@ function classify(entry, ctx) {
   return events2;
 }
 function classifyUser(raw, ctx) {
-  const message = isObj3(raw.message) ? raw.message : {};
+  const message = isObj4(raw.message) ? raw.message : {};
   const content = message.content;
   if (raw.isCompactSummary === true) {
     if (mainSidechain(raw, ctx))
@@ -5642,7 +5822,7 @@ function classifyUser(raw, ctx) {
   const out = [];
   content.forEach((block, i) => {
     const n = i + 1;
-    if (!isObj3(block))
+    if (!isObj4(block))
       return;
     switch (block.type) {
       case "text": {
@@ -5669,7 +5849,7 @@ function mainSidechain(raw, ctx) {
   return raw.isSidechain === true && ctx.session.kind === "main";
 }
 function originKind(raw) {
-  return isObj3(raw.origin) ? str(raw.origin.kind) : void 0;
+  return isObj4(raw.origin) ? str(raw.origin.kind) : void 0;
 }
 function userText(text, raw, ctx) {
   const origin = originKind(raw);
@@ -5771,7 +5951,7 @@ function blockTokens(content) {
   let images = 0;
   let other = 0;
   for (const b of content) {
-    if (!isObj3(b))
+    if (!isObj4(b))
       continue;
     if (b.type === "text")
       parts2.push(str(b.text) ?? "");
@@ -5828,8 +6008,8 @@ function toolResult(block, raw, ctx) {
   const error = block.is_error === true;
   const call = toolUseId ? ctx.pending.get(toolUseId) : void 0;
   const tool = call?.tool ?? (toolUseId ? ctx.tools.get(toolUseId) : void 0);
-  const tur = isObj3(raw.toolUseResult) ? raw.toolUseResult : void 0;
-  const isAnswer = tool ? QUESTION_TOOL.test(tool) : tur !== void 0 && Array.isArray(tur.questions) && isObj3(tur.answers);
+  const tur = isObj4(raw.toolUseResult) ? raw.toolUseResult : void 0;
+  const isAnswer = tool ? QUESTION_TOOL.test(tool) : tur !== void 0 && Array.isArray(tur.questions) && isObj4(tur.answers);
   const extra = { error };
   if (tool)
     extra.tool = tool;
@@ -5849,7 +6029,7 @@ function toolResult(block, raw, ctx) {
   if (Object.keys(meta).length)
     extra.meta = meta;
   if (isAnswer) {
-    const answers = tur && isObj3(tur.answers) ? tur.answers : void 0;
+    const answers = tur && isObj4(tur.answers) ? tur.answers : void 0;
     const answerText = answers ? answersText(answers) : void 0;
     if (answers)
       extra.meta = { ...extra.meta ?? {}, answers };
@@ -5871,7 +6051,7 @@ function resultFiles(tur) {
   const out = [];
   if (typeof tur.filePath === "string")
     out.push(tur.filePath);
-  if (isObj3(tur.file) && typeof tur.file.filePath === "string")
+  if (isObj4(tur.file) && typeof tur.file.filePath === "string")
     out.push(tur.file.filePath);
   return out;
 }
@@ -5880,13 +6060,13 @@ function statusOf(result) {
     return { state: "error", size: result.size };
   if (result.pointer)
     return { state: "persisted", size: result.pointer.bytes };
-  const images = isObj3(result.meta) ? Number(result.meta.images ?? 0) : 0;
+  const images = isObj4(result.meta) ? Number(result.meta.images ?? 0) : 0;
   if (images > 0 && result.text.replace(/\[image\]/g, "").trim() === "")
     return { state: "image" };
   return { state: "ok", size: result.size };
 }
 function classifyAssistant(raw) {
-  const message = isObj3(raw.message) ? raw.message : {};
+  const message = isObj4(raw.message) ? raw.message : {};
   const content = message.content;
   if (typeof content === "string")
     return content ? [{ kind: "assistant", text: content }] : [];
@@ -5896,7 +6076,7 @@ function classifyAssistant(raw) {
   let textRun;
   content.forEach((block, i) => {
     const n = i + 1;
-    if (!isObj3(block)) {
+    if (!isObj4(block)) {
       textRun = void 0;
       return;
     }
@@ -5940,7 +6120,7 @@ ${text}`;
   return out.filter((d) => !(d.kind === "assistant" && d.text === ""));
 }
 function deriveTarget(tool, input) {
-  if (!isObj3(input))
+  if (!isObj4(input))
     return void 0;
   for (const k of PATH_KEYS)
     if (typeof input[k] === "string")
@@ -5963,7 +6143,7 @@ function deriveTarget(tool, input) {
   return void 0;
 }
 function inputFiles(input) {
-  if (!isObj3(input))
+  if (!isObj4(input))
     return [];
   const out = [];
   for (const k of PATH_KEYS)
@@ -5988,13 +6168,13 @@ function dedupe(xs) {
   return [...new Set(xs)];
 }
 function classifyAttachment(raw) {
-  const a = isObj3(raw.attachment) ? raw.attachment : void 0;
+  const a = isObj4(raw.attachment) ? raw.attachment : void 0;
   if (!a)
     return [];
   switch (a.type) {
     case "queued_command": {
       const prompt = typeof a.prompt === "string" ? a.prompt : joinText(a.prompt);
-      const origin = isObj3(a.origin) ? str(a.origin.kind) : void 0;
+      const origin = isObj4(a.origin) ? str(a.origin.kind) : void 0;
       if (origin === "task-notification" || a.commandMode === "task-notification" || prompt.trimStart().startsWith("<task-notification>")) {
         return [taskNotice(prompt)];
       }
@@ -6030,7 +6210,7 @@ function classifySystem(raw, ctx) {
     return [notice(str(raw.content) ?? "Conversation compacted", { source: "parent", subtype })];
   }
   if (subtype === "compact_boundary") {
-    const cm = isObj3(raw.compactMetadata) ? raw.compactMetadata : {};
+    const cm = isObj4(raw.compactMetadata) ? raw.compactMetadata : {};
     const meta2 = {};
     if (typeof cm.trigger === "string")
       meta2.trigger = cm.trigger;
@@ -6042,7 +6222,7 @@ function classifySystem(raw, ctx) {
       meta2.dropped_tokens = cm.cumulativeDroppedTokens;
     else if (typeof cm.preTokens === "number" && typeof cm.postTokens === "number")
       meta2.dropped_tokens = cm.preTokens - cm.postTokens;
-    const pm = isObj3(cm.preservedMessages) ? cm.preservedMessages : void 0;
+    const pm = isObj4(cm.preservedMessages) ? cm.preservedMessages : void 0;
     if (pm && Array.isArray(pm.uuids))
       meta2.preserved = pm.uuids.filter((u) => typeof u === "string");
     return [{ kind: "compaction", text: str(raw.content) ?? "Conversation compacted", extra: { meta: meta2 } }];
@@ -6113,7 +6293,7 @@ function link(ev, ctx) {
     ev.meta = { ...ev.meta ?? {}, compaction: c.id };
   }
 }
-var SILENT_TYPES, MESSAGE_TYPES, PATH_KEYS, SUBAGENT_TOOLS, QUESTION_TOOL, isObj3, str, SKILL_PREFIX, CONTINUED_PREFIX, REMINDER_ONLY, HARNESS_WRAPPER, HOOK_WRAPPER, SLASH_ONLY, IMAGE_ONLY, POINTER_RE, SIZE_MULT;
+var SILENT_TYPES, MESSAGE_TYPES, PATH_KEYS, SUBAGENT_TOOLS, QUESTION_TOOL, isObj4, str, SKILL_PREFIX, CONTINUED_PREFIX, REMINDER_ONLY, HARNESS_WRAPPER, HOOK_WRAPPER, SLASH_ONLY, IMAGE_ONLY, POINTER_RE, SIZE_MULT;
 var init_classify = __esm({
   "node_modules/agent-recall-axi/dist/src/lib/adapters/claude-code/classify.js"() {
     init_model();
@@ -6141,7 +6321,7 @@ var init_classify = __esm({
     PATH_KEYS = ["file_path", "path", "notebook_path", "filePath", "file", "filename"];
     SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Task", "Agent"]);
     QUESTION_TOOL = /(^|__)(AskUserQuestion|ask_?user_?question|ask_?question)$/i;
-    isObj3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+    isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
     str = (v) => typeof v === "string" ? v : void 0;
     SKILL_PREFIX = "Base directory for this skill:";
     CONTINUED_PREFIX = "This session is being continued from a previous conversation";
@@ -15946,15 +16126,15 @@ function parseAssigns(args) {
 }
 function postLogs(raw) {
   const out = {};
-  const streams = isObj4(raw.streams) ? raw.streams : {};
+  const streams = isObj5(raw.streams) ? raw.streams : {};
   for (const [ch, def] of Object.entries(OLD_POST_LOGS)) {
     const s = streams[ch];
-    out[ch] = isObj4(s) && typeof s.post_log === "string" && s.post_log ? norm(s.post_log) : def;
+    out[ch] = isObj5(s) && typeof s.post_log === "string" && s.post_log ? norm(s.post_log) : def;
   }
   return out;
 }
 function runsDir(raw) {
-  const r = isObj4(raw.routines) ? raw.routines : {};
+  const r = isObj5(raw.routines) ? raw.routines : {};
   return typeof r.runs_dir === "string" && r.runs_dir ? norm(r.runs_dir) : OLD_RUNS_DIR;
 }
 function inventory(root, raw, assigns) {
@@ -16029,7 +16209,7 @@ function build2(root, sources, branch, now) {
     for (const l of readLines2(root, src.path)) {
       try {
         const v = JSON.parse(l);
-        if (isObj4(v) && v.outcome === "outage" && typeof v.started === "string" && typeof v.kind === "string") outageKind.set(v.started, v.kind);
+        if (isObj5(v) && v.outcome === "outage" && typeof v.started === "string" && typeof v.kind === "string") outageKind.set(v.started, v.kind);
       } catch {
       }
     }
@@ -16096,8 +16276,8 @@ function build2(root, sources, branch, now) {
         lost(text, 1, at, `not one JSON value: ${e.message}`);
         continue;
       }
-      const value = isObj4(v) ? clean(v) : { value: clean(v) };
-      if (!isObj4(v)) notes.push(`${src.path} holds a JSON ${Array.isArray(v) ? "array" : typeof v}, not an object: state ${src.name} keeps it under value.value`);
+      const value = isObj5(v) ? clean(v) : { value: clean(v) };
+      if (!isObj5(v)) notes.push(`${src.path} holds a JSON ${Array.isArray(v) ? "array" : typeof v}, not an object: state ${src.name} keeps it under value.value`);
       states.add(src.name);
       place("state", { name: src.name, at, value }, text, 1, at);
       continue;
@@ -16127,7 +16307,7 @@ function build2(root, sources, branch, now) {
       } catch (e) {
         return lost(text, n, lineAt, `not JSON: ${e.message}`);
       }
-      if (!isObj4(v)) return lost(text, n, lineAt, "not a JSON object");
+      if (!isObj5(v)) return lost(text, n, lineAt, "not a JSON object");
       const own = v.at === void 0 ? null : utc(v.at);
       if (v.at !== void 0 && own === null) return lost(text, n, lineAt, "its at is not a time");
       const at = own ?? lineAt;
@@ -16173,7 +16353,7 @@ function releaseProblem(root) {
   for (const l of readLines2(root, OLD_CYCLE_LOG)) {
     try {
       const v = JSON.parse(l);
-      if (isObj4(v) && CHECK_OUTCOMES2.includes(String(v.outcome))) checks.push(v);
+      if (isObj5(v) && CHECK_OUTCOMES2.includes(String(v.outcome))) checks.push(v);
     } catch {
     }
   }
@@ -16188,7 +16368,7 @@ function newSettings(raw, branch, ledgers, states) {
     delete json[OLD_PATHS_KEY];
     changes.push(`${OLD_PATHS_KEY} removed`);
   }
-  if (isObj4(json.routines) && json.routines.runs_dir !== void 0) {
+  if (isObj5(json.routines) && json.routines.runs_dir !== void 0) {
     delete json.routines.runs_dir;
     if (Object.keys(json.routines).filter((k) => k !== "//").length === 0) delete json.routines;
     changes.push("routines.runs_dir removed");
@@ -16198,11 +16378,11 @@ function newSettings(raw, branch, ledgers, states) {
     changes.push(`repo_sync ${JSON.stringify(json.repo_sync)} is now ${JSON.stringify(to)}${to === "never" ? " (cycle begin then leaves the checkout alone; remove it to have each cycle fast-forward the checkout, which replaces a repo-sync hook)" : ""}`);
     json.repo_sync = to;
   }
-  const log = isObj4(json.log) ? json.log : {};
+  const log = isObj5(json.log) ? json.log : {};
   if (log.branch !== branch) changes.push(`log.branch set to ${JSON.stringify(branch)}`);
   log.branch = branch;
   for (const [k, names] of [["ledgers", ledgers], ["state", states]]) {
-    const cur = isObj4(log[k]) ? log[k] : {};
+    const cur = isObj5(log[k]) ? log[k] : {};
     const added = [...names].filter((n) => cur[n] === void 0).sort();
     for (const n of added) cur[n] = [];
     if (added.length) {
@@ -16298,7 +16478,7 @@ function logMigrate(args) {
       `Update the kit to ${PREVIOUS_RELEASE} first (\`npx skills add ${KIT}#${PREVIOUS_RELEASE}\`), let the loop run one full cycle on it, then update to this release and run \`${cli} log migrate --dry-run\` again`
     ]);
   }
-  const branch = isObj4(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
+  const branch = isObj5(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
   const { sources, absent, unknownAssigns } = inventory(root, raw, assigns);
   if (unknownAssigns.length) {
     throw usageError(`--assign names ${unknownAssigns.join(", ")}, which the migration does not read: only a file it lists may be assigned`, MIGRATE_USAGE);
@@ -16426,7 +16606,7 @@ ${body}
   if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join29(backup, s.path)}`);
   return out;
 }
-var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj4, norm;
+var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj5, norm;
 var init_migrate = __esm({
   "src/opsbot-core/commands/migrate.ts"() {
     "use strict";
@@ -16448,7 +16628,7 @@ var init_migrate = __esm({
     DATA_EXT = [".json", ".jsonl", ".ndjson", ".log", ".txt", ".csv", ".tsv"];
     CHECK_OUTCOMES2 = ["nothing-new", "new", "degraded"];
     PREVIEW2 = 20;
-    isObj4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    isObj5 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
     norm = (p) => p.replace(/^\.\/+/, "").replace(/\/+$/, "");
   }
 });

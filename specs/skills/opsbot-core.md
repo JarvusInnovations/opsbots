@@ -85,7 +85,9 @@ cadence value over the cap, or a `loop.prompt` that starts with `/` when `loop.s
 `monitor`, or a `sleep` without `loop.schedule: "monitor"`. Required: `name`, `mark`, `runtime.agent`. A
 key named `//` is a comment and is allowed at any level, since JSON has no comments.
 `streams.<name>` objects are the heartbeat scripts' own and are not checked inside, but for
-`streams.slack.config_dir`.
+`streams.slack.config_dir` and `streams.discord`, which is checked whole by the validator the
+[opsbot-discord](opsbot-discord.md#settings-streamsdiscord-in-opsbotjson) bundle shares with
+the core.
 When `.claude/settings.json` sets `autoCompactWindow`, `settings validate` refuses it
 unless it equals `loop.autocompact` (one value, one place). It refuses
 `.claude/settings.json` setting `idleCompaction` to anything but `false`: a bot is never

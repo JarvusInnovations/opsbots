@@ -32,6 +32,11 @@ const TARGETS: Target[] = [
     outfile: "skills/opsbot-host/scripts/opsbot-host.mjs",
     define: "__OPSBOT_HOST_VERSION__",
   },
+  {
+    entry: "src/opsbot-discord/bin.ts",
+    outfile: "skills/opsbot-discord/scripts/opsbot-discord.mjs",
+    define: "__OPSBOT_DISCORD_VERSION__",
+  },
 ];
 
 const check = process.argv.includes("--check");

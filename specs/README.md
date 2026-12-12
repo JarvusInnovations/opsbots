@@ -16,6 +16,7 @@ October 2026. Written from three running bots and one retired one. The `mothersh
 | `skills/opsbot-core.md` | The loop: cycle, check, cold start, liveness, the `opsbot.d/` contracts |
 | `skills/opsbot-host.md` | The Linux user under a bot: bootstrap, desktop, browser, status |
 | `skills/opsbot-slack.md` | Slack: the app manifest, listener, event reader, escalation DM, install and status |
+| `skills/opsbot-discord.md` | Discord: the bot user, the Gateway listener, the reader, the escalation DM, the guarded post command, install and status |
 | `skills/opsbot-github.md` | GitHub: the activity input, the ETag watcher, failed runs, notifications, the start-pack section, the scoped merge script |
 - `writing.md`: the house style for every bot's messages, on every surface.
 - `persona.md`: what a bot's personality file holds and the limits it works inside.
