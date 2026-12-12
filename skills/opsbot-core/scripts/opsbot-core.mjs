@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-84-gd92dd9b" : "dev";
+    VERSION = true ? "v0.24.0-93-g09833fb" : "dev";
   }
 });
 
@@ -1916,7 +1916,7 @@ var init_reference = __esm({
           },
           {
             usage: "cycle end --records N [--degraded] [--summary TEXT]",
-            summary: "Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (with `repo_sync: sync` or `push`, the checkout's own unpushed commits are synced or pushed as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle."
+            summary: "Pin the watermark to this cycle's check time (refuses a future time, a backwards move, or no check since the lock); run `cycle.d/end/`; log `finished`; commit, push, release (first putting back the record paths gitsheets-axi left behind in the index, whatever `repo_sync` is) (with `repo_sync: sync` or `push`, the checkout's own unpushed commits are synced or pushed as at `cycle begin`, and the closing line says `records pushed` or `records not pushed: <why>`); print `next <s> <reason>` (or, when a wake file gained lines since this cycle's check, `arrived: <n> on <file>` and `next 0 arrived` with no `wake` field: run `cycle begin` again at once) and, with `wake.files` set, the `wake` field with the monitor's deadline bounded by that next wake. With `loop.schedule: monitor`, the `wake` field holds the one schedule Monitor call (exits on a wake-file line or `cycle due`), and nothing else schedules the next cycle. With `sleep` set, a `sleep` field may replace `wake`, as at `cycle begin`. Each `cycle-end` recall with rows prints them in a `recall` field (a recall that cannot run is one line there). When the memory review is due, one `memory` line says so with the command to run, and a `routines` field names each other due routine; neither blocks the cycle."
           },
           {
             usage: "check --peek",
@@ -1938,7 +1938,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. A bot's `bin/start` shim calls this."
+            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
@@ -1972,7 +1972,11 @@ var init_reference = __esm({
         commands: [
           {
             usage: "record status",
-            summary: "Each sheet in `.gitsheets/` with the recalls that name it (`record.recall` in `opsbot.json`) and its open-row count by each recall's filter (`today` resolved in `timezone`); a sheet no recall names is flagged, and a recall that cannot run (a missing sheet, a failing query) says why. Runs `gitsheets-axi query` (or `OPSBOT_GITSHEETS_AXI`) and writes nothing."
+            summary: "Each sheet in `.gitsheets/` with the recalls that name it (`record.recall` in `opsbot.json`) and its open-row count by each recall's filter (`today` resolved in `timezone`); a sheet no recall names is flagged, and a recall that cannot run (a missing sheet, a failing query) says why. A `stale` line counts the record paths `git status` shows as staged changes that would undo their own commit (gitsheets-axi commits without updating the checkout) and names what puts them back. Runs `gitsheets-axi query` (or `OPSBOT_GITSHEETS_AXI`) and writes nothing."
+          },
+          {
+            usage: "record refresh",
+            summary: "Put back to `HEAD`, in the index and the working tree, the record paths gitsheets-axi left behind (each holds what an earlier commit holds, so nothing is lost), and print them; anything else, a person's edit included, is left alone. `cycle end` does the same every cycle."
           }
         ]
       },
@@ -2047,7 +2051,7 @@ var init_reference = __esm({
           },
           {
             usage: "infra install|uninstall|status [--dry-run]",
-            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, and an `escalate` warning when `opsbot.d/escalate.d/` holds no script."
+            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it."
           }
         ]
       },
@@ -4969,8 +4973,14 @@ function slotOn(def, day, timeZone) {
   const [h, mi] = def.at.split(":").map(Number);
   return instantOf(day.y, day.m, day.d, h, mi, timeZone);
 }
-function latestSlot(def, now, timeZone) {
+function startMs(def, timeZone) {
   const since2 = sinceMs(def.since, timeZone);
+  if (since2 !== null) return since2;
+  const added = def.added ? Date.parse(def.added) : NaN;
+  return Number.isNaN(added) ? null : added;
+}
+function latestSlot(def, now, timeZone) {
+  const since2 = startMs(def, timeZone);
   for (let back = 0; back <= 8; back++) {
     const day = dayAt(now, -back, timeZone);
     if (!def.days.includes(day.dow)) continue;
@@ -4981,7 +4991,7 @@ function latestSlot(def, now, timeZone) {
   return null;
 }
 function nextSlot(def, now, timeZone) {
-  const since2 = sinceMs(def.since, timeZone);
+  const since2 = startMs(def, timeZone);
   const from = since2 !== null && since2 > now ? since2 : now;
   for (let fwd = 0; fwd <= 8; fwd++) {
     const day = dayAt(from, fwd, timeZone);
@@ -5010,7 +5020,7 @@ function computeState(def, runs, now, timeZone) {
       key: due3 ? `routine:${def.id}:slot:${iso(slot)}` : null
     };
   }
-  const since2 = sinceMs(def.since, timeZone);
+  const since2 = startMs(def, timeZone);
   const anchor = last ? last.atMs : since2;
   if (anchor === null) return { ...base2, due: true, dueAt: null, next: null, key: `routine:${def.id}:after:never` };
   const dueAt = anchor + def.intervalDays * DAY2;
@@ -5020,7 +5030,7 @@ function computeState(def, runs, now, timeZone) {
     due: due2,
     dueAt: due2 ? dueAt : null,
     next: due2 ? null : dueAt,
-    key: due2 ? `routine:${def.id}:after:${last ? last.at : `since:${def.since}`}` : null
+    key: due2 ? `routine:${def.id}:after:${last ? last.at : def.since ? `since:${def.since}` : `added:${def.added}`}` : null
   };
 }
 function parseDefinition(file, text) {
@@ -5138,6 +5148,7 @@ function definitionFiles(root, dir, head2) {
 }
 function readDefinitions(root, s, opts = {}) {
   const head2 = opts.head !== false && hasHead(root);
+  const committed2 = head2 || hasHead(root);
   const files = definitionFiles(root, s.routines.dir, head2);
   const defs = [];
   const problems = [];
@@ -5156,6 +5167,7 @@ function readDefinitions(root, s, opts = {}) {
       continue;
     }
     seen.set(r.def.id, f.file);
+    if (!r.def.since && committed2) r.def.added = addedAt(root, f.file);
     defs.push(r.def);
   }
   return { defs, problems, files: files.length };
@@ -5207,6 +5219,11 @@ function writeBranchRun(root, branch, r) {
   const filed = routineRecord(rec);
   stage(root, { routines: [filed] });
   return { file: branchRunFile(branch, r.routine, at, filed.hash), id };
+}
+function addedAt(root, file) {
+  const r = git(root, ["log", "-1", "--no-renames", "--diff-filter=A", "--format=%cI", "HEAD", "--", file]);
+  const t = r.code === 0 ? r.stdout.trim() : "";
+  return t && !Number.isNaN(Date.parse(t)) ? t : null;
 }
 var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS2, DOW;
 var init_routine_store = __esm({
@@ -11399,8 +11416,8 @@ function sweep(root, opts) {
   }
   const { settings, text } = loadSettings(root);
   const branch = logBranch(root);
-  const startMs = nowMs();
-  const NOW = iso(startMs);
+  const startMs2 = nowMs();
+  const NOW = iso(startMs2);
   const inputs = [];
   const failed = (input, error, n = 0, quiet = 0) => inputs.push({ input, ok: false, new: n, quiet, error });
   let wm = readWatermark(root);
@@ -11410,7 +11427,7 @@ function sweep(root, opts) {
   } else {
     if (wm !== null) failed("watermark", "the log tip's Watermark trailer is not one ISO-8601 UTC time");
     wm = null;
-    sinceMs2 = startMs - FIRST_RUN_HOURS * 36e5;
+    sinceMs2 = startMs2 - FIRST_RUN_HOURS * 36e5;
   }
   const SINCE = fast ? fast.since : iso(sinceMs2);
   const seen = readSeen(root);
@@ -11464,8 +11481,8 @@ function sweep(root, opts) {
     let problems = [];
     let files = 0;
     try {
-      const r = loadRoutines(root, settings, startMs);
-      got = routineItems(r, settings, startMs, cliInvocation()).map((it) => ({ ...it, input: "routines" }));
+      const r = loadRoutines(root, settings, startMs2);
+      got = routineItems(r, settings, startMs2, cliInvocation()).map((it) => ({ ...it, input: "routines" }));
       problems = r.problems;
       files = r.files;
     } catch (e) {
@@ -11499,10 +11516,10 @@ function sweep(root, opts) {
   if (blocked) failed("commit", `cannot commit: ${blocked}`);
   const failedList = () => inputs.filter((i) => !i.ok).map((i) => ({ input: i.input, error: i.error ?? "" }));
   let outcome = failedList().length ? "degraded" : NEW > 0 ? "new" : "nothing-new";
-  return { check: branchState(root, branch, settings, { opts, fast, outcome, inputs, items, recorded, NOW, SINCE, startMs, blocked, failed, failedList, realInputs }) };
+  return { check: branchState(root, branch, settings, { opts, fast, outcome, inputs, items, recorded, NOW, SINCE, startMs: startMs2, blocked, failed, failedList, realInputs }) };
 }
 function finishCheck(root, settings, o) {
-  const { outcome, fast, items, NEW, startMs, realInputs, failedList } = o;
+  const { outcome, fast, items, NEW, startMs: startMs2, realInputs, failedList } = o;
   const cur = readWatermark(root);
   const n = realInputs().length;
   const code = outcome === "nothing-new" ? 0 : outcome === "new" ? 10 : 20;
@@ -11515,14 +11532,14 @@ function finishCheck(root, settings, o) {
   const output = { check: line };
   if (fl.length) output.failed = fl;
   if (NEW > 0) {
-    const deco = itemRecall(root, settings, startMs, items);
+    const deco = itemRecall(root, settings, startMs2, items);
     output.items = items.map((it, i) => renderItem(it, i + 1, NEW, settings.gate_word, deco.byItem[i]));
     if (deco.failed.length) output.recall = deco.failed;
   }
   return { code, outcome, line, output };
 }
 function branchState(root, branch, settings, c) {
-  const { opts, fast, recorded, NOW, SINCE, startMs, failed, failedList, realInputs, items } = c;
+  const { opts, fast, recorded, NOW, SINCE, startMs: startMs2, failed, failedList, realInputs, items } = c;
   let outcome = c.outcome;
   const NEW = items.length;
   const lineFor = () => {
@@ -11554,7 +11571,7 @@ function branchState(root, branch, settings, c) {
     const subject = outcome === "nothing-new" ? "nothing new" : outcome === "new" ? `${NEW} new` : `degraded, ${NEW} new`;
     let why = null;
     if (quiet) {
-      const w = writeQuiet(root, branch, { now: NOW, watermark: advance ?? branchWatermark(root, branch), check: kind, since: SINCE, extra: hookTimes }, startMs, trailers());
+      const w = writeQuiet(root, branch, { now: NOW, watermark: advance ?? branchWatermark(root, branch), check: kind, since: SINCE, extra: hookTimes }, startMs2, trailers());
       if (!w.ok) why = w.why;
     } else if (opts.mode && outcome !== "nothing-new") {
       stage(root, { cycles: [lineFor()], seen });
@@ -11577,7 +11594,7 @@ function branchState(root, branch, settings, c) {
       }
     }
   }
-  return { ...finishCheck(root, settings, { outcome, fast, items, NEW, startMs, realInputs, failedList }), program };
+  return { ...finishCheck(root, settings, { outcome, fast, items, NEW, startMs: startMs2, realInputs, failedList }), program };
 }
 function checkCommand(args) {
   const { flags } = parseArgs(args, { bool: ["no-commit", "peek"] }, CHECK_USAGE);
@@ -13261,6 +13278,10 @@ var init_hook = __esm({
 // src/opsbot-core/commands/start.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { mkdirSync as mkdirSync6 } from "node:fs";
+function runtimeNotice(env = process.env) {
+  if (env.HERDR_ENV) return null;
+  return "not inside herdr (HERDR_ENV is not set): the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person to restart it. herdr is the only runtime the kit supports: run `herdr`, then start the session in one of its panes";
+}
 function autocompactTokens(v) {
   if (!v) return null;
   const m = String(v).trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
@@ -13342,7 +13363,10 @@ function startCommand(args) {
   const streamEnv = streamEnvOf(s);
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
-  if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
+  const notice2 = runtimeNotice();
+  if (flags["dry-run"]) return { start: "would run", cwd: root, ...notice2 ? { runtime: notice2 } : {}, argv };
+  if (notice2) process.stderr.write(`start: ${notice2}
+`);
   if (memory) mkdirSync6(memory, { recursive: true });
   markWriter(root);
   const window = autocompactTokens(s.loop.autocompact);
@@ -13853,6 +13877,7 @@ function cycleEndBranch(root, settings, text, branch, o) {
   if (sleep) writeSleep(root, sleep);
   const files = changedMemoryFiles(root, settings);
   const progWhy = files.length ? commitOnly(root, files, "chore(bot): the files the cycle changed") : null;
+  resetStaleSheetPaths(root);
   let own = null;
   let prog = null;
   if (settings.repo_sync === "sync") {
@@ -14671,6 +14696,7 @@ function infraCommand(args) {
     if (discover(root, "escalate").scripts.length === 0) {
       out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
     }
+    out.runtime = runtimeLine(settings);
     if (settings.sleep) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
@@ -14731,6 +14757,12 @@ function infraCommand(args) {
     ]
   };
 }
+function runtimeLine(settings) {
+  const rt = runtimeFor(settings);
+  const found2 = rt.get(settings.runtime.agent);
+  if (found2.ok) return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it`;
+  return `${rt.name} cannot find the session (${found2.code}: ${found2.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
+}
 var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_SUFFIXES;
 var init_infra = __esm({
   "src/opsbot-core/commands/infra.ts"() {
@@ -14742,6 +14774,7 @@ var init_infra = __esm({
     init_repo();
     init_settings();
     init_sleep();
+    init_runtime();
     init_logbranch();
     INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
     SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
@@ -15700,8 +15733,18 @@ var init_wake2 = __esm({
 });
 
 // src/opsbot-core/commands/record.ts
+function staleLine(n, cli) {
+  return `${n} record path${n === 1 ? "" : "s"} in git status as staged changes that would undo ${n === 1 ? "its" : "their"} last commit: gitsheets-axi commits records without updating the checkout's index or files. Nothing is lost (each path holds what an earlier commit holds); \`cycle end\` puts ${n === 1 ? "it" : "them"} back, or run \`${cli} record refresh\` now`;
+}
 function recordCommand(args) {
   const [sub, ...rest] = args;
+  if (sub === "refresh") {
+    parseArgs(rest, {}, RECORD_USAGE);
+    const root2 = requireRoot();
+    const put = resetStaleSheetPaths(root2);
+    if (put.length === 0) return { record: "nothing to refresh \xB7 no record path is left behind in the index" };
+    return { record: `refreshed ${put.length} record path${put.length === 1 ? "" : "s"} to HEAD in the index and the working tree`, paths: put };
+  }
   if (sub !== "status") throw usageError(sub ? `unknown record subcommand ${sub}` : "record needs a subcommand", RECORD_USAGE);
   parseArgs(rest, {}, RECORD_USAGE);
   const root = requireRoot();
@@ -15738,6 +15781,8 @@ function recordCommand(args) {
     record: `${sheets.length} sheet${sheets.length === 1 ? "" : "s"} \xB7 ${recalls.length} recall${recalls.length === 1 ? "" : "s"}${unnamed ? ` \xB7 ${unnamed} no recall names` : ""}${failing ? ` \xB7 ${failing} recall${failing === 1 ? "" : "s"} cannot run` : ""}`,
     sheets: rows
   };
+  const stale2 = staleSheetPaths(root);
+  if (stale2.length) out.stale = staleLine(stale2.length, cliInvocation());
   const help = [];
   if (unnamed) help.push("Give each flagged sheet a recall in record.recall (opsbot.json), or retire the sheet");
   if (failing) help.push(`Run \`${cliInvocation()} settings validate\` for the reason in full`);
@@ -15753,7 +15798,8 @@ var init_record2 = __esm({
     init_record();
     init_repo();
     init_settings();
-    RECORD_USAGE = "record status";
+    init_sync();
+    RECORD_USAGE = "record status | record refresh";
   }
 });
 
