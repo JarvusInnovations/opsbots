@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-12
+pr: 199
 depends: []
 specs:
   - specs/README.md
@@ -40,12 +42,19 @@ which a public repo cannot hold. Building it would mean inventing that design he
 
 ## Validation
 
-- [ ] Every file under `specs/` has a row; no row names a file that does not exist.
-- [ ] Each row's state agrees with `plans/`: the only `planned` plan is `permissions-render`,
+- [x] Every file under `specs/` has a row; no row names a file that does not exist.
+- [x] Each row's state agrees with `plans/`: the only `planned` plan is `permissions-render`,
       and only `permissions.md` says planned.
-- [ ] Nothing in the README, docs, help or SKILL.md claims `permissions render` runs.
-- [ ] `bun run check`, `bun run type-check` and the full `bun test` pass (no code changed).
+- [x] Nothing in the README, docs, help or SKILL.md claims `permissions render` runs.
+- [x] `bun run check`, `bun run type-check` and the full `bun test` pass (no code changed).
 
 ## Notes
 
+- Rebased twice over #192 (Discord) and #195 (the merge command); the table keeps #192's Discord
+  row and follows #195's wording for GitHub and permissions.
+- Full suite: 1091 pass, 2 skip, 1 fail (the gmail-push backstop race, which also failed once on
+  rerun and passed on the second; this change touches no code).
+
 ## Follow-ups
+
+- None.
