@@ -112,8 +112,22 @@ You should see `Installed 3 skills`. The skills land in `.agents/skills/`, linke
 `.claude/skills/`, and are pinned in `skills-lock.json`. Their commands are not on your `PATH`:
 run them as `.agents/skills/<skill>/scripts/<skill>` from the repo root.
 
-**4. Write the rule card** at `protocols/rule-card.md`. The bot rereads it at every start, so
-it holds only what must hold on every turn ([what belongs in it](docs/getting-started.md#4-write-the-rule-card)):
+**4. Scaffold the bot:**
+
+```bash
+.agents/skills/opsbot-core/scripts/opsbot-core init --surface slack
+```
+
+`init` writes five files and overwrites none: `opsbot.json` with the few keys a bot needs
+([every key explained](docs/getting-started.md#5-check-opsbotjson)), a rule-card stub at
+`protocols/rule-card.md`, the two-line `bin/start`, a `CLAUDE.md` with its "Routine
+operations" section, and a `.claude/settings.json` that allows the core's command and the Slack
+post command. It ends with the next steps, every command by its full path. `--dry-run` shows the
+plan first; without `--name`, the bot is named after the repo's directory.
+
+**5. Fill in the rule card and `CLAUDE.md`.** Replace every `TK`. The bot rereads the rule card
+at every start, so it holds only what must hold on every turn
+([what belongs in it](docs/getting-started.md#4-scaffold-the-bot-and-write-the-rule-card)):
 
 ```markdown
 # My Bot: rule card
@@ -128,34 +142,20 @@ dealings with the example.org support desk team.
 5. When a check is degraded, tell the operator what could not be read.
 ```
 
-**5. Write `opsbot.json`** at the repo root ([every key explained](docs/getting-started.md#5-write-opsbotjson)):
-
-```json
-{
-  "name": "mybot",
-  "display_name": "My Bot",
-  "mark": "🤖",
-  "timezone": "America/New_York",
-  "rule_card": "protocols/rule-card.md",
-  "gate_word": "GOAHEAD",
-  "loop": { "mode": "dispatcher", "schedule": "monitor" },
-  "runtime": { "adapter": "herdr", "agent": "mybot" },
-  "repo_sync": "sync"
-}
-```
-
-**6. Commit, validate, and look at the launch line:**
+**6. Commit, validate, and look at the launch line** (the `git add` line is the one `init`
+printed):
 
 ```bash
-git add opsbot.json protocols .agents .claude skills-lock.json
-git commit -m "feat: mybot settings, rule card and the kit"
+git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json
+git commit -m "feat: mybot scaffold"
 .agents/skills/opsbot-core/scripts/opsbot-core settings validate --head
-.agents/skills/opsbot-core/scripts/opsbot-core start --dry-run
+bin/start --dry-run
 ```
 
-`settings validate` prints `settings: valid · opsbot.json at HEAD`. `start --dry-run` prints
-`start: would run` and the `claude` command it would launch: the model, the compaction window,
-the hooks and the first prompt.
+`settings validate` prints `settings: valid · opsbot.json at HEAD`; it refuses a rule card that
+is not committed. `bin/start --dry-run` prints `start: would run` and the `claude` command it
+would launch: the model, the compaction window, the hooks and the first prompt. To write the
+files by hand instead, see [getting started](docs/getting-started.md#by-hand).
 
 **7. Add a control surface**: the chat where you and your teams talk to the bot. Slack,
 WhatsApp, Google Chat and Discord are available, each with its own setup guide:
@@ -187,7 +187,7 @@ Every `status` row should say `ok`. A row that does not prints the command that 
 checkout, run:
 
 ```bash
-.agents/skills/opsbot-core/scripts/opsbot-core start
+bin/start           # calls .agents/skills/opsbot-core/scripts/opsbot-core start
 ```
 
 The session opens, reads its cold-start pack, and runs `cycle begin`. A quiet cycle ends with a

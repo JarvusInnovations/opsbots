@@ -13,6 +13,7 @@ import { watchdogCommand, nudgeCommand } from "./commands/liveness.js";
 import { infraCommand } from "./commands/infra.js";
 import { hookCommand } from "./commands/hook.js";
 import { startCommand } from "./commands/start.js";
+import { initCommand } from "./commands/init.js";
 import { sleepCommand } from "./commands/sleep.js";
 import { memoryCommand } from "./commands/memory.js";
 import { routinesCommand } from "./commands/routines.js";
@@ -51,6 +52,7 @@ const COMMANDS: Record<string, AxiCliCommand<undefined>> = {
   log: (a) => logCommand(a),
   settings: (a) => settingsCommand(a),
   start: (a) => startCommand(a),
+  init: (a) => initCommand(a),
   memory: (a) => memoryCommand(a),
   routines: (a) => routinesCommand(a),
   wake: (a) => wakeCommand(a),

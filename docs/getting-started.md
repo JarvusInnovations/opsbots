@@ -155,10 +155,40 @@ $core          # with no settings yet:
 
 ```
 bot: no valid opsbot.json in this repo
-help[2]: "Copy the skill's templates/opsbot.json to the repo root as opsbot.json, fill it in, and commit it",...
+help[2]: "Run `/home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core init` to write a minimal opsbot.json, the rule card and bin/start, then commit them (or copy the skill's templates/opsbot.json, fill it in, and commit it)",...
 ```
 
-## 4. Write the rule card
+## 4. Scaffold the bot and write the rule card
+
+One command writes the files every bot starts with. See what it would do first:
+
+```bash
+$core init --surface slack --dry-run
+```
+
+Then run it without `--dry-run`:
+
+```
+init: wrote 5 · skipped 0 · bot mybot · surface slack
+root: /home/mybot/mybot
+wrote[5]: opsbot.json,protocols/rule-card.md,bin/start,CLAUDE.md,.claude/settings.json
+next[6]: 1. Replace every TK in /home/mybot/mybot/protocols/rule-card.md and /home/mybot/mybot/CLAUDE.md,"2. cd /home/mybot/mybot && git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json && git commit -m \"feat: mybot scaffold\"",3. /home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core settings validate --head,4. /home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core start --dry-run,...
+```
+
+| File | What it is |
+| --- | --- |
+| `opsbot.json` | The loop's settings, with only the keys a new bot needs ([step 5](#5-check-opsbotjson)) |
+| `protocols/rule-card.md` | The rule card, with `TK` where you fill in (below) |
+| `bin/start` | Two lines that run `$core start` with any flags you give it |
+| `CLAUDE.md` | A "Routine operations" section: what is inside the bot's boundary. The bot reads it, and so does Claude Code's auto permission mode. Replace its `TK`s too |
+| `.claude/settings.json` | `autoCompactEnabled: true` and allow rules for the core's command and, with `--surface slack`, `whatsapp` or `discord`, that skill's guarded `post`. A person reviews every change to this file ([permissions](../specs/permissions.md)) |
+
+`init` never overwrites a file. In a repo that already has some of them, it lists each under
+`skipped`, and an existing `opsbot.json` keeps its own names and rule-card path. Without
+`--name`, the bot is named after the repo's directory (`mybot` here). `--surface` is `slack`,
+`whatsapp`, `google-chat`, `discord` or `none` (the default); it picks the allow rule and the last steps.
+
+### The rule card
 
 The rule card is one page the bot reads whole at every start, resume and compaction, before
 anything else. Because it is read every time, it is the most expensive place to put a rule.
@@ -178,7 +208,8 @@ What does **not** belong there:
 - Procedures for one kind of work: put them in a skill or a protocol file the card points at.
 - Facts (people, accounts, decisions): put them in records.
 
-Write it at `protocols/rule-card.md`:
+`init` wrote a stub at `protocols/rule-card.md`. Replace every `TK` in it. Filled in, it reads
+like this:
 
 ```markdown
 # My Bot: rule card
@@ -200,15 +231,16 @@ A bot may also have a short personality file, `specs/persona.md`: a name, a mark
 paragraphs of backstory at most, and where the character may and may not show. The shape is in
 [specs/persona.md](../specs/persona.md). It is optional.
 
-## 5. Write `opsbot.json`
+## 5. Check `opsbot.json`
 
 `opsbot.json` holds every loop setting, in one place. The bot reads it as committed at `HEAD`,
-so what runs is what was reviewed. Write it at the repo root:
+so what runs is what was reviewed. `init` wrote this (your time zone is the host's). Change
+`display_name` to how the bot names itself, such as `My Bot`:
 
 ```json
 {
   "name": "mybot",
-  "display_name": "My Bot",
+  "display_name": "mybot",
   "mark": "🤖",
   "timezone": "America/New_York",
   "rule_card": "protocols/rule-card.md",
@@ -239,11 +271,25 @@ the core's [SKILL.md](../skills/opsbot-core/SKILL.md#settings-opsbotjson). Keys 
 to change later: `cadence` (how long to wait between cycles, by time of day), `liveness` (when
 the watchdog and nudge act), `memory`, `record`, `references`, `sleep`.
 
+### By hand
+
+Everything `init` writes, you can write yourself; the files are the same:
+
+- `opsbot.json`: copy `.agents/skills/opsbot-core/templates/opsbot.json` (every key, each with a
+  comment) to the repo root and cut it down, or write the block above.
+- The rule card: copy `templates/rule-card.md` to the path `rule_card` names. `settings
+  validate` refuses a `rule_card` that is not committed.
+- `bin/start`: copy `templates/bin/start` and make it executable.
+- `CLAUDE.md`: paste `templates/claude/routine-operations.md` into it. In a repo that already has
+  a `CLAUDE.md`, this is the step `init` leaves to you.
+- `.claude/settings.json`: copy `templates/claude/settings.json` and add a rule per command the
+  bot runs every cycle.
+
 ## 6. Commit, validate and dry-run
 
 ```bash
-git add opsbot.json protocols .agents .claude skills-lock.json
-git commit -m "feat: mybot settings, rule card and the kit"
+git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json
+git commit -m "feat: mybot scaffold"
 $core settings validate --head
 ```
 
@@ -252,18 +298,24 @@ settings: valid · opsbot.json at HEAD
 ```
 
 `--head` checks the committed file, which is what the bot runs. Without it, `settings validate`
-checks the working copy.
+checks the working copy, and a rule card that is not committed yet is only a note. A `rule_card`
+that names a file `HEAD` does not have is refused:
+
+```
+settings: invalid · opsbot.json at HEAD · 1 problem
+problems[1]: "rule_card \"protocols/rule-card.md\" does not exist at HEAD (it is in the working tree: commit it); run `/home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core init` to write a stub there, or write the card and commit it"
+```
 
 Now see how the session would be launched:
 
 ```bash
-$core start --dry-run
+bin/start --dry-run
 ```
 
 ```
 start: would run
 cwd: /home/mybot/mybot
-argv[10]: claude,"--permission-mode",auto,"--model",opus,"--settings","{\"autoCompactEnabled\":true,\"idleCompaction\":false,...}","--name","bot:mybot","My Bot cycle. Follow the opsbot-core skill: start with `.agents/skills/opsbot-core/scripts/opsbot-core cycle begin`."
+argv[10]: claude,"--permission-mode",auto,"--model",opus,"--settings","{\"autoCompactEnabled\":true,\"idleCompaction\":false,...}","--name","bot:mybot","mybot cycle. Follow the opsbot-core skill: start with `.agents/skills/opsbot-core/scripts/opsbot-core cycle begin`."
 ```
 
 `start` passes everything the bot needs in one `--settings` object: the compaction window,
@@ -358,10 +410,10 @@ herdr
 In a pane whose working directory is the bot's checkout, run:
 
 ```bash
-.agents/skills/opsbot-core/scripts/opsbot-core start
+bin/start
 ```
 
-If you prefer a short command, add a two-line `bin/start` to the repo and commit it:
+`bin/start` is the two lines `init` wrote; it runs `$core start` with any flags you give it:
 
 ```bash
 #!/usr/bin/env bash
@@ -388,7 +440,7 @@ cannot reach it there.
 After a restart of the host or of herdr, resume the same session rather than a new one:
 
 ```bash
-.agents/skills/opsbot-core/scripts/opsbot-core start --continue
+bin/start --continue
 ```
 
 ## 9. Check that it is alive
@@ -475,8 +527,8 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
 - **Routines.** Copy `templates/routines/weekly-backup-check.md` to `routines/`. It is an
   example: its `since` is in the past, so it is due the moment you copy it. Change the schedule
   and the instructions, then `$core routines validate`.
-- **Permissions.** In `.claude/settings.json`, allow the commands the bot runs every cycle, each
-  by its own path, so they need no approval. For example:
+- **Permissions.** `init` wrote `.claude/settings.json` with allow rules for the core and the
+  Slack post command, each by its own path, so they need no approval:
 
   ```json
   { "permissions": { "allow": [
@@ -485,12 +537,13 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
   ] } }
   ```
 
-  Keep every rule narrow. A person reviews and merges every change to this file. See
+  Add one rule for each script you put in `bin/`. Keep every rule narrow. A person reviews and merges every change to this file. See
   [specs/permissions.md](../specs/permissions.md). (Its `permissions render` command is planned,
   not built.)
-- **CLAUDE.md.** Give the bot's repo a `CLAUDE.md` with a "Routine operations" section that
-  says what is inside the bot's boundary: its accounts, its channels, its repo. Claude Code's
-  auto permission mode reads it.
+- **CLAUDE.md.** Keep its "Routine operations" section (from `init`, or
+  `templates/claude/routine-operations.md`) true as the bot gains accounts, channels and
+  scripts: it says what is inside the bot's boundary, and Claude Code's auto permission mode
+  reads it.
 - **More control surfaces**: [WhatsApp](surfaces/whatsapp.md),
   [Google Chat](surfaces/google-chat.md), [Slack](surfaces/slack.md),
   [Discord](surfaces/discord.md).

@@ -16,7 +16,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { OLD_TOP_KEYS, oldSettingProblems } from "./legacy.js";
 import { DEFAULT_LOG_BRANCH } from "./log.js";
-import { shimPath } from "./invocation.js";
+import { cliInvocation, shimPath } from "./invocation.js";
 import { isValidTimeZone, showHead } from "./repo.js";
 import { recallEntries, recordProblems, type Recall } from "./record.js";
 import { hostWorktreesProblems } from "./treehouse.js";
@@ -781,7 +781,7 @@ export function loadSettings(root: string): LoadedSettings {
     throw new AxiError(`${SETTINGS_FILE} is not committed in this checkout`, "CANNOT_RUN", [
       existsSync(join(root, SETTINGS_FILE))
         ? `Commit ${SETTINGS_FILE}: what runs is what was reviewed`
-        : `Copy the skill's templates/opsbot.json to ${SETTINGS_FILE}, fill it in, and commit it`,
+        : `Run \`${cliInvocation()} init\` to write a minimal ${SETTINGS_FILE}, then commit it (or copy the skill's templates/opsbot.json, fill it in, and commit it)`,
     ]);
   }
   const { raw, problems } = parseSettingsText(text, `${SETTINGS_FILE} at HEAD`);
