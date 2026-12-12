@@ -11,7 +11,12 @@ the protocol. Everything else (sheets, guards, channels, delivery) is another sk
 .agents/skills/opsbot-core/
   SKILL.md                 protocol prose + generated command reference
   scripts/opsbot-core      bash shim → scripts/opsbot-core.mjs (committed bundle, node ≥ 20)
-  templates/opsbot.json    the settings file template
+  templates/opsbot.json    the settings file template, every key with a comment
+  templates/rule-card.md   the rule-card stub `init` writes (TK where the operator fills in)
+  templates/bin/start      the two-line `bin/start` shim `init` writes
+  templates/claude/routine-operations.md  the "Routine operations" section of a bot's CLAUDE.md
+  templates/claude/settings.json          the starter `.claude/settings.json`: allow rules and
+                                          `autoCompactEnabled` (see specs/permissions.md)
   templates/*.service|timer  systemd user units for watchdog, nudge, monitors and the sleep timer
   templates/routines/*.md    an example routine definition to copy into `routines/`
   templates/gitsheets/*.toml optional sheet configs for the `routines` definitions (see *Routines*)
@@ -50,7 +55,7 @@ The bot's own files the skill reads and writes:
 | --- | --- |
 | `name`, `mark` | the bot's name (`[a-z][a-z0-9-]*`, used in unit names and cache paths) and the emoji mark every message opens with |
 | `timezone` | IANA zone for the cadence hours and every human-facing time; default `UTC` |
-| `rule_card` | repo path of the rule card the cold-start pack opens with, read at `HEAD`; optional |
+| `rule_card` | repo path of the rule card the cold-start pack opens with, read at `HEAD`; optional; when set, the file must exist (see `settings validate` below) |
 | `gate_word` | optional; capital letters only; the check flags its presence as a whole word, never judges it; on an item whose adapter says its author cannot give it (`gate_word_void`), the flag says it does not count |
 | `display_name` | optional; how the bot names itself in the standard loop prompt; default `name` |
 | `loop.prompt` | optional. Unset (the standard), the kit builds it: `<display_name> cycle[ (<loop.prompt_suffix>)]. Follow the opsbot-core skill: start with \`<core> cycle begin\`.`, where`<core>` is the installed core's path from the repo root (the running shim's when it is inside the repo, else `.agents/skills/opsbot-core/scripts/opsbot-core`, where`npx skills` installs it). With `loop.schedule: "self"` it is prefixed `/loop `; with`"monitor"` it is not. `start`, the nudge and the sleep timer type this prompt, and everything that tells the loop prompt from the operator's words matches it with and without its`/loop `. Set, it is the exact prompt and wins;`settings validate` then adds a note (never a refusal) when it differs from the standard one. With `loop.schedule: "monitor"`an explicit prompt must not start with a slash command (`settings validate` refuses one), since every wake would re-read that command's body |
@@ -89,6 +94,11 @@ key named `//` is a comment and is allowed at any level, since JSON has no comme
 `streams.slack.config_dir` and `streams.discord`, which is checked whole by the validator the
 [opsbot-discord](opsbot-discord.md#settings-streamsdiscord-in-opsbotjson) bundle shares with
 the core.
+A `rule_card` that names a file `HEAD` does not have is refused, plainly (`rule_card
+"<path>" does not exist at HEAD`), with the `init` command that writes a stub: the pack is
+read at `HEAD`, so a card that is not committed is not read. Without `--head`, a card that is
+in the working tree but not yet at `HEAD` is a note, not a refusal (commit it); with `--head`,
+or with the file in neither place, it is a refusal.
 When `.claude/settings.json` sets `autoCompactWindow`, `settings validate` refuses it
 unless it equals `loop.autocompact` (one value, one place). It refuses
 `.claude/settings.json` setting `idleCompaction` to anything but `false`: a bot is never
@@ -162,7 +172,8 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `log seen <key>` | whether the key was reported to the session: from the log branch, staged keys included; the listeners ask it | 0 seen · 1 not |
 | `log writer` | whether this checkout writes the bot's log: `writer: yes` or `no` and why ([The log client library](#the-log-client-library)) | 0 yes · 1 no |
 | `log migrate [--dry-run] [--assign <path>=ledger[:<name>]\|state[:<name>]\|ignore\|keep]...` | moves a bot from the old log files to the log branch, once; see *Moving a bot to the log branch* | 0 · 1 stopped (files to assign, or settings problems; nothing written) · 2 refused (a release too old, a cycle holding the checkout, uncommitted `opsbot.json`) |
-| `settings validate [--head]` | validates the working-tree `opsbot.json` (or the committed one) | 0 · 1 |
+| `settings validate [--head]` | validates the working-tree `opsbot.json` (or the committed one), the rule card's presence, the routine definitions and the recalls; a missing `opsbot.json` names `init` | 0 · 1 |
+| `init [--name <bot>] [--surface slack\|whatsapp\|google-chat\|discord\|none] [--dry-run]` | scaffolds a bot in the checkout it runs in, empty or not; see *Scaffolding a bot* below | 0 · 2 not a git checkout, a bad name or surface |
 | `memory status` | the memory directory: number of memory files (`MEMORY.md` aside), their total bytes, the index's bytes and lines, the oldest unreviewed file's age, when the last review was, and whether one is due, all read from the `memory-review` routine | 0 · 1 memory is off |
 | `memory review --begin` | snapshots the directory into `.git/opsbot-memory-review.json` and prints the worksheet: one row per memory file (name, `type` from its frontmatter when present, bytes, age since its last change, whether it changed since the last review), the protocol, and the path of `references/memory-review.md`. A second `--begin` replaces the snapshot | 0 · 1 memory is off |
 | `memory review --done [--note TEXT]` | diffs the directory against the snapshot, records a run of the `memory-review` routine (outcome `done`, the counts and the note as its notes) and appends `{at, outcome: "memory-review", files, kept, updated, removed, added, note}` to the cycle log, both committed with the next cycle; removes the snapshot | 0 · 1 no snapshot, or memory is off |
@@ -173,6 +184,39 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `routines done <id> --notes TEXT [--outcome done\|partial\|skipped\|blocked] [--checked ITEM]... [--handed-to WHO] [--at ISO]` | records one run: writes the run record, committed with the next cycle; prints where it went and when the routine is next due. Refuses an unknown or inactive routine, missing notes, an unknown outcome and a future `--at` | 0 · 1 refused |
 | `routines validate [--head]` | parses every definition in `routines.dir` (working tree, or `HEAD`) and names each problem: a file that does not parse, an unknown key, a bad id or an id that is not the file's name, a duplicate id, a bad cadence, both a cadence and a slot or neither, a slot without days, a bad time, day or `since` | 0 · 1 |
 | `--version` | the bare version, answered before the command graph loads | 0 |
+
+### Scaffolding a bot (`init`)
+
+`init` writes the smallest set of files with which `settings validate --head` passes and
+`start --dry-run` prints a launch line, once committed. It never overwrites a file: each that
+exists is listed under `skipped` with why, and is left as it is.
+
+| File | What `init` writes |
+| --- | --- |
+| `opsbot.json` | `name`, `display_name` (the name), `mark` 🤖, `timezone` (the host's IANA zone, else `UTC`), `rule_card: "protocols/rule-card.md"`, `gate_word: "GOAHEAD"`, `loop: {mode: "dispatcher", schedule: "monitor"}` (a new bot starts as a dispatcher), `runtime: {adapter: "herdr", agent: <name>}`, `repo_sync: "sync"`. Nothing else: every other key has a working default |
+| the rule card | `templates/rule-card.md` at the path `opsbot.json`'s `rule_card` names (the existing file's, when `opsbot.json` was already there; nothing when it names none) |
+| `bin/start` | `templates/bin/start`, mode 755 |
+| `CLAUDE.md` | `templates/claude/routine-operations.md` under a `# <display name>` heading. An existing `CLAUDE.md` is never edited: when it has no "Routine operations" heading, the skip says so and names the template to paste |
+| `.claude/settings.json` | `templates/claude/settings.json`: `autoCompactEnabled: true` and `permissions.allow` with the core's command, plus, with `--surface slack`, `whatsapp` or `discord`, that skill's guarded `post` command; repo-relative, as the loop prompt names them. Google Chat adds none: it has no guarded post command. Each `bin/` script the bot gets later earns its own rule, in a change a person merges |
+
+No sheet config: the core needs none (the log branch holds the loop's own records), and a
+sheet only helps once a recall in `opsbot.json` names it; the next steps say how to add one.
+`{{name}}`, `{{display_name}}`, `{{mark}}` and `{{gate_word}}` in a template are replaced (from `opsbot.json` when it was already there); every `TK` is the operator's to
+fill. `--name` must match `name`'s pattern; unset, it is the checkout's directory name,
+lowercased, with every run of other characters made one `-` (refused when nothing usable is
+left). `--surface` (default `none`) picks the allow rule and the next steps.
+
+It prints `init: wrote N · skipped M` (`would write` with `--dry-run`, which writes nothing),
+the `wrote` and `skipped` lists, and `next`: numbered steps, every file by its absolute path
+and every command by the path it runs from (the core's as its help prints it; a surface's as
+`<repo>/.agents/skills/<skill>/scripts/<skill>`), never a bare name that is not on `PATH`:
+fill the TKs in the rule card and `CLAUDE.md`; `git add` the files written plus `.agents`,
+`.claude` and `skills-lock.json`, and commit; `settings validate --head`; `start --dry-run`;
+then, with a surface, `npx skills add` for its skill when it is not installed, its `install`,
+and its guide; with none, the guides to choose from.
+
+The manual path (copy `templates/opsbot.json`, write the card, the shim and the two `.claude`
+files by hand) stays documented; `init` writes nothing a person could not.
 
 Every command prints TOON on stdout, errors on stdout with a `help` line, nothing on
 stdout that is not data. Two outputs are text by nature and print as text: `cold-start`

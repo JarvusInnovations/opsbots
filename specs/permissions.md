@@ -88,6 +88,13 @@ may not weigh.
   self-merge as undermining oversight.
 - The rule card: the bot never widens its own permissions and does not route around a block.
 
+The core ships a starter for the two `.claude`-side pieces, which `opsbot-core init` writes
+into a new bot's repo: `templates/claude/settings.json` (the core's command and the chosen
+surface's guarded post command in `permissions.allow`; `autoCompactEnabled: true`) and
+`templates/claude/routine-operations.md` (the "Routine operations" section, with `TK` where the
+operator names the organization, the teams and what never leaves). A person reviews both
+before the first commit, as any change to the permission surface.
+
 ## What the operator applies once per host
 
 `autoMode.environment` and `autoMode.allow` for the bot user, rendered by
