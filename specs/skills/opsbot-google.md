@@ -408,6 +408,7 @@ it too.
 
 ## Rules
 
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)).
 - The wake file says that something arrived and how much, never what. Why: it is read by a
   monitor that prints its lines into the session; a subject line there is mail read by a path
   with no reader's care, and no screen.

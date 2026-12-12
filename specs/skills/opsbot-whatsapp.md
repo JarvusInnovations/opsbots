@@ -238,6 +238,7 @@ draft, never the passage.
 
 ## Rules
 
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)).
 - The skill holds no credential and never talks to WhatsApp. Why: the daemon is the one place
   the session lives, and its scope is the one place "what can this bot read" is decided.
 - The operator sets scopes and operators in whatsapp-axi; `install` and `status` only report
