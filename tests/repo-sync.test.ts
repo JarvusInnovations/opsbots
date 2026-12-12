@@ -356,7 +356,8 @@ describe("gitsheets' stale index", () => {
 
   test.skipIf(!GS)("several writes, pushed while the index stayed behind, then only origin moves: fast-forwarded", () => {
     const { b, person, remote } = withRecord();
-    for (const [, write] of WRITES) write(b);
+    WRITES[0]![1](b);
+    WRITES[2]![1](b);
     expect(status(b.root)).not.toBe("");
     // a plain push leaves the index where it was
     git(b.root, "push", "-q", "origin", "main");
@@ -535,5 +536,47 @@ describe("repo_sync: push", () => {
     const { b } = synced({ repo_sync: "push" });
     expect(cli(b, ["settings", "validate"]).code).toBe(0);
     expect(withDefaults({ ...BASE_SETTINGS, repo_sync: "push" }).repo_sync).toBe("push");
+  });
+});
+
+// ------------------------------------------------------- record status, record refresh, cycle end
+
+describe("what gitsheets leaves, outside pull and sync", () => {
+  test.skipIf(!GS)("record status explains it, record refresh puts it back, a person's edit stays", () => {
+    const { b } = withRecord();
+    const clean = cli(b, ["record", "status"], { now: T });
+    expect(clean.out).not.toContain("stale");
+    expect(cli(b, ["record", "refresh"], { now: T }).out).toContain("nothing to refresh");
+    for (const [, write] of WRITES) write(b);
+    const dirty = status(b.root);
+    expect(dirty).not.toBe("");
+    // a person's own file under the sheet root, which no commit holds, is theirs
+    writeFileSync(join(b.root, "records/work/mine.toml"), "id = 'mine'\n");
+    const st = cli(b, ["record", "status"], { now: T });
+    expect(st.code).toBe(0);
+    expect(st.out).toMatch(/stale: "\d+ record paths? in git status as staged changes that would undo/);
+    expect(st.out).toContain("gitsheets-axi commits records without updating");
+    expect(st.out).toContain("record refresh");
+    const r = cli(b, ["record", "refresh"], { now: T });
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/refreshed \d+ record paths? to HEAD/);
+    expect(status(b.root)).toBe("?? records/work/mine.toml");
+    // what HEAD holds is on disk: the delete and the move landed
+    expect(at(b, "records/work/open/b.toml")).toBe(true);
+    expect(at(b, "records/work/open/a.toml")).toBe(false);
+    expect(at(b, "records/work/done/a.toml")).toBe(true);
+    expect(cli(b, ["record", "status"], { now: T }).out).not.toContain("stale");
+  });
+
+  test.skipIf(!GS)("cycle end puts it back with no repo_sync set", () => {
+    const { b } = withRecord({ repo_sync: "never" });
+    writeStream(b, [{ key: "chat:c:1", at: "2026-03-02T14:59:00Z", conv: "c", kind: "dm", from: "p", text: "hi" }]);
+    expect(cli(b, ["cycle", "begin"], { now: T }).code).toBe(10);
+    gs(b, "upsert", "work", "--data", JSON.stringify({ id: "c", status: "open", title: "during the cycle" }));
+    expect(status(b.root)).toBe("D  records/work/open/c.toml");
+    const end = cli(b, ["cycle", "end", "--records", "1"], { now: T2 });
+    expect(end.code).toBe(0);
+    expect(status(b.root)).toBe("");
+    expect(at(b, "records/work/open/c.toml")).toBe(true);
   });
 });

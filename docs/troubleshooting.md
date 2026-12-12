@@ -21,10 +21,13 @@ $core hook status                                      # the session's hooks
 | What you see | Why | Fix |
 | --- | --- | --- |
 | `cycle begin` exits 20: `no heartbeat scripts are installed, so no stream can be read` | The bot has no input yet | Install a channel (`opsbot-slack install`) or add a script to `opsbot.d/heartbeat.d/` |
+| `infra status` prints `escalate: no script in opsbot.d/escalate.d/` | No channel that can reach you is installed (GitHub and Google have no escalation script), so the watchdog cannot tell anyone the loop stopped | Install Slack or WhatsApp (each adds one), or add your own executable to `opsbot.d/escalate.d/`: it gets the message on stdin |
+| `infra status` shows a unit as `path-differs` | The unit was written with another `PATH`: by an older kit, which copied the shell's, or before the bot user's login files changed | `$core infra install` |
 | `cycle begin` exits 30: `wait · <who> · next <s>` | Another cycle, a rebase or merge, or `index.lock` holds the checkout | Wait. If it persists: `$core lock status`; finish or abort the git operation; `$core lock release --abandon` once the holder is gone |
 | `cycle begin` exits 2, naming `log migrate` | A bot from before v0.17.0 still keeps its log in files | `$core log migrate --dry-run`, then follow the core's SKILL.md, *Moving a bot to the log branch*. A bot more than one release behind updates to the release it names first |
 | No cycle for an hour; the watchdog DMs you | The session ended, waits on a prompt, hit a usage limit, or herdr restarted | In its herdr pane: `$core start --continue`. `$core nudge --dry-run` says why the nudge did not wake it |
 | `nudge` says `outcome: cannot` or `agent_not_found` | herdr is not running, or no agent has the name `runtime.agent` and none runs in the checkout | Start the session in herdr, in the checkout; `herdr agent rename <id> mybot` |
+| `start` prints `runtime: not inside herdr`, or `infra status` says `the nudge cannot reach it` | The session runs outside herdr (tmux, a plain terminal), or herdr has no agent by `runtime.agent` and none in the checkout. herdr is the only runtime adapter: the session runs cycles, but a stopped loop stays stopped | Start the session in a herdr pane in the checkout: `herdr`, then `$core start --continue` |
 | The listener's journal says `nudged after <n>s` for most messages | The session is not arming its own watch at the end of each cycle | Restart with `$core start --continue`; check that `loop.schedule` and the `wake` field in `cycle end` output agree |
 | A cycle prints a `session` line | The session was not started by `start`: a model, window or hook differs | `$core start --continue` in the bot's pane |
 | Every tool is refused: `Reground first: Read …/reground.md whole` | The read gate after a start or compaction | Normal. The bot reads the file whole, with no offset or limit, and the gate opens |
@@ -41,7 +44,7 @@ $core hook status                                      # the session's hooks
 | `record.recall[0] (work) cannot run: … Sheet 'work' isn't in the committed tree` | The sheet config is in the working tree only | Commit `.gitsheets/<sheet>.toml`, then validate again |
 | Refused: no `gitsheets-axi` 2.15.0 or later | The log branch needs it | Run the bootstrap again (it upgrades an older one), or `npm install -g gitsheets-axi` |
 | Refused: `idleCompaction` or `autoMemoryEnabled` in `.claude/settings.json` | The kit sets both itself | Remove those keys from `.claude/settings.json`; use `memory` in `opsbot.json` |
-| `git status` shows staged changes under a sheet's folder that you did not make | `gitsheets-axi` commits records without touching the index, so the index still holds the old content | Leave them. With `repo_sync` `pull` or `sync` the next full cycle puts those paths back to `HEAD`. Never commit them with `git add -A` |
+| `git status` shows staged changes under a sheet's folder that you did not make | `gitsheets-axi` commits records without touching the index, so the index still holds the old content | Leave them, or run `$core record refresh` to put them back now; `$core record status` counts them in its `stale` line. `cycle end` puts them back every cycle, and with `repo_sync` `pull` or `sync` so does the next full cycle. Never commit them with `git add -A` |
 | A `repo-sync` item: the checkout cannot fast-forward | Uncommitted changes, a person's unpushed commit, or a diverged branch | Commit or discard the change, or push the person's commit; the item names both commits |
 | `records not pushed: origin/<branch> has commits this checkout does not` | `repo_sync: push` and someone pushed to the bot's branch | Pull in the bot's checkout (`git pull --ff-only`); the next cycle pushes |
 
@@ -84,6 +87,9 @@ $core hook status                                      # the session's hooks
 | Input degraded: `more than 10 pages` | The window is too large, usually the first check after a long outage | Narrow the scope in `streams.github` (`repos`, `org`, `involves`); see the skill's SKILL.md, *When something is wrong* |
 | Comments arrive only at full checks | The watcher is down, or its wake file is missing from `wake.files` | `opsbot-github status` names which; `$core infra install` |
 | `bin/merge-pr` refuses | The pull request touches a guarded path, its checks are not green, or its head moved | A person merges it, or the bot fixes the cause. `--dry-run` prints every check |
+| `opsbot-github merge` refuses (exit 2) | The pull request touches `bin/`, `.github/` or a settings file, changes the kit's scripts without being exactly a release, changes `merge` in `opsbot.json`, is a release, its checks are not green, or its head moved | A person merges it, or the bot splits it or fixes the cause. `--dry-run` prints every check |
+| `opsbot-github merge` exits 3 | Its own install is not a release by tag, differs from the default branch at origin, or its scripts are not that release's bytes | Reinstall the release by its tag (`npx skills add JarvusInnovations/opsbots#vX.Y.Z ...`), commit on a branch, and merge that by pull request; never edit the kit's scripts |
+| `records not pushed: … unless it is a kit release` | The bot committed a kit update (or an edit to the kit's scripts) straight to its branch | Move the commit to a branch and open a pull request; `opsbot-github merge` lands it if it is exactly a release |
 
 ## WhatsApp
 
@@ -93,6 +99,20 @@ $core hook status                                      # the session's hooks
 | The linked device was logged out | The bot's phone was offline for about two weeks | Relink: `whatsapp-axi auth link --phone <number> --account <account>`; keep the phone online |
 | `FIRST_CONTACT` | The bot never starts a chat with someone new | The person writes to the bot first |
 | `mark failed: <reason>` in the waker's journal | The blue ticks could not be sent | The waker retries three times; nothing to do unless it repeats |
+
+## Discord
+
+Not yet seen in a running bot: the Discord skill has only run against the kit's stand-in. These
+are the failures it is built to report; the full table is in the
+[Discord guide](surfaces/discord.md#when-it-does-not-work).
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| Degraded: `no Discord events file at …; is the listener running?` | The listener has not started | `$core infra install`; `journalctl --user -u opsbot-<bot>-monitor-10-discord-listener` |
+| `opsbot-discord status`: `gateway differs parked … 4014` | The Message Content intent is off | Developer Portal, the application's **Bot** page: switch it on; restart the listener |
+| `gateway differs parked … 4004` | The token is wrong or was reset | Write the new token to the token file; the parked listener tries again |
+| `opsbot-discord post` exits 5 | The token file holds a person's token, or another bot's | Use this bot's token; a bot never posts from a person's account |
+| `opsbot-discord post` exits 7 | A typed `@name`, `@everyone`, `@here` or a role | Write a person as `<@id>`; allow the rest in `allow_mentions` |
 
 ## The host
 

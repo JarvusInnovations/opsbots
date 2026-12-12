@@ -33,7 +33,7 @@ export function homeCommand(): Record<string, unknown> {
     return {
       bot: "no valid opsbot.json in this repo",
       help: [
-        "Copy the skill's templates/opsbot.json to the repo root as opsbot.json, fill it in, and commit it",
+        `Run \`${cli} init\` to write a minimal opsbot.json, the rule card and bin/start, then commit them (or copy the skill's templates/opsbot.json, fill it in, and commit it)`,
         `Run \`${cli} settings validate\` to see what is wrong`,
       ],
     };

@@ -11,7 +11,12 @@ the protocol. Everything else (sheets, guards, channels, delivery) is another sk
 .agents/skills/opsbot-core/
   SKILL.md                 protocol prose + generated command reference
   scripts/opsbot-core      bash shim → scripts/opsbot-core.mjs (committed bundle, node ≥ 20)
-  templates/opsbot.json    the settings file template
+  templates/opsbot.json    the settings file template, every key with a comment
+  templates/rule-card.md   the rule-card stub `init` writes (TK where the operator fills in)
+  templates/bin/start      the two-line `bin/start` shim `init` writes
+  templates/claude/routine-operations.md  the "Routine operations" section of a bot's CLAUDE.md
+  templates/claude/settings.json          the starter `.claude/settings.json`: allow rules and
+                                          `autoCompactEnabled` (see specs/permissions.md)
   templates/*.service|timer  systemd user units for watchdog, nudge, monitors and the sleep timer
   templates/routines/*.md    an example routine definition to copy into `routines/`
   templates/gitsheets/*.toml optional sheet configs for the `routines` definitions (see *Routines*)
@@ -50,7 +55,7 @@ The bot's own files the skill reads and writes:
 | --- | --- |
 | `name`, `mark` | the bot's name (`[a-z][a-z0-9-]*`, used in unit names and cache paths) and the emoji mark every message opens with |
 | `timezone` | IANA zone for the cadence hours and every human-facing time; default `UTC` |
-| `rule_card` | repo path of the rule card the cold-start pack opens with, read at `HEAD`; optional |
+| `rule_card` | repo path of the rule card the cold-start pack opens with, read at `HEAD`; optional; when set, the file must exist (see `settings validate` below) |
 | `gate_word` | optional; capital letters only; the check flags its presence as a whole word, never judges it; on an item whose adapter says its author cannot give it (`gate_word_void`), the flag says it does not count |
 | `display_name` | optional; how the bot names itself in the standard loop prompt; default `name` |
 | `loop.prompt` | optional. Unset (the standard), the kit builds it: `<display_name> cycle[ (<loop.prompt_suffix>)]. Follow the opsbot-core skill: start with \`<core> cycle begin\`.`, where`<core>` is the installed core's path from the repo root (the running shim's when it is inside the repo, else `.agents/skills/opsbot-core/scripts/opsbot-core`, where`npx skills` installs it). With `loop.schedule: "self"` it is prefixed `/loop `; with`"monitor"` it is not. `start`, the nudge and the sleep timer type this prompt, and everything that tells the loop prompt from the operator's words matches it with and without its`/loop `. Set, it is the exact prompt and wins;`settings validate` then adds a note (never a refusal) when it differs from the standard one. With `loop.schedule: "monitor"`an explicit prompt must not start with a slash command (`settings validate` refuses one), since every wake would re-read that command's body |
@@ -65,7 +70,7 @@ The bot's own files the skill reads and writes:
 | `check` | `{full_minutes}`: how long after a full check a wake from a wake file may run a fast check ([A fast cycle](#a-fast-cycle)); `0` turns fast checks off | `10` |
 | `liveness` | `{watchdog_minutes, nudge_minutes, nudge_cooldown_minutes, wake_cooldown_minutes, interval_minutes}`: the stop limit (60), the quiet limit before a nudge (50; 35 with `loop.schedule: "monitor"`), the nudge's cooldown (50; 35 with `monitor`), the cooldown of `nudge --now` (10), and how often the watchdog and nudge timers fire (10; the nudge runs half an interval after the watchdog) |
 | `sleep` | optional and, until a week's trial on a working bot is read, a trial setting; absent, the bot never sleeps. `{after_minutes, probe_minutes, max_minutes, compact}`: how long the loop must be quiet before it sleeps (60), how often the outside probe looks at the streams while it sleeps (10; 60 at most, so the compaction on the way down lands while the one-hour cache is warm), the longest one sleep may last (480), and whether the session is compacted on the way down (`true`). Requires `loop.schedule: "monitor"`; see *Sleep* below |
-| `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle` and `prompt`. The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name |
+| `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle` and `prompt`. The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name. herdr is the only adapter: a session run anywhere else (a plain terminal, tmux, screen) runs cycles, but the nudge, `wake backstop` and the sleep timer cannot reach it, so a stopped loop stays stopped until a person restarts it. The kit says so rather than failing quietly: `start` prints a `runtime` line when `HERDR_ENV` is not set in its environment (herdr sets it in every pane), and `infra status` prints a `runtime` line saying whether the adapter finds the bot's session now |
 | `streams.<name>` | per-stream values a heartbeat script reads (postures, ids, lookbacks); the script is found by name in `opsbot.d/heartbeat.d/`, not listed here |
 | `console` | optional; `{ask_check: {sheet, open, id_field, id_pattern, tells, operator}}`: the Stop hook that refuses a question put to the operator only in the terminal; see *The console, and the record* |
 | `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
@@ -74,6 +79,7 @@ The bot's own files the skill reads and writes:
 | `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
+| `merge` | optional; `{repos, authors, ignore_checks}`, the scope of `opsbot-github merge`: other repositories it may merge in, the logins whose pull requests it merges, checks that need not pass. Validated here with the command's own code: `repos` a list of `owner/repo`, `authors` a list of GitHub logins, `ignore_checks` a list of non-empty names, no other key ([opsbot-github](opsbot-github.md#settings-merge-in-opsbotjson)). A change to it is a person's merge |
 | `references` | optional; `{repos}`: `repos` is an object of tag to repository (`"OPS": "example-org/ops"`), the short tags the bot writes issue and pull request references with; listed in the cold-start pack under the references section when set; see *Issue and pull request references* below |
 | `wake.files` | optional; the files a `monitor.d/` listener appends one line per event to. The core prints, in the cold-start pack and at every `cycle begin` and `cycle end`, the state of each (armed until when, or not armed) and the exact bounded `Monitor` call that arms it; see *The live wake* below. With `loop.schedule: "monitor"` all of them share the one schedule monitor |
 | `log.branch` | optional; default `opsbot/log`: the branch the loop's own log (cycles, seen keys, outages, routine runs, post logs, ledgers, baselines) is written to through `gitsheets-axi`, never the working tree ([the log branch](../behaviors/log-branch.md)). `settings validate` refuses a setup without `gitsheets-axi` 2.15.0 or later, and a branch that is the one checked out. A checkout still set up for the old log files (the old file list in `opsbot.json`, or one of the kit's `logs/` files tracked) is written nowhere until `log migrate`'s commit is merged into it; see *Moving a bot to the log branch* |
@@ -85,7 +91,14 @@ cadence value over the cap, or a `loop.prompt` that starts with `/` when `loop.s
 `monitor`, or a `sleep` without `loop.schedule: "monitor"`. Required: `name`, `mark`, `runtime.agent`. A
 key named `//` is a comment and is allowed at any level, since JSON has no comments.
 `streams.<name>` objects are the heartbeat scripts' own and are not checked inside, but for
-`streams.slack.config_dir`.
+`streams.slack.config_dir` and `streams.discord`, which is checked whole by the validator the
+[opsbot-discord](opsbot-discord.md#settings-streamsdiscord-in-opsbotjson) bundle shares with
+the core.
+A `rule_card` that names a file `HEAD` does not have is refused, plainly (`rule_card
+"<path>" does not exist at HEAD`), with the `init` command that writes a stub: the pack is
+read at `HEAD`, so a card that is not committed is not read. Without `--head`, a card that is
+in the working tree but not yet at `HEAD` is a note, not a refusal (commit it); with `--head`,
+or with the file in neither place, it is a refusal.
 When `.claude/settings.json` sets `autoCompactWindow`, `settings validate` refuses it
 unless it equals `loop.autocompact` (one value, one place). It refuses
 `.claude/settings.json` setting `idleCompaction` to anything but `false`: a bot is never
@@ -131,13 +144,13 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | *(none)* | home: bot name, bin path, last cycle outcome and age, lock state, next wake, counts of failed inputs and open outages, one `memory` line (as `memory status` prints it, or `off`), and with `sleep` set the sleep state (`awake`, going down, `asleep since HH:MMZ, next look HH:MMZ, wake by HH:MMZ`, or woken and waiting); three help lines | 0 |
 | `check` | runs every script in `heartbeat.d/` and the core's own `routines` input (one item per due routine occurrence; see *Routines*), aggregates, records seen keys, logs, commits; prints the digest or one line | 0 nothing new · 10 new · 20 degraded · 2 cannot run |
 | `cycle begin [--full] [--skip-hook <name>]…` | refuses (exit 2, naming `log migrate`) a checkout still set up for the old log files, writing nothing; refuses (exit 2, naming the installed ones) a `--skip-hook` that names no script in `cycle.d/begin/`; refuses while another writer holds the checkout; takes the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forwards a clean checkout that is behind, and makes one that cannot an item; with `sync` also pushes the checkout's own commits (*The checkout and its remote*); records a `stopped` outage if overdue; runs `cycle.d/begin/` but the scripts named by `--skip-hook` ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); runs `check`, or a fast check when a wake file woke it ([A fast cycle](#a-fast-cycle)); on 0 pushes what the check committed on the program branch (with `sync`, as below), releases and prints the closing line, which with `sync` says `records pushed` or `records not pushed: <why>` when there was anything of the checkout's own to push. With `loop.schedule: "monitor"`, on 0 and on 30 it also prints a `wake` field: the schedule monitor's state and the one `Monitor` call to make now | as `check`; 30 wait |
-| `cycle end --records N [--degraded] [--summary TEXT]` | runs `cycle.d/end/`; pins the watermark to this cycle's check time; writes `finished` with what the cycle staged as one log commit; pushes it; with `repo_sync: sync` and commits on the program branch that origin does not have, syncs them as `cycle begin` does and says `records pushed` or `records not pushed: <why>` on the closing line; releases; prints whatever `cycle.d/end/` scripts printed (due promises, owed fixes), then, when a wake file gained lines since this cycle's check, an `arrived` field and `next 0 arrived` with no `wake` field ([A fast cycle](#a-fast-cycle)), else `next <s> <reason>`; a `memory` line when the memory review is due and a `routines` field with one line per other due routine (neither alongside a `sleep` field); a `worktrees` line when a stray worktree is stale, a leased one's branch has merged or is gone, or a process is left running, looked for at the first `cycle end` of each day (*Worktrees*); with `loop.schedule: "monitor"`, then a `wake` field with the schedule monitor's state and the one `Monitor` call to make now, and no self-paced guidance | 0 · 1 refused (nothing written; the lock released) or could not commit (the lock kept) |
+| `cycle end --records N [--degraded] [--summary TEXT]` | runs `cycle.d/end/`; pins the watermark to this cycle's check time; writes `finished` with what the cycle staged as one log commit; pushes it; puts back the paths gitsheets left stale in the index (*The checkout and its remote*), whatever `repo_sync` is; with `repo_sync: sync` and commits on the program branch that origin does not have, syncs them as `cycle begin` does and says `records pushed` or `records not pushed: <why>` on the closing line; releases; prints whatever `cycle.d/end/` scripts printed (due promises, owed fixes), then, when a wake file gained lines since this cycle's check, an `arrived` field and `next 0 arrived` with no `wake` field ([A fast cycle](#a-fast-cycle)), else `next <s> <reason>`; a `memory` line when the memory review is due and a `routines` field with one line per other due routine (neither alongside a `sleep` field); a `worktrees` line when a stray worktree is stale, a leased one's branch has merged or is gone, or a process is left running, looked for at the first `cycle end` of each day (*Worktrees*); with `loop.schedule: "monitor"`, then a `wake` field with the schedule monitor's state and the one `Monitor` call to make now, and no self-paced guidance | 0 · 1 refused (nothing written; the lock released) or could not commit (the lock kept) |
 | `check --peek` | runs every script in `heartbeat.d/` and the `routines` input, and prints the count of new items per input; records nothing, logs nothing, commits nothing, and leaves the watermark and the seen keys alone, so the cycle that follows sees the same items. Each script also gets `OPSBOT_PEEK=1`: an adapter that keeps state of its own (a baseline it updates) must leave that state alone when it is set, or the check that follows misses what the peek saw | 0 nothing new · 10 new · 20 degraded · 2 cannot run |
 | `sleep tick [--dry-run]` | the sleep timer's one command, a no-op unless `.git/opsbot-sleep` exists and `sleep` is set. Going down: once the session is idle by the nudge's test (the runtime's `idle` or `done`, or `working` with the session log showing the turn ended), types `/compact` through the adapter when `sleep.compact` is set, and marks the sleep begun. Every text it types is recorded in the sleep file's `typed`. Asleep: wakes the session, typing `<loop.prompt> (woken: <reason>)` through the adapter, when the operator wrote to the session since the decision (a typed prompt, never a slash command or the timer's own keystrokes; see *Sleep*), when a wake file has a line past the count its check started from, when the recorded due time has passed, when `max_minutes` since the decision is up, or when `check --peek` exits 10 or 20 (tested in that order, the peek last and only once the sleep has begun); otherwise records its look and does nothing. Any of these while going down is a wake, not a compaction. A busy session is woken at a later tick; one that cannot be reached, or sits at a dialog, is recorded as woken unsent and tried again. A wake not followed by a `cycle begin` within `watchdog_minutes` is told to the operator once through `escalate.d/` and recorded as a `stopped` outage from the wake. `--dry-run` types and writes nothing | 0 · 1 could not reach the runtime, or could not tell the operator |
 | `wake backstop --key <key> --at <ISO time> [--grace <seconds>] --reason <text>` | the listeners' one wake routine, so no listener carries its own: waits `grace` (default 20) for a check begun after the event or the key seen on the log branch; waits out a cycle that was already running and looks again; skips the wait when the bot is asleep; then runs `nudge --now`, again every 10 seconds, until the outcome is `woke` or `cooldown`, a newer check begins, the key is seen, or 30 minutes pass. Prints one line (`woken by monitor`, `nudged after <n>s`, `nudged after cycle`, `already woken`, `asleep: nudged`, `gave up`) and exits 0. Several running at once share one nudge through the nudge's own claim | 0 · 2 |
 | `wake wait --until <epoch seconds>` | the schedule monitor's poller, run by the session's one `Monitor` call and by nothing else: polls every 2 seconds from the line counts the last check recorded; prints the new lines of any wake file, each prefixed with the file's basename and cut to 300 characters, at most 20, and exits 0; or prints `cycle due` and exits 0 when the time passes. Without a recorded count for a file it starts at that file's end. A time more than 1 800 seconds ahead is refused | 0 · 2 |
 | `next-delay` | reads the log and the cadence table; prints `<seconds> <reason>`. With `loop.schedule: "monitor"` no delay passes 1 740 seconds (29 minutes: the delay plus the monitor's one-minute margin stays inside the harness's 30-minute limit), and a capped reason says so: `night (capped at 29 min: a monitor's limit)` | 0 |
-| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), the worktree hooks (a `PreToolUse` hook on `Bash` running `worktree guard`, and `WorktreeCreate` and `WorktreeRemove` hooks running `worktree create-hook` and `worktree remove-hook`, each with the shim's absolute path; Claude Code adds hooks given in `--settings` to those in the settings files, it does not replace them) with `TREEHOUSE_ROOT`, `TREEHOUSE_NO_UPDATE_CHECK=1` and the mark `OPSBOT_WORKTREE_HOOKS=on` in its `env` and the process environment (*Worktrees*), the two cold-start hooks (a `SessionStart` hook running `cold-start --write`, timeout 60 s, and a `PreToolUse` hook on every tool running `gate check`, timeout 10 s, by the shim's absolute path), each left out when a settings file the session loads (the project's `.claude/settings.json` or `.claude/settings.local.json`, or the user's `~/.claude/settings.json`) already carries it, so it never runs twice, with the mark `OPSBOT_KIT_HOOKS=on` in its `env` and the process environment (checked with `claude -p` 2.1.340: a `SessionStart` and a `PreToolUse` hook given only in `--settings`, with `--setting-sources ""`, both ran, and a `PreToolUse` hook exiting 2 refused the tool), the bot's stream environment (`SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, `~` expanded) in its `env` and the process environment, and `loop.prompt` as the first message; it sets `git config opsbot.writer true` where unset and refuses (exit 2) a checkout where it is `false` (a person's clone, *The log client library*); `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this | exit code of `claude` |
+| `start [--continue] [--dry-run] [-- <extra>]` | launches `claude` with the flags `opsbot.json` implies: permission mode, model, autocompact window, and one `--settings` object holding `autoCompactEnabled: true`, `idleCompaction: false` (Claude Code's idle compaction, on by default since 2.1.290, summarizes a conversation that has sat idle for about an hour; a bot idles by design, between cycles and asleep, and has its own window and its own sleep, so it is never compacted for idling), an `env` with `OPSBOT_IDLE_COMPACTION=off` (the mark *Session drift* reads; also in the process environment), and the auto memory keys (`autoMemoryEnabled: true` and `autoMemoryDirectory: <absolute root>/<memory.dir>`, the directory created first when missing; or, with `memory: false`, `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its `env` and the process environment), the worktree hooks (a `PreToolUse` hook on `Bash` running `worktree guard`, and `WorktreeCreate` and `WorktreeRemove` hooks running `worktree create-hook` and `worktree remove-hook`, each with the shim's absolute path; Claude Code adds hooks given in `--settings` to those in the settings files, it does not replace them) with `TREEHOUSE_ROOT`, `TREEHOUSE_NO_UPDATE_CHECK=1` and the mark `OPSBOT_WORKTREE_HOOKS=on` in its `env` and the process environment (*Worktrees*), the two cold-start hooks (a `SessionStart` hook running `cold-start --write`, timeout 60 s, and a `PreToolUse` hook on every tool running `gate check`, timeout 10 s, by the shim's absolute path), each left out when a settings file the session loads (the project's `.claude/settings.json` or `.claude/settings.local.json`, or the user's `~/.claude/settings.json`) already carries it, so it never runs twice, with the mark `OPSBOT_KIT_HOOKS=on` in its `env` and the process environment (checked with `claude -p` 2.1.340: a `SessionStart` and a `PreToolUse` hook given only in `--settings`, with `--setting-sources ""`, both ran, and a `PreToolUse` hook exiting 2 refused the tool), the bot's stream environment (`SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, `~` expanded) in its `env` and the process environment, and `loop.prompt` as the first message; it sets `git config opsbot.writer true` where unset and refuses (exit 2) a checkout where it is `false` (a person's clone, *The log client library*); `--continue` resumes the session that last ran a cycle here, by id (`--resume <id>`, recorded at every `cycle begin` in `.git/opsbot-loop-session`), and by `loop.session_name` when none is recorded; it never takes the directory's most recent session (a person's session opened in the bot's checkout would be that, and get the loop). Every start passes `--name <loop.session_name>` (`bot:<name>` unless set); the bot's `bin/start` shim is two lines calling this. When `HERDR_ENV` is not set (the session would run outside herdr, the only runtime adapter), `start` says so before it launches, on stderr, and `--dry-run` carries it as a `runtime` field: the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person; it still starts | exit code of `claude` |
 | `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, mentions and attention, promised times, delegation rubric, worktrees, changing yourself); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status | release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
@@ -149,7 +162,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `worktree guard` | the `PreToolUse` body on `Bash`: refuses a command that would run `git worktree add`, naming what to run instead; see *Worktrees* | 0 · 2 refused |
 | `worktree create-hook` / `worktree remove-hook` | the `WorktreeCreate` and `WorktreeRemove` bodies: Claude Code's own worktrees become leases from the pool; see *Worktrees* | 0 · 1 |
 | `worktrees [--prune] [--json-out <path>]` | the pool (who holds each worktree), the strays (a worktree outside the pool, a clone of the bot's repository in a temporary place) and the processes left running; `--prune` removes the safe strays and runs treehouse's prune on the pool, and stops no process; see *Worktrees* | 0 |
-| `infra install | uninstall | status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
+| `infra install | uninstall | status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. `status` also prints a `runtime` line: whether the adapter finds the bot's session now (herdr's pane and status), or, when it does not (herdr missing, or no herdr agent by that name or in the checkout), that the nudge cannot reach the session and the session should run in herdr; it is information, not a unit problem, and changes no exit code. Every service carries `Environment=PATH=` with the bot user's login `PATH`: `bash -l` run with an empty environment but `HOME`, `USER`, `LOGNAME` and `SHELL` (the user's, from the password database), plus what `~/.bashrc` exports above its interactive guard (where the host bootstrap puts the tools), duplicates dropped, first kept; this is what `sudo -u <bot> -i` sees, whoever runs `install`. When that cannot be read, `install` uses its own `PATH` and says so in a note. `status` marks a service whose `PATH` is not that one `path-differs` (counted with the stale ones, fixed by `install`); a unit written before this rule keeps running until then. `status` also prints an `escalate` field when `opsbot.d/escalate.d/` holds no script: the watchdog and the sleep timer then cannot tell anyone the loop stopped, with the fix (a channel skill's `install` adds one; `opsbot-slack` and `opsbot-whatsapp` do). Neither changes the exit code. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
 | `hook install | uninstall | status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks in a settings file, project scope by default, for a bot that wants them there (every session in the repo then gets them); without it `start` passes them. `status` lists all five hooks: each cold-start hook `installed` (or `differs`) in this file, `in <file>` when another settings file the session loads carries it, else `start`; each worktree hook `installed` or `start`; and, run inside a session, whether this session carries `start`'s marks | 0 |
 | `hooks list [--point P]` | every script that will run at each lifecycle point, in order, with its source | 0 |
 | `log tail [--n N]` | the last N cycle lines, one per row | 0 |
@@ -159,7 +172,8 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `log seen <key>` | whether the key was reported to the session: from the log branch, staged keys included; the listeners ask it | 0 seen · 1 not |
 | `log writer` | whether this checkout writes the bot's log: `writer: yes` or `no` and why ([The log client library](#the-log-client-library)) | 0 yes · 1 no |
 | `log migrate [--dry-run] [--assign <path>=ledger[:<name>]\|state[:<name>]\|ignore\|keep]...` | moves a bot from the old log files to the log branch, once; see *Moving a bot to the log branch* | 0 · 1 stopped (files to assign, or settings problems; nothing written) · 2 refused (a release too old, a cycle holding the checkout, uncommitted `opsbot.json`) |
-| `settings validate [--head]` | validates the working-tree `opsbot.json` (or the committed one) | 0 · 1 |
+| `settings validate [--head]` | validates the working-tree `opsbot.json` (or the committed one), the rule card's presence, the routine definitions and the recalls; a missing `opsbot.json` names `init` | 0 · 1 |
+| `init [--name <bot>] [--surface slack\|whatsapp\|google-chat\|discord\|none] [--dry-run]` | scaffolds a bot in the checkout it runs in, empty or not; see *Scaffolding a bot* below | 0 · 2 not a git checkout, a bad name or surface |
 | `memory status` | the memory directory: number of memory files (`MEMORY.md` aside), their total bytes, the index's bytes and lines, the oldest unreviewed file's age, when the last review was, and whether one is due, all read from the `memory-review` routine | 0 · 1 memory is off |
 | `memory review --begin` | snapshots the directory into `.git/opsbot-memory-review.json` and prints the worksheet: one row per memory file (name, `type` from its frontmatter when present, bytes, age since its last change, whether it changed since the last review), the protocol, and the path of `references/memory-review.md`. A second `--begin` replaces the snapshot | 0 · 1 memory is off |
 | `memory review --done [--note TEXT]` | diffs the directory against the snapshot, records a run of the `memory-review` routine (outcome `done`, the counts and the note as its notes) and appends `{at, outcome: "memory-review", files, kept, updated, removed, added, note}` to the cycle log, both committed with the next cycle; removes the snapshot | 0 · 1 no snapshot, or memory is off |
@@ -170,6 +184,39 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `routines done <id> --notes TEXT [--outcome done\|partial\|skipped\|blocked] [--checked ITEM]... [--handed-to WHO] [--at ISO]` | records one run: writes the run record, committed with the next cycle; prints where it went and when the routine is next due. Refuses an unknown or inactive routine, missing notes, an unknown outcome and a future `--at` | 0 · 1 refused |
 | `routines validate [--head]` | parses every definition in `routines.dir` (working tree, or `HEAD`) and names each problem: a file that does not parse, an unknown key, a bad id or an id that is not the file's name, a duplicate id, a bad cadence, both a cadence and a slot or neither, a slot without days, a bad time, day or `since` | 0 · 1 |
 | `--version` | the bare version, answered before the command graph loads | 0 |
+
+### Scaffolding a bot (`init`)
+
+`init` writes the smallest set of files with which `settings validate --head` passes and
+`start --dry-run` prints a launch line, once committed. It never overwrites a file: each that
+exists is listed under `skipped` with why, and is left as it is.
+
+| File | What `init` writes |
+| --- | --- |
+| `opsbot.json` | `name`, `display_name` (the name), `mark` 🤖, `timezone` (the host's IANA zone, else `UTC`), `rule_card: "protocols/rule-card.md"`, `gate_word: "GOAHEAD"`, `loop: {mode: "dispatcher", schedule: "monitor"}` (a new bot starts as a dispatcher), `runtime: {adapter: "herdr", agent: <name>}`, `repo_sync: "sync"`. Nothing else: every other key has a working default |
+| the rule card | `templates/rule-card.md` at the path `opsbot.json`'s `rule_card` names (the existing file's, when `opsbot.json` was already there; nothing when it names none) |
+| `bin/start` | `templates/bin/start`, mode 755 |
+| `CLAUDE.md` | `templates/claude/routine-operations.md` under a `# <display name>` heading. An existing `CLAUDE.md` is never edited: when it has no "Routine operations" heading, the skip says so and names the template to paste |
+| `.claude/settings.json` | `templates/claude/settings.json`: `autoCompactEnabled: true` and `permissions.allow` with the core's command, plus, with `--surface slack`, `whatsapp` or `discord`, that skill's guarded `post` command; repo-relative, as the loop prompt names them. Google Chat adds none: it has no guarded post command. Each `bin/` script the bot gets later earns its own rule, in a change a person merges |
+
+No sheet config: the core needs none (the log branch holds the loop's own records), and a
+sheet only helps once a recall in `opsbot.json` names it; the next steps say how to add one.
+`{{name}}`, `{{display_name}}`, `{{mark}}` and `{{gate_word}}` in a template are replaced (from `opsbot.json` when it was already there); every `TK` is the operator's to
+fill. `--name` must match `name`'s pattern; unset, it is the checkout's directory name,
+lowercased, with every run of other characters made one `-` (refused when nothing usable is
+left). `--surface` (default `none`) picks the allow rule and the next steps.
+
+It prints `init: wrote N · skipped M` (`would write` with `--dry-run`, which writes nothing),
+the `wrote` and `skipped` lists, and `next`: numbered steps, every file by its absolute path
+and every command by the path it runs from (the core's as its help prints it; a surface's as
+`<repo>/.agents/skills/<skill>/scripts/<skill>`), never a bare name that is not on `PATH`:
+fill the TKs in the rule card and `CLAUDE.md`; `git add` the files written plus `.agents`,
+`.claude` and `skills-lock.json`, and commit; `settings validate --head`; `start --dry-run`;
+then, with a surface, `npx skills add` for its skill when it is not installed, its `install`,
+and its guide; with none, the guides to choose from.
+
+The manual path (copy `templates/opsbot.json`, write the card, the shim and the two `.claude`
+files by hand) stays documented; `init` writes nothing a person could not.
 
 Every command prints TOON on stdout, errors on stdout with a `help` line, nothing on
 stdout that is not data. Two outputs are text by nature and print as text: `cold-start`
@@ -388,6 +435,10 @@ The core runs each recall with `gitsheets-axi query` and prints the rows; a reca
 is missing or whose query fails is one line saying so, and `settings validate` reports it. A
 recall never writes. `opsbot-core record status` lists each sheet in the repo, whether a recall
 names it, and its open-row count by the recall's filter; a sheet no recall names is flagged.
+When paths under a sheet root hold what gitsheets left in the index (*The checkout and its
+remote*), it adds a `stale` line with their count, why they are there, and that `cycle end` or
+`record refresh` puts them back. `record refresh` puts them back now and prints each path; it
+changes nothing else, and with none it says so.
 
 The kit ships no sheets of its own: a bot's records are its own design. `templates/sheets/`
 holds two starting points a bot may copy, `work` (what it is in the middle of: `title`,
@@ -897,7 +948,7 @@ the last kit section, titled so the session arms before anything else; `cycle be
 `cycle end` carry them as a `wake` field. Without a session log the state is `unknown` and
 the call is printed as the thing to do.
 
-- The bundle emits resolved paths, never bare command names.
+- The bundle emits resolved paths, never bare command names, for itself and for a sibling skill (`opsbot-host` from the skills directory the core is in); see [architecture](../architecture.md#the-composition).
 
 ### The schedule monitor
 
@@ -1108,6 +1159,15 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   `git rm` and not committed, comes back; the removal is made again through gitsheets or
   committed. The memory commit names its files (`git commit --only`), so the stale entries
   never reach it.
+
+  The same rule runs in two more places, so a newcomer's `git status` is not left showing a
+  record write as its own undoing. `cycle end` puts such paths back after its log commit,
+  whatever `repo_sync` is (with none set, nothing else ever would). `record refresh` puts them
+  back at once and names each path, and `record status` counts them in a `stale` line that says
+  what they are (gitsheets' own commits, left behind in the index; nothing is lost) and the
+  command that puts them back. The kit's own record writes (cycle records, seen keys, outages,
+  routine runs, ledgers) go to the log branch, which is never checked out, so they leave
+  nothing in the checkout; only a bot's own `gitsheets-axi` writes to its program branch do.
 - **A guarded path is never pushed.** A commit of the checkout's own (ahead of its
   remote-tracking branch) that changes anything under `bin/` or `.github/`, or a
   `.claude/settings.json` or `.claude/settings.local.json` at any depth, as added or as it was
@@ -1116,8 +1176,15 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   person merges it as a pull request of its own and the commits after it are held until it is
   off the branch. The closing line says `records not pushed: commit <c> (<subject>) changes
   <path>, a path a person merges`. `pull` and `never`, which push only what the cycle itself
-  committed, refuse the same way on the closing line. Why: the direct-commit path must keep the
-  same three-place rule as the merge script, in code.
+  committed, refuse the same way on the closing line. The same holds for a commit that changes
+  the kit's own code (anything under `.agents/skills/opsbot-*/scripts/`, or an `opsbot-*` entry
+  of `skills-lock.json`; a change to another vendored skill's entry is pushed) or the `merge`
+  object of `opsbot.json` (compared as canonical JSON with the commit's parent), the closing
+  line naming `skills-lock.json` or `opsbot.json` as the path. Paths are compared without
+  regard to case. The test is one module, imported by the sync and by `opsbot-github merge`,
+  so the two cannot disagree. Why: the direct-commit path must keep the same rule as the merge
+  command, in code; the sync cannot tell a kit release from a hand edit without reading
+  GitHub, so a kit update goes by pull request, where the merge command can.
 - **A refusal changes nothing.** A commit outside the allowlist, a dirty tree, a merge commit,
   or a rebase that could not apply leaves the branch, the index and the working tree as they
   were, and is one heartbeat item for a person naming both commits and why, keyed
@@ -1200,7 +1267,7 @@ the two settings files, not all of `.claude/`. `.github/` is on
 that list because it holds the checks the bot's own merge depends on, so a bot must not be able
 to rewrite its own test gate. What a change makes the bot
 *do* is still gated by the rule card, as any action is. The guarded merge command
-([opsbot-github](opsbot-github.md#the-merge-script-binmerge-pr)) refuses exactly those three places, the sync never pushes a commit of the bot's own that
+([opsbot-github](opsbot-github.md#the-merge-command-opsbot-github-merge)) refuses exactly those three places, an edit to the kit's own code that is not a published release, and a change to its own scope (`merge` in `opsbot.json`); the sync never pushes a commit of the bot's own that
 touches one ([The checkout and its remote](#the-checkout-and-its-remote)), and
 [permissions](../permissions.md) says why they are the ones.
 
@@ -1223,7 +1290,12 @@ A kit section rides every cold-start pack, sorted right after the worktrees sect
 >   commit. Never squash, never force.
 > - **Keep the person's part apart.** A pull request that touches `bin/`, `.github/` or the
 >   settings is a person's merge as a whole, so split it: the rest lands now, and only that part
->   waits. Never edit the settings yourself; propose them.
+>   waits. Never edit the settings yourself; propose them. The `merge` object in `opsbot.json`
+>   (what your merge command may merge) is a person's too.
+> - **Take kit updates as they ship.** A kit update lands by pull request through your merge
+>   command, which merges it only when the kit's scripts and `skills-lock.json` are exactly a
+>   published release; your sync never pushes a commit that changes them. Never edit the kit's
+>   scripts by hand: a fix to the kit goes to the kit.
 > - **Say what changed and why,** in the operator's channel, in the same cycle, with the commit
 >   or pull request.
 > - **Gate what the change makes you do, not what file it is in.** Being a rule or a routine
@@ -1253,15 +1325,20 @@ apart.
   | `cadence` | `daily`, `weekly`, `monthly`, `quarterly` or `yearly`: an interval of 1, 7, 30, 91 or 365 days (`every Nd` is also accepted, as gitsheets-era records wrote it) |
   | `every` | `"Nd"`: an interval of N days, in place of `cadence` |
   | `at`, `days` | a preferred time slot in place of an interval: `at` is a local `HH:MM` in the bot's `timezone`, `days` the ISO weekdays it exists on (1 = Monday), required with `at` |
-  | `since` | a date (`YYYY-MM-DD`, local midnight in the bot's timezone) or an ISO time: when the routine starts counting; no run is expected before it |
+  | `since` | a date (`YYYY-MM-DD`, local midnight in the bot's timezone) or an ISO time: when the routine starts counting; no run is expected before it. Optional: without it, a routine counts from the commit that added its file (below) |
   | `active` | `true` (default) or `false`; an inactive routine is never due |
   | `owner`, `hands_to` | optional words: who does it, and who gets the result |
 
   Exactly one schedule: `cadence` or `every`, or `at` with `days`.
 - **Due is computed, never stored.** An interval routine is due when its interval has
-  passed since its newest run, or since `since` when it has none; one with neither is due
-  at once. A slot routine is due when its latest slot at or before now (the `at` time on an
-  allowed day, not before `since`) has no run at or after it. Times are read in the bot's
+  passed since its newest run, or since `since` when it has none, or, with neither, since
+  the commit that added its definition file to `HEAD` (the newest commit that added the
+  path). So a routine copied from the template and committed is first due one interval
+  after that commit, never the moment it lands; a person who wants it due at once sets
+  `since` an interval back, or records a run. A definition with no adding commit (a built-in, or a
+  file read from a checkout with no commit yet) and no run is due at once. A slot routine is due when its latest slot at or before now (the `at` time on an
+  allowed day, not before `since`, or without `since` not before the commit that added the
+  file) has no run at or after it. Times are read in the bot's
   timezone, so a slot keeps its local time across a daylight-saving change. A routine is
   next due at the newest run plus the interval, or at its next slot. Accuracy is the cycle
   window; nothing is finer.
@@ -1280,7 +1357,7 @@ apart.
   definitions can be read with gitsheets; the core never needs it. The runs are read with
   `log read routines`.
 - **One item per due occurrence.** The check's `routines` input prints one item per due
-  routine, keyed `routine:<id>:after:<the newest run's time, or since:<since>, or never>`
+  routine, keyed `routine:<id>:after:<the newest run's time, or since:<since>, or added:<the adding commit's time>, or never>`
   for an interval routine and `routine:<id>:slot:<the slot's UTC time>` for a slot routine.
   The key changes only when a run is recorded or a new slot opens, so a due routine is
   reported once, not at every cycle, and a seen key is never reported again. The item's text
@@ -1302,7 +1379,9 @@ apart.
   card, as any action is; being a routine needs no gate word and no person's merge. The core
   reads definitions as committed at `HEAD`, so an uncommitted edit changes nothing, and no
   core command writes to `routines/`. A new routine starts as a copy of
-  `templates/routines/weekly-backup-check.md`, checked with `routines validate`.
+  `templates/routines/weekly-backup-check.md`, checked with `routines validate`. The template
+  sets no `since`, so the copy counts from the commit that adds it: a template carrying a fixed
+  past date would be due the moment it was copied, every time.
 - **Built-in routines.** The core provides routines that exist without a file. The first is
   `memory-review`: interval `memory.review_days`, its instructions
   `references/memory-review.md`, due only while there is at least one memory file and, with

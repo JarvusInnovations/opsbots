@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { intFlag, parseArgs, setExit, usageError } from "../args.js";
 import { delayLine, nextDelay } from "../cadence.js";
-import { cliInvocation } from "../invocation.js";
+import { cliInvocation, siblingInvocation } from "../invocation.js";
 import { POINTS, POINT_DIRS, discover, parsePoint, type Point } from "../lifecycle.js";
 import { git, nowMs, parseIso, requireRoot, showHead } from "../repo.js";
 import { autoMemoryDirectoryProblem } from "../memory.js";
@@ -181,10 +181,24 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
   }
   if (text === null) {
     throw new AxiError(`${where} does not exist`, "CANNOT_RUN", [
-      `Copy the skill's templates/opsbot.json to ${SETTINGS_FILE} and fill it in`,
+      `Run \`${cliInvocation()} init\` to write a minimal ${SETTINGS_FILE} (or copy the skill's templates/opsbot.json and fill it in)${flags.head ? ", then commit it" : ""}`,
     ]);
   }
   const { raw, problems } = parseSettingsText(text, where);
+  const notes: string[] = [];
+  // the pack opens with the rule card, read at HEAD: a card nobody wrote or committed is never read
+  if (raw && typeof raw.rule_card === "string" && raw.rule_card) {
+    const card = raw.rule_card;
+    const atHead = git(root, ["cat-file", "-e", `HEAD:${card}`]).code === 0;
+    const inTree = existsSync(join(root, card));
+    if (!atHead && inTree && !flags.head) {
+      notes.push(`rule_card ${JSON.stringify(card)} is in the working tree but not at HEAD; the pack reads it at HEAD, so commit it`);
+    } else if (!atHead) {
+      problems.push(
+        `rule_card ${JSON.stringify(card)} does not exist at HEAD${inTree ? " (it is in the working tree: commit it)" : ""}; run \`${cliInvocation()} init\` to write a stub there, or write the card and commit it`,
+      );
+    }
+  }
   // the worktree root may not be the checkout or inside it: a test only a checkout can make
   if (raw) {
     const host = raw.host as Record<string, unknown> | undefined;
@@ -246,7 +260,7 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     const branch = isLogObj(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
     const v = gitsheetsVersion();
     if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
-      problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`opsbot-host bootstrap\` installs it`);
+      problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`${siblingInvocation("opsbot-host")} bootstrap\` installs it`);
     }
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
@@ -256,7 +270,6 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     return { settings: `invalid · ${where} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems };
   }
   // an explicit loop.prompt wins; say so when it is not what the kit would build (a note only)
-  const notes: string[] = [];
   if (raw) {
     const st = withDefaults(raw, root);
     if (!st.loop.prompt_built) {

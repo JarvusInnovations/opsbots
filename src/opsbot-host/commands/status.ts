@@ -56,6 +56,10 @@ export function statusRows(h: HostConfig): Row[] {
     add(`tool ${t}`, w.code === 0, w.out.trim() || "not on PATH", t === "claude" ? "curl -fsSL https://claude.ai/install.sh | bash" : t === "herdr" ? "install herdr (see the kit README)" : `npm i -g ${t}`);
   }
 
+  // opsbot-github's scripts need jq; installing it needs root, so the fix is the root command
+  const jq = shell("command -v jq && jq --version");
+  add("tool jq", jq.code === 0, jq.code === 0 ? jq.out.split("\n").reverse().join(" · ") : "not on PATH (opsbot-github needs it)", "as root: apt install -y jq");
+
   const ip = tailnetIp();
   const want = renderUnits(h, ip ?? "<tailnet-ip>");
   for (const u of ["xvfb", "openbox", "x11vnc"] as const) {

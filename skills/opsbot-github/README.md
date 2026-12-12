@@ -63,7 +63,7 @@ Commit `opsbot.json`.
 ## 4. Start the watcher
 
 ```bash
-opsbot-core infra install
+.agents/skills/opsbot-core/scripts/opsbot-core infra install
 .agents/skills/opsbot-github/scripts/opsbot-github status
 ```
 
@@ -78,32 +78,73 @@ says `1 by people woke the loop`, and the bot's next cycle shows the comment.
 Set `"watch_state": "github-watch"` in `streams.github`. Then the bot, or you, can run:
 
 ```bash
-opsbot-github watch add example-org/other-repo#42 "the fix we are waiting on"
-opsbot-github watch list
-opsbot-github watch remove example-org/other-repo#42
+.agents/skills/opsbot-github/scripts/opsbot-github watch add example-org/other-repo#42 "the fix we are waiting on"
+.agents/skills/opsbot-github/scripts/opsbot-github watch list
+.agents/skills/opsbot-github/scripts/opsbot-github watch remove example-org/other-repo#42
 ```
 
 The list lives on the bot's log branch, so changing it needs no pull request.
 
-## 6. The merge script (optional)
+## 6. The merge command (optional)
 
-A bot that opens its own pull requests can merge them through `bin/merge-pr`, which checks
-everything first and refuses what a person should merge. You install it, and a person reviews it:
+A bot that opens its own pull requests merges them with the skill's merge command, which checks
+everything first and refuses what a person should merge. The guard is the kit's code, so every
+bot runs the same one and a change to it arrives as a kit update.
 
 ```bash
-.agents/skills/opsbot-github/scripts/opsbot-github install merge-pr \
-  --bot-login example-bot-account --repo example-org/app
+.agents/skills/opsbot-github/scripts/opsbot-github merge 12 --dry-run          # every check, and the head to pass
+.agents/skills/opsbot-github/scripts/opsbot-github merge 12 --head <that sha>  # merge, or refuse
 ```
 
-It always refuses changes to `.github/`, `.claude/settings.json` and `.claude/settings.local.json`
-(`.claude/CLAUDE.md` and `.claude/skills/` merge), changes to `bin/` in the bot's own repo, and
-release pull requests: the operators' rule is that only those three paths need
-a person's review. `.github/` holds the checks the bot's own merge depends on, so a bot must not be
-able to rewrite its own test gate. Add more with `--guard <glob>` (every repo) or `--guard-self
-<glob>` (the bot's repo). For pull requests that only add records, add `--record 'records/*'`.
+It always refuses, with no setting to change it:
 
-Commit `bin/merge-pr` on a branch and merge it by pull request. It will not run until the copy on
-the default branch matches. To let the bot run it without a prompt, add `Bash(bin/merge-pr:*)` to
-the allow rules in `.claude/settings.json`.
+- `bin/`, `.github/`, and `.claude/settings.json` or `.claude/settings.local.json` at any depth, in
+  any case. `.claude/CLAUDE.md` and `.claude/skills/` merge. `.github/` holds the checks the bot's
+  own merge depends on, so a bot must not be able to rewrite its own test gate;
+- the kit's installed scripts (`.agents/skills/opsbot-*/scripts/`) and `skills-lock.json`, unless
+  the pull request is exactly a kit release (each changed kit skill's lock entry names
+  `JarvusInnovations/opsbots` at a release tag, and its scripts are that release's, byte for
+  byte, as GitHub has them). So kit updates go by pull request, and the bot lands them itself;
+- a change to `merge` in `opsbot.json`, the command's own scope;
+- a release pull request, a head other than `--head`, any check failing or pending, and anything
+  GitHub will not merge cleanly.
 
-To change its scope later, install it again with `--force` and merge that by pull request too.
+Before it reads a pull request it checks itself: installed under `.agents/skills/` from a release
+tag, identical to the default branch at origin, and the same bytes as that release. It merges with
+a merge commit, never squash, and never deletes the branch.
+
+**Settings**, optional, in `opsbot.json` (`.agents/skills/opsbot-core/scripts/opsbot-core settings validate` checks them):
+
+```json
+"merge": {
+  "repos": ["example-org/app"],
+  "authors": ["example-bot-account"],
+  "ignore_checks": ["flaky-e2e"]
+}
+```
+
+`repos` adds repositories beside the bot's own; `authors` replaces the default, the login `gh` is
+signed in as; `ignore_checks` names checks that need not pass. A change to `merge` is a person's
+merge.
+
+**Hooks**, optional: executables in `opsbot.d/merge.d/` run after the command's checks pass, with
+the pull request as JSON on stdin; a non-zero exit refuses the merge with what the hook printed.
+They are the bot's own files and can only refuse, so never rely on one as a safety gate.
+
+**Moving a bot to it** (one pull request a person merges):
+
+1. Install the kit by its release tag, so `skills-lock.json` records the tag:
+   `npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-github ... -y`.
+2. On a branch: add `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` to the allow
+   rules in `.claude/settings.json`; set `merge` in `opsbot.json` if the defaults are not enough;
+   delete `bin/merge-pr` (or the bot's own merge script) and its allow rule; change the rule card
+   and `CLAUDE.md`'s *Routine operations* to name the command.
+3. Open the pull request. It touches `bin/` and the settings, so a person merges it. A bot with no
+   merge script yet has nothing to delete, and the same pull request still needs a person for the
+   allow rule.
+
+After that, a change to the guard is a kit release, and the bot lands the update itself.
+
+`.agents/skills/opsbot-github/scripts/opsbot-github install merge-pr`, which wrote `bin/merge-pr`, still works and is deprecated; it
+will be removed in a later release.
+

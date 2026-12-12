@@ -10,7 +10,8 @@
 # hook installed for the user), Claude Code, herdr with its
 # agent skill (installed for the user, so every project has it), and the skills of the repo it
 # is run in (skills-lock.json). Plain bash on purpose: it has to run
-# before node exists. It never signs in to anything; the sign-ins are printed at the end.
+# before node exists. It never signs in to anything; the sign-ins are printed at the end. jq
+# (opsbot-github needs it) is checked, never installed: it needs root, so its command is printed.
 #
 #   --dry-run        print what would be installed and the commands, change nothing
 #   --tools "a b"    npm packages to install globally instead of the default set; "none" for none
@@ -132,7 +133,17 @@ if [ "$HERDR" = 1 ]; then
   step herdr-skill '[ -d "$HOME/.agents/skills/herdr" ] && echo "~/.agents/skills/herdr"' 'npx -y skills add -g ogulcancelik/herdr --skill herdr -y </dev/null'
 fi
 
-# 7. the repo's skills
+# 7. jq, which opsbot-github's scripts need. Installing it needs root, which this script never
+# asks for: a missing jq is a root row, and the command is printed with the sign-ins.
+ROOT_ONLY=""
+if v=$(jq --version 2>/dev/null) && [ -n "$v" ]; then ok "jq" "$v"
+else
+  printf 'root   %-18s %s\n' "jq" "missing; as root: apt install -y jq"
+  ROOT_ONLY="${ROOT_ONLY}  apt install -y jq    # jq, which opsbot-github needs
+"
+fi
+
+# 8. the repo's skills
 if [ -f skills-lock.json ]; then
   missing=$(sed -n 's/^    "\([^"]*\)": {$/\1/p' skills-lock.json | while read -r s; do [ -d ".agents/skills/$s" ] || [ -d ".claude/skills/$s" ] || echo "$s"; done)
   if [ -z "$missing" ]; then ok "skills" "skills-lock.json"
@@ -142,6 +153,11 @@ if [ -f skills-lock.json ]; then
 fi
 
 echo
+if [ -n "$ROOT_ONLY" ]; then
+  echo "Root only (this script never runs these; ask a person with sudo):"
+  printf '%s' "$ROOT_ONLY"
+  echo
+fi
 if [ "$DRY" = 1 ]; then echo "dry run: would install $WOULD, $PRESENT already present; nothing changed"
 else
   echo "installed $INSTALLED, $PRESENT already present"

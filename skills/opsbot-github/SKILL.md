@@ -6,21 +6,22 @@ description: >-
   summary, releases), each person's text whole, with the repos, a whole org, the account's
   involvement or a watch list as scope; an ETag watcher that wakes the loop within a poll when a
   person comments, reviews, opens, closes or merges; inputs for failed Actions runs and for one
-  person's notifications; a start-pack section listing the operator's open work; and a scoped
-  merge script that merges the bot's own PRs pinned to the reviewed head, or refuses. Use when
+  person's notifications; a start-pack section listing the operator's open work; and a guarded
+  merge command (`opsbot-github merge`) that merges the bot's own PRs pinned to the reviewed
+  head, or refuses, with the guard shipped in the kit. Use when
   giving a bot GitHub, when GitHub feedback reaches it late or never, when the GitHub input is
   degraded or over its cap, when the watcher is down, when merging the bot's own PR, or when
   watching one more repo or PR. Triggers: "opsbot-github", "GitHub stream", "20-github",
-  "github-activity", "merge-pr", "watch list", "gh-watch", "failed runs", "GitHub notifications",
-  "streams.github".
+  "github-activity", "opsbot-github merge", "merge-pr", "watch list", "gh-watch", "failed runs",
+  "GitHub notifications", "streams.github".
 ---
 
 # opsbot-github: GitHub as a stream
 
-Five scripts that drop into the bot's `opsbot.d/` (the `opsbot-core` lifecycle directories), one
-merge script for `bin/`, and one command that installs and checks them. Everything reads through
-`gh`, signed in as the bot's own GitHub account. Nothing here writes to GitHub except one merge by
-`bin/merge-pr`.
+Five scripts that drop into the bot's `opsbot.d/` (the `opsbot-core` lifecycle directories), and
+one command that installs and checks them and merges the bot's own pull requests. Everything reads
+through `gh`, signed in as the bot's own GitHub account. Nothing here writes to GitHub except one
+merge by `opsbot-github merge` (or the deprecated `bin/merge-pr`).
 
 | Piece | Goes to | Does |
 | --- | --- | --- |
@@ -29,7 +30,8 @@ merge script for `bin/`, and one command that installs and checks them. Everythi
 | `templates/wake.d/50-github` | `opsbot.d/wake.d/` | the start pack's section: the operator's open PRs and issues, and those the records link |
 | `templates/heartbeat.d/22-github-actions` | `opsbot.d/heartbeat.d/` (`--with actions`) | failed Actions runs, default branch and deploy/release first |
 | `templates/heartbeat.d/35-github-notifications` | `opsbot.d/heartbeat.d/` (`--with notifications`) | one person's notifications by reason, for a bot that acts for one person |
-| `templates/merge-pr` | `bin/merge-pr` (`install merge-pr`) | merges the bot's own PR, pinned to the reviewed head, or refuses |
+| `scripts/opsbot-github merge` | runs from the skill | merges the bot's own PR, pinned to the reviewed head, or refuses |
+| `templates/merge-pr` | `bin/merge-pr` (`install merge-pr`) | deprecated: the old per-bot copy of the merge script |
 
 Spec: `specs/skills/opsbot-github.md` in the kit repository.
 
@@ -53,9 +55,10 @@ Spec: `specs/skills/opsbot-github.md` in the kit repository.
 6. **A held overflow is not an outage.** `N more GitHub items past the cap` means the check holds
    the watermark and the next check prints the next ones. Run the cycle again; do not raise it as
    a failure unless it repeats with no progress.
-7. **Merge only through `bin/merge-pr`**, never `gh pr merge`. Pass the head SHA your reviewer
-   passed (`--reviewed <sha>`); if the head moved, review again. A refusal is the answer: say it,
-   and hand the PR to a person when it names a guarded path or a release.
+7. **Merge only through `opsbot-github merge`**, never `gh pr merge` or the API. Pass the head
+   SHA your reviewer passed (`--head <sha>`); if the head moved, review again. A refusal is the
+   answer: say it, and hand the PR to a person when it names a guarded place, the kit's code, the
+   merge scope or a release. Never work around it.
 
 ## Items
 
@@ -96,28 +99,37 @@ It is a baseline on the log branch (`watch_state`), so watching one more PR need
 request. `add` reads the target once first; `--no-check` skips that. Watching does not wake: the
 watcher polls `repos` only, and the watch list is read at each check.
 
-## The merge script
+## The merge command
 
 ```
-bin/merge-pr <repo or tag> <number> --reviewed <head sha> [--dry-run]
-bin/merge-pr <repo or tag> <number> --record [--dry-run]
+.agents/skills/opsbot-github/scripts/opsbot-github merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]
 ```
 
-It merges only a PR the bot's account opened, in a repo in its scope, into the default branch,
-with every check green, mergeable, at exactly the reviewed head, as a real merge commit. It
-refuses a release PR, and any change under a guarded path: `.github/`, `.claude/settings.json`
-and `.claude/settings.local.json` (at any depth) everywhere, `bin/` in the bot's own repo, plus
-what the operator added at install. `.github/` holds the checks the bot's own merge depends on,
-so the bot must not be able to rewrite its own test gate. Nothing else is guarded by default:
-the rule card, protocols, routines, `opsbot.json`, `opsbot.d/`, skills, `.claude/CLAUDE.md` and
-`.claude/skills/` merge here. A PR that mixes a guarded path with the rest is refused whole:
-split it.
-`--record` merges a PR that only adds lines under the record paths, without a separate review.
-`--dry-run` prints every check.
+`<pr>` is a number (in `--repo`, else your own repo), `owner/name#<n>`, a URL or `TAG#<n>`.
+`--dry-run` prints every check and the head to pass; `--head` is required to merge. Exit 0
+merged · 1 a tool or GitHub failed · 2 refused · 3 this install failed its own check.
 
-Its scope is written into the file at install, never read from a file you can edit, and it runs
-only while identical to the copy merged on your repo's default branch. So you cannot widen it: a
-change to it is a change to `bin/`, which a person merges.
+It merges only a PR opened by `merge.authors` (default: the login `gh` uses), in your own repo
+or `merge.repos`, into the default branch, with every check green (but `merge.ignore_checks`),
+mergeable, at exactly the reviewed head, as a real merge commit. It refuses, whatever the
+settings say:
+
+- a release PR;
+- anything under `bin/` or `.github/`, and `.claude/settings.json` or `.claude/settings.local.json`
+  at any depth, any case. `.claude/CLAUDE.md`, `.claude/skills/`, the rule card, protocols,
+  routines, `opsbot.d/` and skills merge here. A PR that mixes a guarded place with the rest is
+  refused whole: split it;
+- the kit's scripts (`.agents/skills/opsbot-*/scripts/`) and `skills-lock.json`, unless the PR is
+  exactly a kit release: every changed kit skill's lock entry names the kit at a release tag, and
+  its scripts are byte for byte that release's. Take kit updates by PR: `npx skills add
+  JarvusInnovations/opsbots#vX.Y.Z -s <skills> -y`, commit, open the PR, merge it here. Your sync
+  never pushes such a commit directly;
+- a change to `merge` in `opsbot.json`: your merge scope is a person's to change;
+- a refusal from a hook in `opsbot.d/merge.d/`. Hooks are yours and can only refuse.
+
+Before it reads the PR it checks itself: installed under `.agents/skills/` from a release tag,
+identical to your default branch, and the same bytes as that release on GitHub. If that fails
+(exit 3), reinstall the release by its tag and land it by PR; do not edit the kit's scripts.
 
 ## Setup
 
@@ -128,8 +140,8 @@ opsbot-core infra install
 .agents/skills/opsbot-github/scripts/opsbot-github status
 ```
 
-For the merge script, a person runs `opsbot-github install merge-pr --bot-login <account>
-[--repo owner/repo]...` and merges the result by pull request. README.md has the whole setup.
+For the merge command, one pull request a person merges adds its allow rule, sets `merge` in
+`opsbot.json` if needed, and removes any `bin/merge-pr`. README.md has the steps.
 
 ## When something is wrong
 

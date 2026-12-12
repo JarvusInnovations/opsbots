@@ -42,7 +42,7 @@ import {
 } from "../state.js";
 import { runCheck, type CoreInput } from "./check.js";
 import { changedMemoryFiles, memoryDueLine } from "../memory.js";
-import { pushNote, repoSync, repoSyncPush, repoPushOnly, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
+import { pushNote, repoSync, repoSyncPush, repoPushOnly, resetStaleSheetPaths, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
 import { loadRoutines, routineDueLines } from "../routines.js";
 import { worktreesDailyLine } from "../worktrees.js";
 import { sessionPointer } from "./coldstart.js";
@@ -484,6 +484,9 @@ function cycleEndBranch(
   if (sleep) writeSleep(root, sleep);
   const files = changedMemoryFiles(root, settings);
   const progWhy = files.length ? commitOnly(root, files, "chore(bot): the files the cycle changed") : null;
+  // what gitsheets left in the index (a record write shown as its own undoing) is put back every
+  // cycle, whatever repo_sync is: with none set, nothing else would
+  resetStaleSheetPaths(root);
   // `sync`: everything the checkout has that origin does not (records written through gitsheets,
   // memory) goes up, rebased first when origin moved too; nothing to push, no fetch
   let own: SyncResult["push"] = null;

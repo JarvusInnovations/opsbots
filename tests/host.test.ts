@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { bashrcState, renderUnits, unitCore, type HostConfig } from "../src/opsbot-host/host";
@@ -176,6 +176,35 @@ describe("bootstrap", () => {
     expect(readFileSync(join(h, ".bashrc"), "utf8")).toBe(rc);
   });
 
+  test("jq is checked, never installed: missing, it is a root row and its command is printed last", () => {
+    const h = mkdtempSync(join(tmpdir(), "opsbot-host-nojq-"));
+    dirs.push(h);
+    // a PATH with the commands the bootstrap runs, and no jq: an explicit list, each linked once
+    // from the first system directory that has it, so a merged-usr layout (where /bin and
+    // /usr/bin hold the same names, or /bin is a link to /usr/bin) cannot collide
+    const bin = join(h, "sysbin");
+    mkdirSync(bin);
+    const tools = ["bash", "sh", "env", "cat", "curl", "git", "tar", "xz", "head", "tail", "sed", "grep", "awk", "sort", "tr",
+      "cut", "wc", "id", "uname", "mkdir", "mktemp", "rm", "cp", "mv", "ls", "chmod", "touch", "date", "dirname", "basename", "readlink"];
+    for (const t of tools) {
+      const src = ["/usr/bin", "/bin"].map((d) => join(d, t)).find((x) => existsSync(x));
+      if (src) symlinkSync(src, join(bin, t));
+    }
+    for (const t of ["bash", "curl", "git", "tar"]) expect(existsSync(join(bin, t))).toBe(true);
+    const run = (path: string) => spawnSync("bash", [SCRIPT, "--dry-run", "--tools", "none", "--no-herdr"], { cwd: h, encoding: "utf8", env: { HOME: h, PATH: path } });
+    const without = run(bin);
+    expect(without.status).toBe(0);
+    expect(without.stdout).toMatch(/^root   jq +missing; as root: apt install -y jq$/m);
+    expect(without.stdout).toContain("Root only");
+    expect(without.stdout.indexOf("Root only")).toBeGreaterThan(without.stdout.indexOf("root   jq"));
+    const fake = join(h, "jqbin");
+    mkdirSync(fake);
+    writeFileSync(join(fake, "jq"), "#!/bin/sh\necho jq-1.7\n", { mode: 0o755 });
+    const withJq = run(`${fake}:${bin}`);
+    expect(withJq.stdout).toMatch(/^ok     jq +jq-1\.7$/m);
+    expect(withJq.stdout).not.toContain("Root only");
+  });
+
   test("the CLI's bootstrap command is the same script", () => {
     const b = bot();
     const r = host(b, ["bootstrap", "--dry-run", "--tools", "none", "--no-herdr"], { PATH: `/usr/bin:/bin:${process.env.PATH}` });
@@ -197,4 +226,18 @@ describe("status", () => {
     const some = host(b, ["status"], { PATH: `${bin}:/usr/bin:/bin`, SHELL: "/bin/bash" });
     expect(row(some.out)).toMatch(/^\s*chrome,ok,/);
   }, 60_000); // two full status runs, each probing every tool through a login shell
+
+  test("has a jq row whose fix is the root command", () => {
+    const b = bot();
+    const bin = join(b.home, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "jq"), "#!/bin/sh\necho jq-1.7\n", { mode: 0o755 });
+    const r = host(b, ["status"], { PATH: `${bin}:/usr/bin:/bin`, SHELL: "/bin/bash" });
+    expect(r.out).toMatch(/^\s*tool jq,ok,/m);
+    if (!existsSync("/usr/bin/jq") && !existsSync("/bin/jq")) {
+      const none = host(b, ["status"], { PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
+      expect(none.out).toMatch(/^\s*tool jq,missing,/m);
+      expect(none.out).toContain("as root: apt install -y jq");
+    }
+  }, 60_000);
 });

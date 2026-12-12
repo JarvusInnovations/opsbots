@@ -98,11 +98,14 @@ const STRIP = [
   "OPSBOT_RUNTIME_FAKE",
   "OPSBOT_SYSTEMCTL",
   "OPSBOT_TEMPLATES",
+  "OPSBOT_LOGIN_SHELL",
   "CLAUDE_CODE_SESSION_ID",
   "CLAUDECODE",
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
   "CLAUDE_PID",
   "CLAUDE_CODE_BRIDGE_SESSION_ID",
+  // herdr sets it in every pane; `start` reads it, so a test decides it
+  "HERDR_ENV",
 ];
 
 /** `cli` without waiting: for runs that must overlap. */

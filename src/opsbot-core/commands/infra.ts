@@ -11,11 +11,12 @@
  *
  * Units go to $XDG_CONFIG_HOME/systemd/user (~/.config/systemd/user).
  * `status` re-renders and compares, so a unit that no longer matches
- * opsbot.json is reported stale (one value, one place). OPSBOT_SYSTEMCTL
+ * opsbot.json is reported stale (one value, one place). It also says whether the runtime
+ * adapter finds the bot's session (the `runtime` line). OPSBOT_SYSTEMCTL
  * replaces `systemctl` in tests.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit, usageError } from "../args.js";
@@ -24,6 +25,7 @@ import { discover } from "../lifecycle.js";
 import { firstLine, requireRoot, run } from "../repo.js";
 import { loadSettings, streamEnvOf, type Settings } from "../settings.js";
 import { readSleep, sleepStatusLine } from "../sleep.js";
+import { runtimeFor } from "../runtime.js";
 import { WRITER_KEY, markWriter } from "./logbranch.js";
 
 export const INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
@@ -66,6 +68,54 @@ export function prefix(s: Settings): string {
   return `opsbot-${s.name}-`;
 }
 
+const LOGIN_MARK = "__OPSBOT_LOGIN_PATH__=";
+const BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
+
+/** A PATH with empty and repeated entries dropped, the first of each kept. */
+export function dedupePath(p: string): string {
+  const seen = new Set<string>();
+  return p.split(":").filter((d) => d && !seen.has(d) && (seen.add(d), true)).join(":");
+}
+
+let loginCache: { path: string | null; why: string } | undefined;
+
+/**
+ * The bot user's login PATH: `bash -l` with an empty environment but the user's HOME, USER,
+ * LOGNAME and SHELL (from the password database, not this process), plus what ~/.bashrc
+ * exports above its interactive guard (where the host bootstrap puts the tools). This is what
+ * `sudo -u <bot> -i` sees, whoever runs `infra install`. Printed after a marker, so a profile
+ * that prints cannot corrupt it. `OPSBOT_LOGIN_SHELL` replaces bash in tests. Null, with why,
+ * when it cannot be read.
+ */
+export function loginPath(): { path: string | null; why: string } {
+  if (loginCache) return loginCache;
+  const u = userInfo();
+  const shell = process.env.OPSBOT_LOGIN_SHELL || "/bin/bash";
+  const script = `[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 </dev/null; printf '\n${LOGIN_MARK}%s\n' "$PATH"`;
+  const r = run(shell, ["-lc", script], {
+    cwd: u.homedir,
+    env: { HOME: u.homedir, USER: u.username, LOGNAME: u.username, SHELL: u.shell || "/bin/bash", PATH: BASE_PATH },
+    timeoutMs: 20_000,
+  });
+  const line = r.stdout.split("\n").reverse().find((l) => l.startsWith(LOGIN_MARK));
+  const path = line ? dedupePath(line.slice(LOGIN_MARK.length).trim()) : "";
+  loginCache = path
+    ? { path, why: "" }
+    : { path: null, why: `${shell} -l exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n")[0]}` : ""}` };
+  return loginCache;
+}
+
+/** The PATH the units carry: the login PATH, else this process's own. */
+export function unitPathValue(): string {
+  return loginPath().path ?? process.env.PATH ?? BASE_PATH;
+}
+
+/** The value of a unit's Environment=PATH= line, or null when it has none. */
+export function unitPathOf(content: string): string | null {
+  const m = content.match(/^Environment=PATH=(.*)$/m);
+  return m ? m[1]! : null;
+}
+
 /** Every unit `install` would write now, from the settings and opsbot.d/monitor.d/. */
 export function renderUnits(root: string, s: Settings): { units: Unit[]; problems: string[] } {
   const core = absoluteInvocation();
@@ -73,7 +123,7 @@ export function renderUnits(root: string, s: Settings): { units: Unit[]; problem
   const base = {
     NAME: s.name,
     ROOT: root,
-    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    PATH: unitPathValue(),
     CORE: core,
     INTERVAL: String(interval).padStart(2, "0"),
     OFFSET: String(Math.floor(interval / 2)).padStart(2, "0"),
@@ -128,7 +178,7 @@ export function withEnv(content: string, lines: string[]): string {
   return rows.join("\n");
 }
 
-/** Units compared without their PATH line, which follows whichever shell ran install. */
+/** Units compared without their PATH line, which `status` judges on its own (`path-differs`). */
 export function samePathless(a: string, b: string): boolean {
   const strip = (t: string) => t.replace(/^Environment=PATH=.*$/m, "");
   return strip(a) === strip(b);
@@ -168,10 +218,13 @@ export function infraCommand(args: string[]): Record<string, unknown> {
 
   if (sub === "status") {
     const { units, problems } = renderUnits(root, settings);
+    const login = loginPath();
     const want = new Set(units.map((u) => u.file));
     const rows = units.map((u) => {
       const p = join(dir, u.file);
-      const state = !existsSync(p) ? "missing" : samePathless(readFileSync(p, "utf8"), u.content) ? "current" : "stale";
+      const have = existsSync(p) ? readFileSync(p, "utf8") : null;
+      const pathDiffers = have !== null && login.path !== null && unitPathOf(have) !== null && unitPathOf(have) !== login.path;
+      const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
       let active = "-";
       if (u.enable && state !== "missing") {
         const r = systemctl(["is-active", u.file]);
@@ -189,6 +242,16 @@ export function infraCommand(args: string[]): Record<string, unknown> {
       units: rows,
     };
     if (problems.length) out.problems = problems;
+    if (rows.some((r) => r.state === "path-differs")) {
+      out.path = `path-differs: a service's PATH is not the bot user's login PATH (${login.path}); \`infra install\` writes it`;
+    } else if (login.path === null) {
+      out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
+    }
+    // the watchdog and the sleep timer reach the operator only through escalate.d/
+    if (discover(root, "escalate").scripts.length === 0) {
+      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
+    }
+    out.runtime = runtimeLine(settings);
     if (settings.sleep) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
@@ -228,6 +291,8 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     const w = markWriter(root);
     if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
     if (!reload.ok || !en.ok) setExit(1);
+    const login = loginPath();
+    if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
     return {
       infra: `${reload.ok && en.ok ? "installed" : "written, but systemctl failed"} · ${units.length} units in ${dir}${stale.length ? ` · removed ${stale.length} no longer wanted` : ""}`,
       steps,
@@ -250,4 +315,14 @@ export function infraCommand(args: string[]): Record<string, unknown> {
       { step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) },
     ],
   };
+}
+
+/** Whether the runtime adapter finds the bot's session now: the nudge, the backstop and the sleep
+ * timer reach it only through the adapter, and herdr is the only one. Information, never a unit
+ * problem: a session that is not running yet is not a broken install. */
+export function runtimeLine(settings: Settings): string {
+  const rt = runtimeFor(settings);
+  const found = rt.get(settings.runtime.agent);
+  if (found.ok) return `${rt.name} · session found (pane ${found.pane}, ${found.status}): the nudge can reach it`;
+  return `${rt.name} cannot find the session (${found.code}: ${found.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
 }

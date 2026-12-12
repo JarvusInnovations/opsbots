@@ -2,12 +2,12 @@
 
 GitHub as a stream: what a person writes on an issue or pull request reaches the bot within a
 minute or two, whole, and is recorded and routed in that cycle, like a chat message. Failed
-Actions runs and a person's GitHub notifications are inputs too. A scoped merge script lets a bot
-merge its own pull requests the right way, or refuse. It is the fourth channel skill
+Actions runs and a person's GitHub notifications are inputs too. A guarded merge command lets a
+bot merge its own pull requests the right way, or refuse. It is the fourth channel skill
 (`opsbot-<channel>` in [architecture](../architecture.md#the-composition)).
 
 It reads GitHub only through `gh`, signed in as the bot's own GitHub account, and writes nothing
-to GitHub except the one merge `bin/merge-pr` makes.
+to GitHub except the one merge `opsbot-github merge` makes (or the deprecated `bin/merge-pr`).
 
 Extracted from four running bots, each of which built a part: a direct two-query reader, a reader
 with every comment and review kind, a reader scoped to an organization, the account's involvement
@@ -19,7 +19,9 @@ assistant, and two merge scripts.
 ```
 skills/opsbot-github/
   SKILL.md, README.md                          rules for the bot; setup for a person
-  scripts/opsbot-github                        bash: install, install merge-pr, status, watch
+  scripts/opsbot-github                        bash: install, install merge-pr, status, watch, merge
+  scripts/opsbot-github-merge.mjs              the merge command, bundled from src/opsbot-github/
+                                               with the guard it shares with the repo sync
   scripts/github-lib.mjs                       node 22, no dependencies: settings check, the merge
                                                script's scope, the watch list
   templates/heartbeat.d/20-github              the input: issues, PRs, comments, reviews, releases
@@ -27,7 +29,8 @@ skills/opsbot-github/
   templates/heartbeat.d/35-github-notifications  one person's notifications (optional)
   templates/monitor.d/30-github-activity       the watcher: a person's action wakes the loop
   templates/wake.d/50-github                   the start pack's GitHub section
-  templates/merge-pr                           the scoped merge script, rendered into bin/merge-pr
+  templates/merge-pr                           the old merge script, rendered into bin/merge-pr
+                                               (deprecated)
 ```
 
 `install` copies the first five into `opsbot.d/` (the two optional inputs with `--with`);
@@ -181,68 +184,200 @@ GraphQL query. Newest activity first, a dozen lines of 120 characters at most, e
 kind and state, checks, last activity, why it is listed, and title; then a count of the rest. It
 always exits 0: when GitHub cannot be read it says so in its place.
 
-## The merge script (`bin/merge-pr`)
+## The merge command (`opsbot-github merge`)
 
-`opsbot-github install merge-pr --bot-login <login> [--repo owner/repo]... [--guard <glob>]...
-[--guard-self <glob>]... [--record <glob>]... [--self-repo owner/repo]` renders the template into
-`bin/merge-pr` with its scope fixed inside it: the bot's repository (from `origin`) and the other
-repos, their tags from `references.repos`, the bot's own GitHub account, the guarded paths, the
-record paths, and the absolute paths of `gh`, `jq` and `git`.
+A bot merges its own pull requests through one command in this skill, run from the skill folder
+like every kit command, or it is refused. The command, not a copy in each bot's `bin/`, holds the
+guard: a change to what is guarded reaches every bot as a kit update.
 
-`bin/merge-pr <repo or tag> <number> --reviewed <head sha> [--dry-run]`, or `--record` in place
-of `--reviewed`. It refuses, each as `refused: <reason>` and exit 2:
+```
+.agents/skills/opsbot-github/scripts/opsbot-github merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]
+```
 
-- **Itself, unless reviewed.** It runs only as `<main checkout>/bin/merge-pr`, committed, and
-  byte-identical to `bin/merge-pr` on the default branch of the bot's repository at origin.
-- **Out of scope**: a repo not in the scope; a PR not opened by the bot's account; closed, a
-  draft, from another repository, or not into the repo's default branch.
-- **A release PR**: a title starting with "Release", or a head that is the default branch, `main`
-  or `develop`.
-- **Not what was reviewed**: a head other than `--reviewed`. The merge is pinned to that commit
-  (`sha` on the merge call), so a push after the checks cannot be merged.
-- **A file list it cannot read whole**: the paged files list must have exactly `changedFiles`
-  entries.
-- **A guarded path**, tested against every changed file and every renamed file's old path. By
-  default exactly the three paths a person must merge, by the operators' rule for the fleet
-  ("only bin/ and .claude/settings.json should require human review, the rest should all be
-  self evolving", then "ok yeah lets guard .github/ too"; [permissions](../permissions.md)):
-  `.github/`, `.claude/settings.json` and `.claude/settings.local.json` (at any depth) in every
-  repo, and `bin/` in the bot's own repo. The settings files are named exactly, not
-  `.claude/*`: `.claude/CLAUDE.md` and `.claude/skills/` are the bot's to improve and merge.
-  `.github/` holds the checks the bot's own merge depends on, so a bot must not be able to
-  rewrite its own test gate. Nothing else by default: the rule card, protocols, routines,
-  `opsbot.json`, `opsbot.d/` and installed skills merge here. A PR that mixes a guarded path
-  with anything else is refused whole; the bot splits it. `--guard` and `--guard-self` widen it
-  at install.
-- **Checks**: any failing or pending; none reported while the head has a
-  `.github/workflows/` file, or a head tree too large to tell (truncated).
-- **GitHub's own word**: not mergeable, a merge state other than clean, changes requested, or a
-  required review missing.
-- **Record mode** (`--record`, only when record paths were installed): every changed path under
-  them, every file added or modified with no line removed.
+`<pr>` is a number (in `--repo`, else the bot's own repository), `owner/name#<n>`, a pull
+request URL, or a `references.repos` tag as `TAG#<n>`. `--head` is the head commit that was
+reviewed, 40 hex characters; it is required to merge and optional with `--dry-run`, which prints
+the head to pass. Output is TOON on stdout: the pull request, every check with `ok` or `refused`
+and why, and the decision (`merged` with the merge commit, `would merge`, or `refused`).
 
-It merges with `PUT repos/<repo>/pulls/<n>/merge`, `merge_method=merge` and the head SHA, reads
-the PR back, and prints the merge commit. Never squash or rebase, never delete the branch, never
-auto-merge, never as an administrator. `--dry-run` prints every check, ok or refused, and merges
-nothing.
+| Exit | Means |
+| --- | --- |
+| 0 | merged, or with `--dry-run` would merge |
+| 1 | a tool or GitHub call failed; nothing was merged, or a merge was made and could not be read back (said so) |
+| 2 | refused, or bad usage |
+| 3 | the command's own install failed its verification (below); no pull request was read or merged |
 
-**Why the scope is in the file.** A scope read at run time from a file in the bot's checkout
-could be widened by the bot, through the very merges the script makes. In the file, a change of
-scope is a change to `bin/`, which the script never merges, and the self-check makes the reviewed
-copy the only one that runs. The script runs with an empty environment (`env -S -i`) and tools by
-absolute path, so no variable picks the program, the repository or the account.
+### It verifies itself first
+
+Before it reads any pull request, the command checks the copy that is running. Each failure is
+exit 3 with the reason.
+
+1. **Where it runs.** Its skill folder is `<checkout>/.agents/skills/opsbot-github` of a git
+   checkout (the main checkout or a worktree), resolved through links. A copy anywhere else,
+   the kit's own source folder included, refuses itself.
+2. **What the lock says.** `skills-lock.json` at the checkout's top has an `opsbot-github`
+   entry whose `source` is the kit's repository, `sourceType` is `github`, `skillPath` is
+   `skills/opsbot-github/SKILL.md`, and `ref` is a release tag (`vMAJOR.MINOR.PATCH`). An
+   install from a branch (`#develop`) or with no `ref` refuses: install the release by its tag.
+3. **Identical to the default branch.** After `git fetch origin <default>` (the default branch
+   named by origin's `HEAD`), the skill folder and `skills-lock.json` in the working checkout
+   have no difference from `origin/<default>`: no change, staged or not, and no untracked file
+   (`git diff --quiet origin/<default> -- <paths>` and an empty untracked list). An uncommitted
+   edit, or a local commit not on origin's default branch, refuses itself.
+4. **The same bytes as the release.** Every file under the skill folder's `scripts/` has the git
+   blob id of the file at the same path under `skills/opsbot-github/scripts/` in the kit's
+   repository at that tag, and the two sets of paths are the same (one tree read through `gh`).
+   When the entry also records a `commit`, it is the commit the tag names.
+
+The lock's `computedHash` is recomputed too and reported (`lock hash: matches` or `lock hash:
+not recomputed`), but it is not a gate. `npx skills` hashes the installed folder (every file
+but `metadata.json`, `.git/` and `__pycache__/`; sorted by path; each path, its length and its
+bytes framed with NUL separators; CRLF made LF; SHA-256) in its current line, and before that
+hashed path and bytes run together, sorted by locale. The lock does not say which wrote it, and
+a later change to the framing would refuse every bot at once. Rule 4 compares with a reference
+the bot cannot write, which the lock hash, written by the bot's own install, is not.
+
+**The limit.** A check inside the command cannot stop a bot that edits the command and runs its
+edit: the edited copy can skip the check. What the checks give is that the copy a bot's allow
+rule runs, as committed, is a published kit release and nothing else; a hand edit, a stale
+install, or a copy not on the default branch is refused before it can merge. Keeping the bot
+from editing and running its working tree is the permission layer's job
+([permissions](../permissions.md)), as it was for `bin/merge-pr`.
+
+### What it refuses
+
+Every check runs and is printed with `--dry-run`; without it, the refusals are printed and the
+merge is not made. Each is `refused`, exit 2.
+
+- **Out of scope.** A repository not in `merge.repos` (the bot's own, from `origin`, is always
+  in); a pull request not opened by a login in `merge.authors` (default: the login `gh` is
+  signed in as); closed, merged or a draft; its head in another repository; not into the
+  repository's default branch.
+- **A release pull request**, always: a title that starts with the word "release" (any case,
+  after any non-letters), or a head branch that is the default branch, `main` or `develop`.
+- **Not what was reviewed.** A head other than `--head`. The merge call carries that commit
+  (`sha`), so a push between the checks and the merge is not merged.
+- **A file list it cannot read whole**: the paged list must have exactly `changedFiles` entries.
+- **A guarded place**, tested against every changed file and every renamed file's old path,
+  without regard to case: any path under `bin/` or `.github/`, and a file named
+  `.claude/settings.json` or `.claude/settings.local.json` at any depth. The list is fixed in
+  the kit's code and is the same function the repo sync uses
+  ([opsbot-core](opsbot-core.md#the-checkout-and-its-remote)); no setting widens or narrows it.
+  The refusal names the paths and says a person merges the pull request. A pull request that
+  mixes a guarded place with anything else is refused whole; the bot splits it.
+- **The kit's code, unless it is a kit update** (below): any path under
+  `.agents/skills/opsbot-*/scripts/`, and `skills-lock.json` at the top.
+- **Its own scope.** A change to the `merge` object of `opsbot.json` at the top: the values at
+  the pull request's base commit and at its head, each read as JSON and compared as canonical
+  JSON (keys sorted), differ, or either file cannot be read. The scope below is the bot's
+  settings, and a bot must not widen what it may merge through a merge it makes.
+- **Checks.** Any check run or status not passed (passed is `SUCCESS`, `SKIPPED` or `NEUTRAL`
+  for a run, `SUCCESS` for a status), pending included, except those named in
+  `merge.ignore_checks`. None at all while the head has a `.github/workflows/` file, or a head
+  tree too large to tell (truncated).
+- **GitHub's own word.** Not `MERGEABLE`; a merge state other than `CLEAN` or `HAS_HOOKS`;
+  changes requested, or a required review missing.
+- **A hook's word** (below).
+
+It merges with `PUT repos/<repo>/pulls/<n>/merge`, `merge_method=merge` and the checked head
+SHA, reads the pull request back and prints the merge commit. Never squash or rebase, never
+delete the branch, never auto-merge, never as an administrator; there is no setting for any of
+them.
+
+### The kit-update exception
+
+Kit updates are routine and a bot lands them itself, so a pull request that changes the kit's
+code is merged when, and only when, it is exactly a kit release. Let *touched* be the skills
+named by a changed path under `.agents/skills/<skill>/scripts/` (the folder name as written),
+together with every lock entry whose name starts with `opsbot-` and differs between the
+`skills-lock.json` at the pull request's base commit and at its head (added, changed or
+removed). The pull request is a kit update when every touched skill passes all of:
+
+1. its lock entry exists at the head (a removed kit skill is a person's merge);
+2. that entry's `source` is the kit's repository, `sourceType` is `github`, `skillPath` is
+   `skills/<skill>/SKILL.md`, and `ref` is a release tag; a `commit`, when present, is the
+   commit the tag names;
+3. the files under `.agents/skills/<skill>/scripts/` in the head's tree are exactly the files
+   under `skills/<skill>/scripts/` in the kit's repository at that tag: the same paths, each
+   with the same git blob id.
+
+A lock entry not named `opsbot-*` (another vendored skill) and the lock's other keys may change
+freely. A head tree too large to read whole refuses. Anything else that touches the kit's code
+is refused as an edit to the gate: a hand edit to a bundle, a lock edited by hand to match a
+tampered bundle (its `ref` names a release whose files differ), a lock pointed at a fork, a
+branch, or a commit no tag names.
+
+### Settings (`merge` in `opsbot.json`)
+
+Read from `opsbot.json` as it is on `origin/<default>`, so an uncommitted or unmerged widening
+does not apply. Validated by `opsbot-core settings validate` with the same code the command uses.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `repos` | `owner/repo` list the bot may merge in, besides its own | none: its own only |
+| `authors` | logins whose pull requests it merges | the login `gh` is signed in as |
+| `ignore_checks` | check run or status names that need not pass | none |
+
+No other key is accepted. A change to `merge` is a person's merge: the command refuses a pull
+request that changes it (above) and the sync never pushes a commit that does. The merge method, the guarded places, the kit-update rule, the
+release refusal and the checks are not settings.
+
+### Hooks (`opsbot.d/merge.d/`)
+
+A bot with rules of its own (a release train for another repository, say) adds executables in
+`opsbot.d/merge.d/`. After the command's own checks pass, it runs each executable file there in
+name order, from the checkout's top, with the pull request as JSON on stdin (`{repo, number,
+url, title, author, base, head, head_sha, files: [{path, status, previous_path?}], dry_run}`), a
+60-second limit and the command's environment. A non-zero exit, a timeout or a hook that cannot
+run refuses the merge with the hook's name and the first 300 characters of what it printed. A
+hook can only refuse: none runs once the command has refused, and a hook's exit 0 adds nothing.
+
+Hooks are the bot's own files, outside `bin/`, changed and merged by the bot like any of its
+working material. They are never a safety gate: anything that must hold whatever the bot does
+belongs in the command, by a kit change.
+
+### The environment
+
+The `scripts/opsbot-github` shim starts bash without `BASH_ENV` or `ENV`, and node without
+`NODE_OPTIONS` or `NODE_PATH`. `gh` and `git` are found on `PATH` and run with an environment
+of only `HOME`, `PATH`, `USER`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`,
+`GH_TOKEN` and `GITHUB_TOKEN`: no `GH_REPO`, `GH_HOST` or `GIT_*` variable picks the repository
+it reads or writes. The account is whichever `gh` is signed in as.
+
+### Adoption
+
+1. Install the kit by its release tag, so the lock names the tag (`npx skills add
+   JarvusInnovations/opsbots#vX.Y.Z -s opsbot-github ...`), and commit it.
+2. In one pull request a person merges: set `merge` in `opsbot.json` if the defaults are not
+   enough (other repositories, another author, checks to ignore; `settings validate` checks it),
+   add the allow rule
+   `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` to `.claude/settings.json`,
+   remove `bin/merge-pr` (or the bot's own merge script) and its allow rule, and change the rule
+   card and `CLAUDE.md`'s *Routine operations* to name the command. Removing a `bin/` script is
+   a `bin/` change, so this is the one pull request per bot a person merges. A bot with no
+   script yet skips the removal.
+3. After that, a change to the guard arrives as a kit update, which the bot lands itself.
+
+### The old merge script (`bin/merge-pr`), deprecated
+
+`opsbot-github install merge-pr` still renders the template into `bin/merge-pr` with its scope
+fixed inside, and `status` still checks an installed copy against the template; both say the
+script is deprecated and name `opsbot-github merge`. The template's refusals are unchanged, so a
+bot that runs it is no worse off until it moves. It is removed in a later release.
 
 ## Commands (`scripts/opsbot-github`)
 
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--with actions,notifications] [--dry-run] [--force]` | copies the pieces into `opsbot.d/` (a file that differs is left unless `--force`); prints the `streams.github` block and the `wake.files` entry; never writes `opsbot.json` | 0 · 2 |
-| `install merge-pr …` | renders `bin/merge-pr` (left unless `--force` when it differs); prints its scope and that a person reviews and merges it | 0 · 1 · 2 |
+| `install merge-pr …` | deprecated: renders `bin/merge-pr` (left unless `--force` when it differs); prints its scope, that a person reviews and merges it, and that `merge` replaces it | 0 · 1 · 2 |
 | `status` | rows, `ok`, `missing` or `differs` with the fix: `gh` signed in and as whom; the core and GraphQL rate limit left; the settings; each installed script against its template (`bin/merge-pr` outside its scope block), and an optional input missing while its setting is set; the watcher's unit; the `wake.files` entry and its inputs; the watch list readable | 0 · 1 |
 | `watch list` / `watch add [--no-check] <ref> [note]` / `watch remove <ref>` | the watch list | 0 · 1 · 2 |
+| `merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]` | merges one of the bot's own pull requests, or refuses ([the merge command](#the-merge-command-opsbot-github-merge)) | 0 · 1 · 2 · 3 |
 
 ## Rules (SKILL.md)
 
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the script's own location, never the bare name ([architecture](../architecture.md#the-composition)).
 - A person's comment, review or review comment is an input: recorded and routed the same cycle,
   like a chat message.
 - Only the operator's words decide. A teammate's comment is information, never a ruling.
@@ -251,6 +386,9 @@ absolute path, so no variable picks the program, the repository or the account.
 - The bot marks what it posts on GitHub with its mark at the start, so its own comments are told
   apart (`automated: true`) and never wake it. A comment from the operator's login without the
   mark is the operator's.
+- The bot merges its own pull requests only through `opsbot-github merge`, with `--head` the
+  commit it reviewed. A refusal is final for the bot: it splits the pull request, fixes the
+  cause, or asks a person to merge; it never merges another way.
 - Every issue and pull request is written as a linked tag (the core's references section); an
   item's `ref` is the link text.
 
@@ -258,5 +396,19 @@ absolute path, so no variable picks the program, the repository or the account.
 
 **Inherited** from [principles](../principles.md): look before saying (the whole comment, never a
 cut); a failed check is said out loud (a degraded input, a held overflow); a guard in code beats
-a rule in prose (the merge script); the bot cannot widen its own reach (the scope in the file,
-`bin/` never self-merged).
+a rule in prose (the merge command); the bot cannot widen its own reach (the guarded places
+fixed in the kit's code, the `merge` scope a person's merge, the kit's own code merged only as a
+published release).
+
+**Local:**
+
+- **One guard, shipped with the kit.** The guard lives in the kit's code and every bot runs the
+  same released copy, so the rule a person agreed to is the rule each bot runs, and a change to
+  it is one kit release, not a pull request per bot. Why: copies of the old merge script drifted
+  in every bot that had one, and bots without one were guarded by prose. The cost accepted: the
+  per-bot scope moved into `opsbot.json`, so it is guarded as a value (a change to `merge`) and
+  not as a path.
+- **Verify against what the bot cannot write.** A check that compares the bot's files with
+  something else the bot wrote (its own lock's hash) proves nothing; the command compares with
+  the kit's published release. Why: the gate's job is to hold when the bot is wrong about
+  itself.

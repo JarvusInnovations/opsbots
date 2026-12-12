@@ -22,7 +22,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { setExit, usageError } from "../args.js";
 import { FrontmatterError, parseRecord } from "../frontmatter.js";
-import { cliInvocation } from "../invocation.js";
+import { cliInvocation, siblingInvocation } from "../invocation.js";
 import {
   OLD_CYCLE_LOG,
   OLD_KIT_FILES,
@@ -660,7 +660,7 @@ export function logMigrate(args: string[]): Record<string, unknown> {
 
   const v = gitsheetsVersion();
   if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
-    throw new AxiError(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"})`, "CANNOT_RUN", ["`opsbot-host bootstrap` installs it"]);
+    throw new AxiError(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"})`, "CANNOT_RUN", [`\`${siblingInvocation("opsbot-host")} bootstrap\` installs it`]);
   }
   const ensured = ensureBranch(root, branch);
   if (ensured) throw new AxiError(`cannot make the log branch ${branch}: ${ensured}`, "CANNOT_RUN");

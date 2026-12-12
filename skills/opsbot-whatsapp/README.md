@@ -54,7 +54,7 @@ them. It discards what its scope does not keep without writing it anywhere. In a
 holds recent discarded messages in memory for up to 48 hours, so it can keep the one a later
 mention replies to. People in a group with the bot should know that.
 
-See what the bot can read at any time with `whatsapp-axi scope show`, or in `opsbot-whatsapp status`.
+See what the bot can read at any time with `whatsapp-axi scope show`, or in `.agents/skills/opsbot-whatsapp/scripts/opsbot-whatsapp status`.
 
 ## 4. Install the scripts
 
@@ -77,7 +77,7 @@ It also prints one command that points the daemon at the bot's wake file. Run it
 `opsbot.json`, then:
 
 ```sh
-opsbot-core infra install
+.agents/skills/opsbot-core/scripts/opsbot-core infra install
 .agents/skills/opsbot-whatsapp/scripts/opsbot-whatsapp status
 ```
 
@@ -91,7 +91,7 @@ did not pick it up. Frequent nudges mean the session's own monitor is not armed.
 once for a line means the session was busy; it picks the line up when its cycle ends. A line
 `mark failed: <reason>` means the blue ticks could not be sent; the waker tries three more times.
 
-Every post the bot tries is a record of `posts/whatsapp` on the log branch (`opsbot-core log read
+Every post the bot tries is a record of `posts/whatsapp` on the log branch (`.agents/skills/opsbot-core/scripts/opsbot-core log read
 posts/whatsapp`): never the text, only its hash,
 the class, the screen's verdict, `posted` and the `send_id`. A refused send carries whatsapp-axi's
 error `code`. The ones you will see: `NOT_CONNECTED` (the phone link is down: run
@@ -116,7 +116,7 @@ someone approve things on your behalf.
 
 ## 6. Check drafts before they post (optional)
 
-The bot posts every message through one command, `opsbot-whatsapp post`. Before it posts, the
+The bot posts every message through one command, `.agents/skills/opsbot-whatsapp/scripts/opsbot-whatsapp post`. Before it posts, the
 command works out who is in the chat from WhatsApp's own member list. It can then hand the draft
 to a screen, a small command in the bot's repo that says pass or block against a written policy.
 It is the same screen as the Slack skill's, so a bot with both shares it.
@@ -125,7 +125,7 @@ It is the same screen as the Slack skill's, so a bot with both shares it.
    reference one in its `templates/screen/`).
 2. Write `policy/trusted.md` and `policy/external.md` for this bot.
 3. Add `screen` to `streams.whatsapp`, with `policy.trusted` and `policy.external`.
-4. Run `opsbot-whatsapp status`: the `screen` row should say `ok`.
+4. Run `.agents/skills/opsbot-whatsapp/scripts/opsbot-whatsapp status`: the `screen` row should say `ok`.
 
 A file to a chat with anyone outside is refused unless you set `screen.files_external` to `true`.
 
