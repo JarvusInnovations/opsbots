@@ -55,7 +55,7 @@ flowchart LR
 | A Linux user for the bot, with lingering on (`sudo loginctl enable-linger <bot>`) | Its own home for its sign-ins and tokens, apart from yours; units that run when nobody is logged in; and a limit on what it can touch. It can run as a person's user instead, at a cost ([why its own](docs/getting-started.md#1-make-the-bots-user)) |
 | Node 22 (20 at the least), git, curl and tar | The kit's commands are node scripts. The bootstrap below installs node |
 | [Claude Code](https://code.claude.com/docs), signed in as the bot's user | The session that runs the loop |
-| [herdr](https://herdr.dev) | The terminal the session runs in. The nudge restarts a stopped loop by typing into it, and herdr is the only runtime the kit supports so far. A session run elsewhere (tmux, a plain terminal) runs cycles, but nothing restarts a stopped loop; `start` and `infra status` say so The bootstrap installs it |
+| [herdr](https://herdr.dev) | The terminal the session runs in. The nudge restarts a stopped loop by typing into it, and herdr is the only runtime the kit supports so far. A session run elsewhere (tmux, a plain terminal) runs cycles, but nothing restarts a stopped loop; `start` and `infra status` say so. The bootstrap installs it |
 | `gitsheets-axi` 2.15.0 or later | Writes the log branch and the bot's records. The bootstrap installs it |
 | A private git repo for the bot, with an `origin` the bot's user can push to | The bot's program (settings, rule card, scripts) and its record. Its log is pushed to a branch there |
 
