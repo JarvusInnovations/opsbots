@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-12
+pr: 197
 depends: []
 specs:
   - specs/architecture.md
@@ -69,17 +71,26 @@ install by the bootstrap, which never needs root.
 
 ## Validation
 
-- [ ] `tests/paths.test.ts`: each channel skill's usage, `install --dry-run` output and
+- [x] `tests/paths.test.ts`: each channel skill's usage, `install --dry-run` output and
       `status` rows, and the core's `infra status` help, name no bare kit command.
-- [ ] `tests/setup.test.ts`: `install` writes the login `PATH` from a stand-in login shell (a
+- [x] `tests/setup.test.ts`: `install` writes the login `PATH` from a stand-in login shell (a
       chatty profile, duplicates dropped); `status` says `path-differs` for a unit with
       another `PATH` and `current` after `install`; `escalate` is printed with no
       `escalate.d/` script and not with one.
-- [ ] `tests/host.test.ts`: a `tool jq` row; bootstrap prints a `root` row for `jq` when it is
+- [x] `tests/host.test.ts`: a `tool jq` row; bootstrap prints a `root` row for `jq` when it is
       missing.
-- [ ] `bun run type-check`, `bun run check` and the full `bun test` pass; bundles and SKILL.md
+- [x] `bun run type-check`, `bun run check` and the full `bun test` pass; bundles and SKILL.md
       rebuilt.
 
 ## Notes
 
+- `opsbot-discord` (#192) and `opsbot-github merge` (#195) landed on `develop` mid-work; both
+  bundles now print commands by their path through `src/shared/kit-paths.ts`, and the paths test
+  covers Discord's output and `merge --help`.
+- The escalation warning lives in `infra status`, not `settings validate`, so the two first-run
+  PRs touch different commands.
+- Full suite on the rebased branch: 1105 pass, 2 skip, 0 fail.
+
 ## Follow-ups
+
+- None.
