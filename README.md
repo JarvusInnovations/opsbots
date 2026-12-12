@@ -17,8 +17,7 @@ This kit gives that bot:
 - **guarded posting**: one post command per channel that can refuse a bad send;
 - a **rule card**: one page of rules the bot rereads at every start;
 - **routines**: recurring work the bot is reminded of on a schedule, with a record of each run.
-  From the next release, it changes its own routines when its operator asks
-  ([below](#how-the-bot-is-governed)).
+  It changes its own routines when its operator asks ([below](#how-the-bot-is-governed)).
 
 It is a set of [agent skills](https://skills.sh/) you install into the bot's own git repo. It is
 not a hosted service, a chatbot framework, or a way to run a bot on a person's chat accounts.
@@ -300,10 +299,9 @@ purpose.
   the check and a line in its cold-start pack. The bot records each run with
   `opsbot-core routines done`, with what it found and whether it finished. A routine is
   satisfied only by a run.
-- **Who changes them:** in v0.27.0 the bot proposes a change to a routine and a person makes it.
-  From the next release, the definitions are the bot's working material: when its operator asks,
+- **Who changes them:** the definitions are the bot's working material: when its operator asks,
   it changes a routine, lands the change itself and says what changed. A run never edits its own
-  definition.
+  definition. (Through v0.27.0 the bot proposed a change and a person made it.)
 - **Add it when:** the bot owes something every day, week or month.
 - **Steps:** copy `.agents/skills/opsbot-core/templates/routines/weekly-backup-check.md` to
   `routines/`, edit it, run `opsbot-core routines validate`, commit.
@@ -349,7 +347,7 @@ purpose.
 
 ## How the bot is governed
 
-This is the kit as of v0.27.0, with what `develop` changes for the next release marked. The
+This is the kit as of v0.28.0. The
 first four rules are held by code; the rest are house rules in the cold-start pack the bot
 reads at every start.
 
@@ -361,26 +359,21 @@ reads at every start.
 - **Guards in code.** The post commands refuse to post as anyone but the bot, refuse a mention
   that would notify nobody, stop bot-to-bot loops, and post nothing when the screen blocks or
   fails. None has an override flag. `bin/merge-pr` refuses a release pull request and any head
-  but the reviewed one, and leaves guarded paths to a person: in v0.27.0 `bin/`,
-  `.claude/settings*` and `.github/`.
+  but the reviewed one, and leaves three guarded places to a person: `bin/`, `.github/`, and the two files
+  `.claude/settings.json` and `.claude/settings.local.json`.
 - **Gate words guard actions.** You choose a capital word (`gate_word`). The check marks an item
   that contains it (`gate_word: present`), and marks it `does not count` when its author cannot
   give it, such as another bot. The check never decides. Your rule card says which actions wait
   for the word, and from whom.
-- **Changing itself.** In v0.27.0 the bot proposes changes to its rule card, its routines and
-  its permissions rather than making them. Its permission surface, the scripts in `bin/` and the
-  allow rules in `.claude/settings.json`, changes only by a pull request a person merges.
-  *On `develop`, for the next release*
-  ([#187](https://github.com/JarvusInnovations/opsbots/pull/187)): the repo is the bot's to
-  evolve. When its operator asks, it changes its routines, rule card, `CLAUDE.md`, protocols,
-  skills, `opsbot.json`, `opsbot.d/` and sheets, lands the change itself, and says in the
-  operator's channel what changed and why. Only `bin/` and `.claude/settings*.json` wait for a
-  person's merge, and the merge script guards just those two by default (`bin/` in the bot's
-  own repo). A change that would
-  have it send in the organization's name, spend, delete, change access or deploy still waits
-  for the gate word. An open pull request
-  ([#190](https://github.com/JarvusInnovations/opsbots/pull/190)) adds `.github/` back to the
-  paths a person merges.
+- **Changing itself.** The repo is the bot's to evolve. When its operator asks, it changes its
+  routines, rule card, `CLAUDE.md`, protocols, skills, `opsbot.json`, `opsbot.d/` and sheets,
+  lands the change itself, and says in the operator's channel what changed and why. Three places
+  wait for a person's merge, and the merge script and the repo sync refuse them: the scripts in
+  `bin/`, the workflows in `.github/`, and the allow rules in `.claude/settings.json` and
+  `.claude/settings.local.json`. The rest of `.claude/` (its `CLAUDE.md`, its skills) is the
+  bot's. A change that would have it send in the organization's name, spend, delete, change
+  access or deploy still waits for the gate word. (Through v0.27.0 the bot proposed changes to
+  its rule card and routines and a person made them.)
 - **Act by default.** Routine work inside the bot's remit, whose result it can check, is done
   and reported, not asked about.
 - **An ask is raised once:** one row in a sheet and one message in your channel, not a line at
