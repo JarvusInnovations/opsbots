@@ -8,7 +8,7 @@
  *                                                by, checked, handed_to, title, notes
  *
  * Due is computed, never stored: an interval routine is due once its interval has passed since
- * its newest run (or `since`); a slot routine when its latest slot at or before now has no run
+ * its newest run (or `since`, else the commit that added its file); a slot routine when its latest slot at or before now has no run
  * at or after it. Nothing here knows about any built-in routine; see routines.ts.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,6 +41,9 @@ export interface Definition {
   at: string | null;
   days: number[] | null;
   since: string | null;
+  /** Without `since`: the ISO time of the newest commit that added its file at HEAD, which stands
+   * in for `since` (a copied template is not due on arrival); null or absent when there is none. */
+  added?: string | null;
   active: boolean;
   owner: string | null;
   hands_to: string | null;
@@ -129,8 +132,16 @@ function slotOn(def: Definition, day: { y: number; m: number; d: number }, timeZ
 }
 
 /** The latest slot at or before `now`, not before `since`; null when there is none yet. */
-export function latestSlot(def: Definition, now: number, timeZone: string): number | null {
+/** When the routine starts counting: `since`, else the commit that added its file. */
+export function startMs(def: Definition, timeZone: string): number | null {
   const since = sinceMs(def.since, timeZone);
+  if (since !== null) return since;
+  const added = def.added ? Date.parse(def.added) : NaN;
+  return Number.isNaN(added) ? null : added;
+}
+
+export function latestSlot(def: Definition, now: number, timeZone: string): number | null {
+  const since = startMs(def, timeZone);
   for (let back = 0; back <= 8; back++) {
     const day = dayAt(now, -back, timeZone);
     if (!def.days!.includes(day.dow)) continue;
@@ -143,7 +154,7 @@ export function latestSlot(def: Definition, now: number, timeZone: string): numb
 
 /** The first slot after `now` and not before `since`. */
 export function nextSlot(def: Definition, now: number, timeZone: string): number | null {
-  const since = sinceMs(def.since, timeZone);
+  const since = startMs(def, timeZone);
   const from = since !== null && since > now ? since : now;
   for (let fwd = 0; fwd <= 8; fwd++) {
     const day = dayAt(from, fwd, timeZone);
@@ -192,7 +203,7 @@ export function computeState(def: Definition, runs: Run[], now: number, timeZone
       key: due ? `routine:${def.id}:slot:${iso(slot!)}` : null,
     };
   }
-  const since = sinceMs(def.since, timeZone);
+  const since = startMs(def, timeZone);
   const anchor = last ? last.atMs : since;
   if (anchor === null) return { ...base, due: true, dueAt: null, next: null, key: `routine:${def.id}:after:never` };
   const dueAt = anchor + def.intervalDays! * DAY;
@@ -202,7 +213,7 @@ export function computeState(def: Definition, runs: Run[], now: number, timeZone
     due,
     dueAt: due ? dueAt : null,
     next: due ? null : dueAt,
-    key: due ? `routine:${def.id}:after:${last ? last.at : `since:${def.since}`}` : null,
+    key: due ? `routine:${def.id}:after:${last ? last.at : def.since ? `since:${def.since}` : `added:${def.added}`}` : null,
   };
 }
 
@@ -336,6 +347,7 @@ export interface Definitions {
  * problem named. A checkout without a HEAD reads the working tree. */
 export function readDefinitions(root: string, s: Settings, opts: { head?: boolean } = {}): Definitions {
   const head = opts.head !== false && hasHead(root);
+  const committed = head || hasHead(root);
   const files = definitionFiles(root, s.routines.dir, head);
   const defs: Definition[] = [];
   const problems: string[] = [];
@@ -354,6 +366,7 @@ export function readDefinitions(root: string, s: Settings, opts: { head?: boolea
       continue;
     }
     seen.set(r.def.id, f.file);
+    if (!r.def.since && committed) r.def.added = addedAt(root, f.file);
     defs.push(r.def);
   }
   return { defs, problems, files: files.length };
@@ -431,4 +444,12 @@ function writeBranchRun(root: string, branch: string, r: NewRun): { file: string
   const filed = routineRecord(rec);
   stage(root, { routines: [filed] });
   return { file: branchRunFile(branch, r.routine, at, filed.hash as string), id };
+}
+
+/** The ISO time of the newest commit in HEAD's history that added `file` (a rename counts as an
+ * add), or null when none did. */
+export function addedAt(root: string, file: string): string | null {
+  const r = git(root, ["log", "-1", "--no-renames", "--diff-filter=A", "--format=%cI", "HEAD", "--", file]);
+  const t = r.code === 0 ? r.stdout.trim() : "";
+  return t && !Number.isNaN(Date.parse(t)) ? t : null;
 }

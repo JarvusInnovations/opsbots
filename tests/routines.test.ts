@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { commitStaged, forgetLogBranch, routineRecord, sheetRecords } from "../src/opsbot-core/log";
 import { BASE_SETTINGS, cli, git, logOf, makeBot, setSettings, stageLog, stagedOf, writeStream, type Bot } from "./helpers";
 import { parseRecord, serializeRecord, FrontmatterError } from "../src/opsbot-core/frontmatter";
@@ -80,6 +81,23 @@ describe("the due computation", () => {
     expect(off.next).toBeNull();
     // another routine's runs do not count
     expect(computeState(def({}), [run("2026-03-08T00:00:00Z", "other-routine")], T("2026-03-09T00:00:00Z"), "UTC").due).toBe(true);
+  });
+
+  test("without since, the commit that added the file stands in for it: an interval and a slot", () => {
+    const d = def({ added: "2026-03-02T15:00:00Z" });
+    const early = computeState(d, [], T("2026-03-03T00:00:00Z"), "UTC");
+    expect(early.due).toBe(false);
+    expect(early.next).toBe(T("2026-03-09T15:00:00Z"));
+    const due = computeState(d, [], T("2026-03-09T15:00:00Z"), "UTC");
+    expect(due.due).toBe(true);
+    expect(due.key).toBe("routine:weekly-backup-check:after:added:2026-03-02T15:00:00Z");
+    // since wins over the adding commit
+    expect(computeState(def({ added: "2026-03-02T15:00:00Z", since: "2026-02-01" }), [], T("2026-03-03T00:00:00Z"), "UTC").due).toBe(true);
+    // a slot earlier the same day than the adding commit is not due; the next one is
+    const slot = def({ added: "2026-03-02T15:00:00Z", intervalDays: null, at: "08:30", days: [1, 2, 3, 4, 5], schedule: "08:30 Mon/Tue/Wed/Thu/Fri" });
+    expect(computeState(slot, [], T("2026-03-02T16:00:00Z"), "UTC").due).toBe(false);
+    expect(computeState(slot, [], T("2026-03-02T16:00:00Z"), "UTC").next).toBe(T("2026-03-03T08:30:00Z"));
+    expect(computeState(slot, [], T("2026-03-03T09:00:00Z"), "UTC").due).toBe(true);
   });
 
   test("a preferred-time slot in the bot's zone, across a daylight-saving change in each direction", () => {
@@ -320,6 +338,30 @@ describe("a due routine surfaces once per occurrence", () => {
     expect(r.code).toBe(0);
     expect(r.out).not.toContain("routines");
     expect(cli(bot, ["routines", "due"], { now: "2026-03-02T15:00:00Z" }).out).toContain("nothing due · 0 routines");
+  }, SLOW);
+
+  test("the shipped template, copied and committed, is not due until an interval after its commit", () => {
+    bot = makeBot({ settings: NO_MEMORY });
+    const template = readFileSync(join(import.meta.dir, "..", "skills", "opsbot-core", "templates", "routines", "weekly-backup-check.md"), "utf8");
+    expect(template).not.toMatch(/^since\s*=/m);
+    mkdirSync(join(bot.root, "routines"), { recursive: true });
+    writeFileSync(join(bot.root, "routines", "weekly-backup-check.md"), template);
+    git(bot.root, "add", "routines");
+    const at = "2026-03-02T15:00:00Z";
+    const c = spawnSync("git", ["-C", bot.root, "commit", "-q", "-m", "copy the template"], { env: { ...process.env, GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at }, encoding: "utf8" });
+    expect(c.status).toBe(0);
+    expect(cli(bot, ["routines", "validate"], { now: "2026-03-02T15:05:00Z" }).code).toBe(0);
+    // the moment it lands: nothing due, no item
+    const soon = "2026-03-02T15:05:00Z";
+    expect(cli(bot, ["routines", "due"], { now: soon }).out).toContain("nothing due");
+    const peek = cli(bot, ["check", "--peek"], { now: soon });
+    expect(peek.code).toBe(0);
+    // a week after the commit: due, keyed by the adding commit
+    const later = "2026-03-09T15:01:00Z";
+    expect(cli(bot, ["routines", "due"], { now: later }).out).toContain("weekly-backup-check");
+    const chk = cli(bot, ["check"], { now: later });
+    expect(chk.code).toBe(10);
+    expect(chk.out).toContain("routine:weekly-backup-check:after:added:2026-03-02T15:00:00Z");
   }, SLOW);
 
   test("a bot without routines reads as before: no routines input, field or pack section", () => {
