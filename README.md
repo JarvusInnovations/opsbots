@@ -23,6 +23,33 @@ It is a set of [agent skills](https://skills.sh/) you install into the bot's own
 not a hosted service, a chatbot framework, or a way to run a bot on a person's chat accounts.
 You run the bot on your own Linux host, as its own Linux user, with its own accounts.
 
+## Start with your agent
+
+The quickest way in is to hand this to a coding agent (Claude Code or similar) on the machine
+you work from. Paste it as is:
+
+```text
+I want to set up my own ops bot with the opsbots kit: https://github.com/JarvusInnovations/opsbots
+
+Read the README there first, then docs/getting-started.md, then the guide under docs/surfaces/
+for the chat I choose. Then:
+
+1. Ask me, one question at a time: who the bot works for and what it should handle, which chat
+   it lives in (Slack, WhatsApp, Google Chat or Discord), which Linux host it will run on, and
+   what it must never do without asking me.
+2. Tell me what I have to create myself (the bot's Linux user, its chat identity, a private
+   git repo) and what you can do for me.
+3. Walk me through the quick start in order. Show me each command before it runs. Stop for
+   every step that needs root, a sign-in, or an account in my name, and for anything the guide
+   marks as not yet tested.
+4. Draft the bot's rule card from my answers and show it to me before it is committed.
+
+Do not create accounts, install apps or post anywhere without my go-ahead. If a step fails,
+check docs/troubleshooting.md before trying something else.
+```
+
+Prefer to read it yourself? Start at [What you need](#what-you-need).
+
 - [What you need](#what-you-need)
 - [Quick start](#quick-start): a bot that runs a cycle and answers in Slack (or
   [WhatsApp](docs/surfaces/whatsapp.md), [Google Chat](docs/surfaces/google-chat.md) or
@@ -53,10 +80,10 @@ flowchart LR
 | --- | --- |
 | A Linux host that stays on, with systemd | The watchdog, the nudge and the listeners run as systemd **user** units |
 | A Linux user for the bot, with lingering on (`sudo loginctl enable-linger <bot>`) | Its own home for its sign-ins and tokens, apart from yours; units that run when nobody is logged in; and a limit on what it can touch. It can run as a person's user instead, at a cost ([why its own](docs/getting-started.md#1-make-the-bots-user)) |
-| Node 22 (20 at the least), git, curl and tar | The kit's commands are node scripts. The bootstrap below installs node |
+| git, curl and tar | What the bootstrap itself needs. Everything else it installs for you |
+| [asdf](https://asdf-vm.com) | The version manager that holds the bot's tools: node (the kit's commands are node scripts), the GitHub CLI and the AXI tools all come through it, set for the bot's user. The bootstrap installs asdf when it is missing; you install nothing under it by hand |
 | [Claude Code](https://code.claude.com/docs), signed in as the bot's user | The session that runs the loop |
 | [herdr](https://herdr.dev) | The terminal the session runs in. The nudge restarts a stopped loop by typing into it, and herdr is the only runtime the kit supports so far. A session run elsewhere (tmux, a plain terminal) runs cycles, but nothing restarts a stopped loop; `start` and `infra status` say so. The bootstrap installs it |
-| `gitsheets-axi` 2.15.0 or later | Writes the log branch and the bot's records. The bootstrap installs it |
 | A private git repo for the bot, with an `origin` the bot's user can push to | The bot's program (settings, rule card, scripts) and its record. Its log is pushed to a branch there |
 
 **Per channel, only for the ones you add:**
@@ -65,7 +92,7 @@ flowchart LR
 | --- | --- | --- |
 | Slack | A workspace where you may create and install an app | The bot's own bot user: it reads DMs and mentions and posts as itself |
 | Google | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
-| GitHub | A GitHub account for the bot, the `gh` CLI and `jq` | Reads issue and pull request activity; merges the bot's own pull requests |
+| GitHub | A GitHub account for the bot, and `jq` (a root install; the bootstrap prints the command) | Reads issue and pull request activity; merges the bot's own pull requests |
 | WhatsApp | A phone number and a phone for the bot, and [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) | The bot's own WhatsApp account |
 
 Optional: an Anthropic API key of the bot's own, to screen posts; Tailscale, to see the bot's
