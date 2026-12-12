@@ -161,10 +161,13 @@ heartbeat that keeps state of its own (a baseline it updates) must leave it alon
 
 ## Settings (`opsbot.json`)
 
-One committed file holds every loop value; nothing is set twice. Copy
-`templates/opsbot.json` to the repo root, fill it in, commit it, and run
-`scripts/opsbot-core settings validate`. It refuses an unknown key, a missing required key
-(`name`, `mark`, `runtime.agent`), and a cadence value over the cap; a `//`
+One committed file holds every loop value; nothing is set twice. In a new bot's repo,
+`scripts/opsbot-core init` writes a minimal one with the rule-card stub, `bin/start`, the
+"Routine operations" section of `CLAUDE.md` and a starter `.claude/settings.json`, never
+overwriting a file; or copy `templates/opsbot.json` to the repo root and fill it in. Commit
+it, and run `scripts/opsbot-core settings validate`. It refuses an unknown key, a missing
+required key (`name`, `mark`, `runtime.agent`), a `rule_card` that names a file `HEAD` does
+not have, and a cadence value over the cap; a `//`
 key is a comment. Leave `loop.prompt` unset: the kit builds the standard prompt from the
 bot's `display_name` (default `name`) and `loop.prompt_suffix` (a keyword an operator's hooks
 need in every automated prompt), `/loop `-prefixed with the self-paced schedule. An explicit
