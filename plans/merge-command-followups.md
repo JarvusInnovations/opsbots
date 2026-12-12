@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-12
+pr: 202
 depends:
   - merge-command
 specs:
@@ -36,30 +38,30 @@ form); any bot's repository.
 
 ## Steps
 
-1. [ ] **Spec.** The exception in `architecture.md`; *The commands it prints*, *Required
+1. [x] **Spec.** The exception in `architecture.md`; *The commands it prints*, *Required
    checks* and the `required_checks` setting in `opsbot-github.md`; `permissions.md`;
    `opsbot-core.md`'s `merge` row.
-2. [ ] **Paths.** `installedCmd(tool)` beside `kitCmd` in `src/shared/kit-paths.ts`; the merge
+2. [x] **Paths.** `installedCmd(tool)` beside `kitCmd` in `src/shared/kit-paths.ts`; the merge
    command uses it for every printed command line.
-3. [ ] **Required checks.** `required_checks` in `src/shared/guard.ts` (problems, defaults, the
+3. [x] **Required checks.** `required_checks` in `src/shared/guard.ts` (problems, defaults, the
    per-repo lookup, the check itself); a `required-checks` row in the command.
-4. [ ] **Docs.** SKILL.md, the skill README, the kit README, `docs/operations.md`,
+4. [x] **Docs.** SKILL.md, the skill README, the kit README, `docs/operations.md`,
    `docs/troubleshooting.md`.
-5. [ ] **Bundles.** `bun install --frozen-lockfile && bun run build`, as their own commit.
+5. [x] **Bundles.** `bun install --frozen-lockfile && bun run build`, as their own commit.
 
 ## Validation
 
-- [ ] Every command line the merge command prints (usage error, `--help`, the `--head`
+- [x] Every command line the merge command prints (usage error, `--help`, the `--head`
   required hint, a bad-settings refusal, a `--dry-run` that would merge) matches the allow
   rules as the docs give them, read from the docs by the test; no output names a kit script by
   `~/` or an absolute path.
-- [ ] `required_checks`: missing, failing, pending, present and green, a name differing only
+- [x] `required_checks`: missing, failing, pending, present and green, a name differing only
   in case (refused: exact match), `SKIPPED` refused, per-repo lists with the `"*"` default and
   a repo's `[]` overriding it, a head with no workflow and a required check refused.
-- [ ] A PR that changes `merge.required_checks` is refused by the command and held by the sync.
-- [ ] `settings validate` refuses a bad `required_checks` (not an object, bad key, bad value,
+- [x] A PR that changes `merge.required_checks` is refused by the command and held by the sync.
+- [x] `settings validate` refuses a bad `required_checks` (not an object, bad key, bad value,
   a name also ignored) with the command's own words.
-- [ ] `bun run type-check` clean; `bun run check` up to date; the full suite passes.
+- [x] `bun run type-check` clean; `bun run check` up to date; the full suite passes.
 
 ## Risks / unknowns
 
@@ -71,4 +73,17 @@ form); any bot's repository.
 
 ## Notes
 
+- The printed-path rule chosen: a command that runs only from a bot's installed checkout and
+  is the subject of a documented narrow allow rule prints the form that rule matches (today
+  `opsbot-github merge`); every other command keeps the real path, and a test pins the
+  shim's own usage to it.
+- `required_checks` is `{ "<owner/repo>" | "*": [names] }`; a repo's own key replaces `"*"`.
+  Exact names; only `SUCCESS` passes a required check.
+- `tests/github-merge-command.test.ts` is 86 tests (71 before). The full suite ran on a host
+  under load average near 37; the failures were 5-second timeouts and stand-in server timing in
+  files this change does not touch, and each was re-run once (see the PR).
+
 ## Follow-ups
+
+- None in this repo. Each bot picks both up with a kit release; a bot that wants a required
+  check adds `merge.required_checks` in a pull request a person merges.
