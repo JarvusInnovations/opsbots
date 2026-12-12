@@ -74,6 +74,7 @@ The bot's own files the skill reads and writes:
 | `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
+| `merge` | optional; `{repos, authors, ignore_checks}`, the scope of `opsbot-github merge`: other repositories it may merge in, the logins whose pull requests it merges, checks that need not pass. Validated here with the command's own code: `repos` a list of `owner/repo`, `authors` a list of GitHub logins, `ignore_checks` a list of non-empty names, no other key ([opsbot-github](opsbot-github.md#settings-merge-in-opsbotjson)). A change to it is a person's merge |
 | `references` | optional; `{repos}`: `repos` is an object of tag to repository (`"OPS": "example-org/ops"`), the short tags the bot writes issue and pull request references with; listed in the cold-start pack under the references section when set; see *Issue and pull request references* below |
 | `wake.files` | optional; the files a `monitor.d/` listener appends one line per event to. The core prints, in the cold-start pack and at every `cycle begin` and `cycle end`, the state of each (armed until when, or not armed) and the exact bounded `Monitor` call that arms it; see *The live wake* below. With `loop.schedule: "monitor"` all of them share the one schedule monitor |
 | `log.branch` | optional; default `opsbot/log`: the branch the loop's own log (cycles, seen keys, outages, routine runs, post logs, ledgers, baselines) is written to through `gitsheets-axi`, never the working tree ([the log branch](../behaviors/log-branch.md)). `settings validate` refuses a setup without `gitsheets-axi` 2.15.0 or later, and a branch that is the one checked out. A checkout still set up for the old log files (the old file list in `opsbot.json`, or one of the kit's `logs/` files tracked) is written nowhere until `log migrate`'s commit is merged into it; see *Moving a bot to the log branch* |
@@ -1118,8 +1119,15 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   person merges it as a pull request of its own and the commits after it are held until it is
   off the branch. The closing line says `records not pushed: commit <c> (<subject>) changes
   <path>, a path a person merges`. `pull` and `never`, which push only what the cycle itself
-  committed, refuse the same way on the closing line. Why: the direct-commit path must keep the
-  same three-place rule as the merge script, in code.
+  committed, refuse the same way on the closing line. The same holds for a commit that changes
+  the kit's own code (anything under `.agents/skills/opsbot-*/scripts/`, or an `opsbot-*` entry
+  of `skills-lock.json`; a change to another vendored skill's entry is pushed) or the `merge`
+  object of `opsbot.json` (compared as canonical JSON with the commit's parent), the closing
+  line naming `skills-lock.json` or `opsbot.json` as the path. Paths are compared without
+  regard to case. The test is one module, imported by the sync and by `opsbot-github merge`,
+  so the two cannot disagree. Why: the direct-commit path must keep the same rule as the merge
+  command, in code; the sync cannot tell a kit release from a hand edit without reading
+  GitHub, so a kit update goes by pull request, where the merge command can.
 - **A refusal changes nothing.** A commit outside the allowlist, a dirty tree, a merge commit,
   or a rebase that could not apply leaves the branch, the index and the working tree as they
   were, and is one heartbeat item for a person naming both commits and why, keyed
@@ -1202,7 +1210,7 @@ the two settings files, not all of `.claude/`. `.github/` is on
 that list because it holds the checks the bot's own merge depends on, so a bot must not be able
 to rewrite its own test gate. What a change makes the bot
 *do* is still gated by the rule card, as any action is. The guarded merge command
-([opsbot-github](opsbot-github.md#the-merge-script-binmerge-pr)) refuses exactly those three places, the sync never pushes a commit of the bot's own that
+([opsbot-github](opsbot-github.md#the-merge-command-opsbot-github-merge)) refuses exactly those three places, an edit to the kit's own code that is not a published release, and a change to its own scope (`merge` in `opsbot.json`); the sync never pushes a commit of the bot's own that
 touches one ([The checkout and its remote](#the-checkout-and-its-remote)), and
 [permissions](../permissions.md) says why they are the ones.
 
@@ -1225,7 +1233,12 @@ A kit section rides every cold-start pack, sorted right after the worktrees sect
 >   commit. Never squash, never force.
 > - **Keep the person's part apart.** A pull request that touches `bin/`, `.github/` or the
 >   settings is a person's merge as a whole, so split it: the rest lands now, and only that part
->   waits. Never edit the settings yourself; propose them.
+>   waits. Never edit the settings yourself; propose them. The `merge` object in `opsbot.json`
+>   (what your merge command may merge) is a person's too.
+> - **Take kit updates as they ship.** A kit update lands by pull request through your merge
+>   command, which merges it only when the kit's scripts and `skills-lock.json` are exactly a
+>   published release; your sync never pushes a commit that changes them. Never edit the kit's
+>   scripts by hand: a fix to the kit goes to the kit.
 > - **Say what changed and why,** in the operator's channel, in the same cycle, with the commit
 >   or pull request.
 > - **Gate what the change makes you do, not what file it is in.** Being a rule or a routine

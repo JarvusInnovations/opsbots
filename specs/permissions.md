@@ -17,23 +17,36 @@ may not weigh.
   rule is deterministic; the script is where the safety is, so the rule can be.
 - **A bot cannot grant itself anything.** The permission surface is the allow rules
   (`.claude/settings.json` and `.claude/settings.local.json`, at any depth) and the scripts
-  those rules name (`bin/`); it changes only by a
-  PR a person merges, and the bot's own merge script refuses PRs that touch it. Why: an
-  allowlist the bot can edit is not an allowlist. The merge script refuses `.github/` too:
+  those rules name (`bin/`, and the kit's installed scripts); it changes only by a
+  PR a person merges, and the kit's merge command (`opsbot-github merge`) refuses PRs that
+  touch it. Why: an allowlist the bot can edit is not an allowlist. The command refuses
+  `.github/` too:
   it holds the checks the bot's own merge depends on, so a bot must not be able to rewrite
   its own test gate. These three are the only places a person must merge, and the sync never
   pushes a commit of the bot's own that touches one. The rest of `.claude/` is not on the list:
   `.claude/CLAUDE.md` and `.claude/skills/` are routine targets of a bot's self-improvement.
   Everything else in the repo, the skills
-  above all, is the bot's own work and merges through its script: a bot's self-improvement
+  above all, is the bot's own work and merges through the command: a bot's self-improvement
   loop is mostly skill edits, and a guard that blocks them stalls the loop on a person for
   changes that widen nothing. The cost accepted: an allow rule that names a skill's script
   (the core's own, say) trusts that skill as installed; keep such rules to the vendored,
   `npx skills`-managed skills whose source is a reviewed repo.
+- **The gate guards itself.** The guarded places are fixed in the kit's code, one module for
+  the merge command and the repo sync, and no setting changes them. The kit's installed
+  scripts (`.agents/skills/opsbot-*/scripts/`) and `skills-lock.json` merge only as exactly a
+  published kit release, which the command checks against the kit's repository at the tag the
+  lock names; any other change to them is a person's merge, and the sync never pushes one.
+  The command's own scope (`merge` in `opsbot.json`) is a person's merge too. Before it reads
+  anything, the command checks that its own installed copy is that release and identical to
+  the default branch ([opsbot-github](skills/opsbot-github.md#the-merge-command-opsbot-github-merge)).
+  Why: a copy of the guard in each bot's `bin/` drifted, and was missing where it was needed;
+  one guard in the kit, checked against what the bot cannot write, changes for every bot with
+  one release. The limit: code cannot stop a bot from editing and running its own working
+  tree; that stays with the permission rules and the classifier.
 - **A bot evolves itself.** Its rule card, `CLAUDE.md`, protocols, routines, specs, plans,
   skills, `opsbot.json` and `opsbot.d/` are its working material: it changes them when the
-  operator asks, lands the change itself (a direct commit, or its own PR through its merge
-  script) and says in the operator's channel what changed and why
+  operator asks, lands the change itself (a direct commit, or its own PR through the merge
+  command) and says in the operator's channel what changed and why
   ([opsbot-core](skills/opsbot-core.md#changing-yourself)). What a change makes the bot do
   is gated by the rule card, as any action is: a routine that would send in the
   organization's name, spend, delete or change access waits for the operator's word for
@@ -60,7 +73,9 @@ may not weigh.
 ## What a bot's repo carries
 
 - `bin/<verb>` scripts, one per routine action, each with: the target hardcoded; argument
-  validation; a `--check` or `--dry-run`; a refusal list in its header comment.
+  validation; a `--check` or `--dry-run`; a refusal list in its header comment. Merging its own
+  pull requests is not one of them: that is the kit's `opsbot-github merge`, allowed by
+  `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)`.
 - `.claude/settings.json`: `permissions.allow` naming each script and the bot's own AXI
   tools whose scope is already the bot's identity (its Slack token, its mailbox, its
   record); `autoCompactEnabled: true`, so no host default can turn compaction off; never
@@ -68,7 +83,7 @@ may not weigh.
   kit's hooks.
 - `CLAUDE.md`, a "Routine operations" section stating what is inside the boundary, for the
   classifier as much as for the bot. It names changing the bot's own routines, rules and
-  skills on the operator's request, and merging its own PR through its merge script, as
+  skills on the operator's request, and merging its own PR through the merge command (by its path), as
   inside: a classifier that reads only "a person merges the rule card" refuses the bot's
   self-merge as undermining oversight.
 - The rule card: the bot never widens its own permissions and does not route around a block.
