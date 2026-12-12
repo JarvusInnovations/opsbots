@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-12
+pr: 196
 depends: [readme-getting-started]
 specs:
   - specs/skills/opsbot-core.md
@@ -41,22 +43,35 @@ Out: a sheet config (the core needs none; see the spec); a channel skill's own s
 3. `settings validate`: the rule card at `HEAD`, or (without `--head`) in the working tree
    with a note.
 4. `reference.ts`: the `init` entry, so help and SKILL.md carry it.
-5. Docs: README quick start, `docs/getting-started.md`, the core's README.
+5. Docs: README quick start, `docs/getting-started.md` (with a *By hand* section for the
+   manual path), the core's SKILL.md settings paragraph.
 
 ## Validation
 
-- [ ] `tests/init.test.ts`: in an empty repo `init` writes the five files, `bin/start` is
+- [x] `tests/init.test.ts`: in an empty repo `init` writes the five files, `bin/start` is
       executable, a second `init` writes nothing and lists five skips, `--dry-run` writes
       nothing, an existing `opsbot.json` keeps its rule card path, a bad `--name` or
       `--surface` exits 2, the directory name becomes the bot's name, every `next` line
       names the core by its path; after commit, `settings validate --head` passes and
       `start --dry-run` prints `would run`.
-- [ ] `settings validate` refuses a missing rule card (with and without `--head`) naming
+- [x] `settings validate` refuses a missing rule card (with and without `--head`) naming
       `init`, and notes one that is only in the working tree.
-- [ ] A scratch empty repo walked with the built bundle: `init`, commit, `settings validate
+- [x] A scratch empty repo walked with the built bundle: `init`, commit, `settings validate
       --head`, `start --dry-run`; transcript in the PR.
-- [ ] `bun run check`, `bun run type-check` and the full `bun test` pass.
+- [x] `bun run check`, `bun run type-check` and the full `bun test` pass.
 
 ## Notes
 
+- `--surface discord` was added once `opsbot-discord` (#192) landed on `develop` mid-work.
+- The "Routine operations" template names the kit's merge command (`opsbot-github merge`, #195)
+  for self-merges and lists the kit's installed scripts among what a person merges.
+- `init` never writes a rule card outside the repo (an existing `opsbot.json` naming one there
+  is listed under `skipped`).
+- No sheet config: the core needs none, so `init` writes none; getting started says how to add
+  `work.toml` and its recall.
+- Full suite on the rebased branch: 1101 pass, 2 skip, 1 fail (a meet-transcripts EPIPE timing
+  failure in a file this change does not touch; 16/16 on rerun).
+
 ## Follow-ups
+
+- None.
