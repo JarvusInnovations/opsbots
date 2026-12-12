@@ -19,7 +19,7 @@ to the repo). `$core` stands for `.agents/skills/opsbot-core/scripts/opsbot-core
 
 ## 1. Install the skill
 
-Skip this if you installed `opsbot-slack` in the quick start.
+Skip this if you installed `opsbot-slack` during the manual setup.
 
 ```bash
 npx skills add JarvusInnovations/opsbots -s opsbot-slack -y
