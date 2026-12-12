@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateSettings, withDefaults } from "../src/opsbot-core/settings";
-import { BASE_SETTINGS, cli, makeBot, makeExecutable, setSettings, type Bot } from "./helpers";
+import { BASE_SETTINGS, cli, installFixtures, makeBot, makeExecutable, setSettings, type Bot } from "./helpers";
 
 let bot: Bot;
 afterEach(() => bot?.cleanup());
@@ -85,6 +85,55 @@ describe("infra", () => {
     const un = cli(bot, ["infra", "uninstall"]);
     expect(un.code).toBe(0);
     expect(readdirSync(dir).sort()).toEqual(["opsbot-testbot-.service.d", "opsbot-testbot-notes.txt"]);
+  });
+
+  test("the units carry the bot user's login PATH, not the PATH of the shell that ran install", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    fakeSystemctl(bot);
+    // a stand-in login shell: a chatty profile, then the marker line with a repeated entry
+    const sh = join(bot.home, "login-shell");
+    makeExecutable(sh, `#!/bin/sh\necho "welcome to the host"\nprintf '\\n__OPSBOT_LOGIN_PATH__=%s\\n' "/home/bot/.local/bin:/usr/bin:/home/bot/.local/bin:/bin"\n`);
+    bot.env.OPSBOT_LOGIN_SHELL = sh;
+    const r = cli(bot, ["infra", "install"], { env: { PATH: `/home/someone-else/bin:${process.env.PATH}` } });
+    expect(r.code).toBe(0);
+    const svc = readFileSync(join(unitDir(bot), "opsbot-testbot-watchdog.service"), "utf8");
+    expect(svc).toContain("Environment=PATH=/home/bot/.local/bin:/usr/bin:/bin\n");
+    expect(svc).not.toContain("someone-else");
+    expect(cli(bot, ["infra", "status"]).out).toContain("all 4 units current");
+
+    // a unit written by an older kit with the invoking shell's PATH: flagged, then fixed by install
+    writeFileSync(join(unitDir(bot), "opsbot-testbot-watchdog.service"), svc.replace(/^Environment=PATH=.*$/m, "Environment=PATH=/home/someone-else/bin:/usr/bin"));
+    const st = cli(bot, ["infra", "status"]);
+    expect(st.out).toContain("opsbot-testbot-watchdog.service,path-differs");
+    expect(st.out).toContain("not the bot user's login PATH (/home/bot/.local/bin:/usr/bin:/bin)");
+    expect(st.out).toContain("1 of 4 units need `infra install`");
+    expect(cli(bot, ["infra", "install"]).code).toBe(0);
+    expect(cli(bot, ["infra", "status"]).out).toContain("all 4 units current");
+  });
+
+  test("a login shell that cannot be read: install uses its own PATH and says so; status does not judge PATH", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    fakeSystemctl(bot);
+    const sh = join(bot.home, "login-shell");
+    makeExecutable(sh, "#!/bin/sh\necho broken >&2\nexit 3\n");
+    bot.env.OPSBOT_LOGIN_SHELL = sh;
+    const r = cli(bot, ["infra", "install"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("the login PATH could not be read");
+    expect(r.out).toContain("broken");
+    const st = cli(bot, ["infra", "status"]);
+    expect(st.out).toContain("all 4 units current");
+    expect(st.out).toContain("the units' PATH was not checked");
+  });
+
+  test("status warns when escalate.d/ has no script, and not when it has one", () => {
+    bot = makeBot({ points: ["heartbeat.d"] });
+    fakeSystemctl(bot);
+    const none = cli(bot, ["infra", "status"]);
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone");
+    installFixtures(bot.root, ["escalate.d"]);
+    expect(cli(bot, ["infra", "status"]).out).not.toContain("escalate.d/");
   });
 
   test("a monitor whose interval cannot be read is refused by name", () => {
