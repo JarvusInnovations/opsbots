@@ -70,6 +70,14 @@ import { streamEnvOf } from "../settings.js";
 
 const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
 
+/** What `start` says when it is not inside herdr, the only runtime adapter: herdr sets HERDR_ENV in
+ * every pane. The session still starts; only the nudge (and the backstop and the sleep timer, which
+ * type through the same adapter) cannot reach it. */
+export function runtimeNotice(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.HERDR_ENV) return null;
+  return "not inside herdr (HERDR_ENV is not set): the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person to restart it. herdr is the only runtime the kit supports: run `herdr`, then start the session in one of its panes";
+}
+
 /** "750k" → 750000, "1m" → 1000000, a bare number as is; null when unset or unreadable. */
 export function autocompactTokens(v: string | null): number | null {
   if (!v) return null;
@@ -177,7 +185,9 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   const streamEnv = streamEnvOf(s);
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
-  if (flags["dry-run"]) return { start: "would run", cwd: root, argv };
+  const notice = runtimeNotice();
+  if (flags["dry-run"]) return { start: "would run", cwd: root, ...(notice ? { runtime: notice } : {}), argv };
+  if (notice) process.stderr.write(`start: ${notice}\n`);
   // the first memory write needs its directory
   if (memory) mkdirSync(memory, { recursive: true });
   // the checkout the loop runs in is the one that writes the log (an explicit value is kept)
