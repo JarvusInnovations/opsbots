@@ -111,8 +111,9 @@ claude              # sign in once, then /exit
 gh auth login       # as the bot's own GitHub account, so it can clone and push its repo
 ```
 
-The bootstrap does not install `jq`, which the GitHub skill needs. Install it as root if you
-will add GitHub: `sudo apt install -y jq`.
+The bootstrap checks for `jq`, which the GitHub skill needs, but never installs it: that needs
+root. When it is missing, the bootstrap prints a `root   jq` row and, at the end, the command for
+a person with sudo: `sudo apt install -y jq`. `opsbot-host status` has a `tool jq` row too.
 
 ## 3. Make the repo and install the skills
 
@@ -385,8 +386,10 @@ Each guide ends with `$core infra install`, which writes systemd user units to
 | `opsbot-mybot-nudge.timer` | Every 10 minutes, offset by 5: if the loop has been quiet for 50 minutes (35 with `schedule: monitor`) and the session is idle, types the loop prompt into it |
 | `opsbot-mybot-monitor-10-slack-listener.service` | The Slack listener, always on. Each surface has its own listener unit |
 
-Run `$core infra install --dry-run` first to read every unit. The units carry the `PATH` of the
-shell you run `infra install` from, so run it from the bot's own login shell.
+Run `$core infra install --dry-run` first to read every unit. The units carry the bot user's
+login `PATH` (what `sudo -u mybot -i` gives you), whichever shell runs `infra install`. `$core
+infra status` marks a unit with any other `PATH` `path-differs` (`infra install` fixes it), and
+warns when `opsbot.d/escalate.d/` holds no script, since the watchdog then cannot reach you.
 
 Until the listener has run once, a cycle reports its input as failed:
 

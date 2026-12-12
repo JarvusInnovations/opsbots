@@ -122,7 +122,7 @@ each off by default:
   ⚠️ when the script failed, and then the bot reads the message as usual.
 
 If the bot runs as your own Linux user, slack-axi may also hold your own login. The bot always
-checks that it posts as itself: the `identity` row in `opsbot-slack status` says who it would
+checks that it posts as itself: the `identity` row in `.agents/skills/opsbot-slack/scripts/opsbot-slack status` says who it would
 post as, and a post as anyone else is refused.
 
 ## Two of your bots in one channel (optional)
@@ -140,7 +140,7 @@ other's peer in `streams.slack.peers`, with the channel ids where they may do th
   one channel in an hour. Both numbers are settings.
 - A peer's message never counts as yours: it cannot approve anything, and your gate word in it
   does not count.
-- Invite each bot to the shared channel. `opsbot-slack status` says if it is not there.
+- Invite each bot to the shared channel. `.agents/skills/opsbot-slack/scripts/opsbot-slack status` says if it is not there.
 - A bot that posts through an incoming webhook has no user id: list it by its `bot_id` alone.
   Everything posted through that webhook then counts as that peer.
 
@@ -157,12 +157,12 @@ what is addressed to it. List the channel ids in `streams.slack.watch`:
 - A busy channel wakes the bot at most once a minute (`watch_wake_seconds`, default 60). A DM or
   @mention still wakes it at once.
 - Invite the bot to each channel. Slack sends nothing from a channel it is not in, and
-  `opsbot-slack status` names each one it is missing from.
+  `.agents/skills/opsbot-slack/scripts/opsbot-slack status` names each one it is missing from.
 - Files posted there are listed, never saved.
 
 ## Screening what the bot posts (optional)
 
-The bot posts every message through one command, `opsbot-slack post`. Before it posts, the
+The bot posts every message through one command, `.agents/skills/opsbot-slack/scripts/opsbot-slack post`. Before it posts, the
 command works out from Slack who will read the message:
 
 - **operator DM**: a DM with you. Never screened.
@@ -189,7 +189,7 @@ To turn it on:
    one what no one outside may read.
 3. Add `operators` (your user id) and `screen` to `streams.slack` in `opsbot.json`. SKILL.md
    has the exact block. Every attempt is logged to `posts/slack` on the log branch.
-4. Run `opsbot-slack status`: the `screen` and `screen-key` rows should say `ok`.
+4. Run `.agents/skills/opsbot-slack/scripts/opsbot-slack status`: the `screen` and `screen-key` rows should say `ok`.
 
 The check catches what looks confidential. It cannot know a fact is private unless the policy
 says so.
@@ -202,7 +202,7 @@ says so.
    the new version, and save.
 3. Reinstall the app when Slack asks. If the bot token changed, log slack-axi in again with
    the new one (`slack-axi auth login --token xoxb-...`).
-4. Run `opsbot-slack status`, and `slack-axi doctor` to see the scopes the token now has.
+4. Run `.agents/skills/opsbot-slack/scripts/opsbot-slack status`, and `slack-axi doctor` to see the scopes the token now has.
 
 If the bot does not react to an @mention, the listener's log says which events reach it:
 `journalctl --user -u opsbot-<bot>-monitor-10-slack-listener`. No `app_mention` lines there
