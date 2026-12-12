@@ -2,6 +2,10 @@
 # bin/merge-pr: merge one of the bot's own pull requests, in a repo in its scope, the right way, or
 # refuse. Installed by the opsbot-github skill (`opsbot-github install merge-pr`).
 #
+# DEPRECATED: `.agents/skills/opsbot-github/scripts/opsbot-github merge` replaces this script. It
+# is updated with the kit, so a bot's guard no longer drifts. To move, see the opsbot-github
+# skill's README ("The merge command").
+#
 #   bin/merge-pr <repo or tag> <number> --reviewed <head sha> [--dry-run]
 #   bin/merge-pr <repo or tag> <number> --record [--dry-run]
 #

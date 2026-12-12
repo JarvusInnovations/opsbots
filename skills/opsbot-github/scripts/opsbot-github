@@ -1,13 +1,17 @@
-#!/usr/bin/env bash
+#!/usr/bin/env -S -u BASH_ENV -u ENV bash
 # opsbot-github: install the GitHub pieces into an ops bot's repo, check them, and keep the watch list.
 #
 #   opsbot-github install [--with actions,notifications] [--dry-run] [--force]
 #                          copy the inputs, the watcher and the wake section into opsbot.d/; print
 #                          the opsbot.json blocks to merge (never writes opsbot.json)
+#   opsbot-github merge <pr> [--repo owner/name] [--head <sha>] [--dry-run]
+#                          merge one of the bot's own pull requests, or refuse (the bundled
+#                          opsbot-github-merge.mjs; exit 0 merged · 1 failed · 2 refused · 3 this
+#                          install failed its own verification)
 #   opsbot-github install merge-pr --bot-login <login> [--repo owner/repo]... [--guard <glob>]...
 #                          [--guard-self <glob>]... [--record <glob>]... [--self-repo owner/repo]
 #                          [--dry-run] [--force]
-#                          write bin/merge-pr with its scope fixed inside it
+#                          deprecated: write bin/merge-pr with its scope fixed inside it
 #   opsbot-github status   one row per piece: ok, missing or differs, with the fix
 #   opsbot-github watch list | add [--no-check] <ref> [note…] | remove <ref>
 #                          the watch list on the log branch (streams.github.watch_state)
@@ -27,6 +31,11 @@ usage() {
   cat <<'EOF'
 usage: opsbot-github <command> [flags]
 commands:
+  merge <pr> [--repo owner/name] [--head <sha>] [--dry-run]
+                                 merge one of the bot's own pull requests as a merge commit on the
+                                 reviewed head, or refuse: bin/, .github/ and the settings files;
+                                 the kit's scripts unless a kit release; merge in opsbot.json; a
+                                 release PR; checks not green. merge --help says more
   install [--with actions,notifications] [--dry-run] [--force]
                                  copy into opsbot.d/: heartbeat.d/20-github (the input),
                                  monitor.d/30-github-activity (the watcher), wake.d/50-github (the
@@ -37,7 +46,7 @@ commands:
   install merge-pr --bot-login <login> [--repo owner/repo]... [--guard <glob>]...
                    [--guard-self <glob>]... [--record <glob>]... [--self-repo owner/repo]
                    [--dry-run] [--force]
-                                 write bin/merge-pr, the scoped merge script, with its scope fixed
+                                 deprecated (use merge): write bin/merge-pr, the old merge script, with its scope fixed
                                  inside it: the bot's repository (origin, or --self-repo) and the
                                  --repo ones, the account whose PRs it merges, the guarded paths
                                  (always .github/, .claude/settings.json and .claude/settings.local.json;
@@ -176,6 +185,7 @@ EOF
 }
 
 cmd_install_merge() {
+  echo "note: bin/merge-pr is deprecated; opsbot-github merge replaces it (the skill's README, \"The merge command\")" >&2
   local dry=0 force=0 login="" self="" repos=() guard=() guard_self=() record=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -302,7 +312,7 @@ cmd_status() {
   if [ -e "$dst" ]; then
     if ! node "$LIB" same-merge "$dst" 2>/dev/null; then row differs bin/merge-pr "differs from the template outside its scope" "opsbot-github install merge-pr … --force, in a PR a person merges"
     elif [ ! -x "$dst" ]; then row differs bin/merge-pr "not executable" "chmod 755 bin/merge-pr, in a PR a person merges"
-    else row ok bin/merge-pr "matches the template; scope: $(node "$LIB" scope-of "$dst" | sed -n 's/^REPOS=//p')"; fi
+    else row ok bin/merge-pr "matches the template (deprecated: opsbot-github merge replaces it); scope: $(node "$LIB" scope-of "$dst" | sed -n 's/^REPOS=//p')"; fi
   fi
 
   # the watcher's unit
@@ -349,6 +359,7 @@ cmd_status() {
 [ $# -gt 0 ] || { usage >&2; exit 2; }
 cmd="$1"; shift
 case "$cmd" in
+  merge) exec env -u NODE_OPTIONS -u NODE_PATH node "$SKILL/scripts/opsbot-github-merge.mjs" "$@" ;;
   install) cmd_install "$@" ;;
   status) cmd_status "$@" ;;
   watch) need_bot_repo; OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" exec node "$LIB" watch "$@" ;;

@@ -160,6 +160,12 @@ function rest() {
     return it ? emit({ number: it.number, title: it.title }) : die("gh: Not Found (HTTP 404)");
   }
   if ((m = /^repos\/([^/]+\/[^/]+)\/contents\/bin\/merge-pr$/.exec(p))) return emit({ sha: W.self_blob });
+  if ((m = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(p))) {
+    // world.contents["owner/repo@<ref>:<path>"]: the file's text; absent: 404
+    const text = (W.contents || {})[`${m[1]}@${params.get("ref") || ""}:${m[2]}`];
+    if (typeof text !== "string") return die("gh: Not Found (HTTP 404)");
+    return emit({ type: "file", encoding: "base64", content: Buffer.from(text, "utf8").toString("base64") });
+  }
   if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/files$/.exec(p))) {
     const files = (W.files || {})[`${m[1]}#${m[2]}`] || [];
     const pages = [];
@@ -167,7 +173,15 @@ function rest() {
     process.stdout.write((pages.length ? pages : [[]]).map((x) => JSON.stringify(x)).join(""));
     process.exit(0);
   }
-  if ((m = /^repos\/([^/]+\/[^/]+)\/git\/trees\/([0-9a-f]+)$/.exec(p))) return emit(W.tree || { truncated: false, tree: [] });
+  if ((m = /^repos\/([^/]+\/[^/]+)\/git\/trees\/([\w.-]+)$/.exec(p))) {
+    const t = (W.trees || {})[`${m[1]}@${m[2]}`];
+    if (t === null) return die("gh: Not Found (HTTP 404)");
+    return emit(t || W.tree || { truncated: false, tree: [] });
+  }
+  if ((m = /^repos\/([^/]+\/[^/]+)\/commits\/([\w.-]+)$/.exec(p))) {
+    const c = (W.commits || {})[`${m[1]}@${m[2]}`];
+    return c ? emit({ sha: c }) : die("gh: Not Found (HTTP 404)");
+  }
   if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/merge$/.exec(p)) && method === "PUT") {
     const key = `${m[1]}#${m[2]}`;
     const sha = (argv.find((a) => a.startsWith("sha=")) || "").slice(4);
