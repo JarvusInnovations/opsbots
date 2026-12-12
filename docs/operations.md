@@ -1,0 +1,183 @@
+# Running a bot: day two
+
+What to do once a bot is running: updating the kit, reading its log, and what to do when
+something stops. Run every command as the bot's user, from its checkout. `$core` stands for
+`.agents/skills/opsbot-core/scripts/opsbot-core`; set it with
+`core=.agents/skills/opsbot-core/scripts/opsbot-core`.
+
+For a failure you can name, go straight to [troubleshooting.md](troubleshooting.md).
+
+## Updating the kit
+
+A bot runs a released kit and moves to the next release on purpose.
+
+1. **Read the release notes** on the [releases page](https://github.com/JarvusInnovations/opsbots/releases),
+   for every release between yours and the new one. Some are marked **Breaking** and say what
+   to do first. Your current version is the `ref` (or the `commit`) in `skills-lock.json`.
+2. **Install the new release for every skill you have**, named by its tag, in one command:
+
+   ```bash
+   npx skills add JarvusInnovations/opsbots#v0.27.0 -s opsbot-core -s opsbot-host -s opsbot-slack -y
+   ```
+
+   `skills-lock.json` then records `"ref": "v0.27.0"` for each.
+3. **Refresh the scripts the skills copied into `opsbot.d/`.** Those are copies, so an update
+   does not change them. Each channel skill's `status` compares them with the new templates:
+
+   ```
+   differs  escalate.d/10-slack-dm     differs from the template
+                                       fix: opsbot-slack install --force   (after keeping any change you meant)
+   ```
+
+   Keep any change you made on purpose, then run `install --force` for that skill. A
+   `bin/merge-pr` you installed from the GitHub skill is refreshed the same way, and, being in
+   `bin/`, merges by a person's review.
+4. **Check and commit:** `$core settings validate`, then commit `.agents/`, `.claude/`,
+   `skills-lock.json` and `opsbot.d/`.
+5. **Re-render the units** (`$core infra install`) and restart the session in its herdr pane
+   with `$core start --continue`, so it carries the new hooks and settings.
+6. Watch the next few cycles: `$core log tail`.
+
+To try an unreleased fix, use `#develop` in place of the tag, and go back to a tag once it is
+released.
+
+## Reading the log
+
+The loop's log is on the branch `opsbot/log`, never checked out. Read it with the core:
+
+```bash
+$core log tail                         # the last 10 cycles; --n 50 for more
+$core log read cycles --since 2026-12-11T00:00:00Z
+$core log read outages
+$core log read posts/slack             # every post attempt: class, screen verdict, a hash of the text
+$core outage list
+```
+
+Each cycle line has an outcome: `nothing-new`, `new`, `degraded`, `finished`, `outage` or
+`outage-end`. A run of quiet cycles is one commit whose trailers carry the watermark, so it adds
+no lines.
+
+The listeners log to the journal:
+
+```bash
+journalctl --user -u opsbot-mybot-monitor-10-slack-listener
+```
+
+Each wake there says how the session was woken: `woken by monitor` (the session woke itself),
+`nudged after <n>s` (the listener had to type the prompt), or `gave up`. Frequent nudges mean
+the session is not arming its own watch: restart it with `start --continue`.
+
+## When the loop stops
+
+The watchdog tells you once, through `opsbot.d/escalate.d/`, when no cycle has logged for
+`liveness.watchdog_minutes` (60). The nudge tries first: every 10 minutes it types the loop
+prompt into an idle session that has been quiet for `nudge_minutes`.
+
+1. `$core` shows the last cycle, the lock and the next wake.
+2. `$core nudge --dry-run` says what the nudge would do and why (`outcome: refused`,
+   `cannot`…).
+3. Look at the session in herdr (`herdr`, then its pane). Common causes: the session ended, it
+   waits on a permission prompt, Claude Code hit a usage limit, or herdr restarted.
+4. Restart it in its pane: `$core start --continue`. It resumes the session that last ran a
+   cycle, reads its pack, and carries on.
+5. Record a known cause, if you want it in the log:
+   `$core outage record plan-limit --note "usage limit until 3 p.m."`.
+
+## When a check is degraded
+
+`cycle begin` exits 20 and names each failed input with its reason. The bot is told to say so
+in your channel; it never reports "nothing new" over an input it could not read.
+
+1. Read the reason. A channel's reason usually names its fix (`is the listener running?`).
+2. Run that skill's `status` (`opsbot-slack status`, `opsbot-google status --source gmail`, …)
+   and do what each failing row prints.
+3. `$core check --peek` runs every input again without recording anything, to confirm the fix.
+
+## When a lock is stuck
+
+Only one cycle writes at a time. `cycle begin` refuses while another holds the checkout and
+prints `wait · <who> · next <seconds>`, exit 30. A lock is taken over on its own when its
+process is dead or it is older than `lock_max_minutes`.
+
+```bash
+$core lock status               # who holds it: pid, session, since when
+$core lock release              # refuses a lock another live process holds
+$core lock release --abandon    # releases it anyway: only once you know that process is not a cycle
+```
+
+A rebase, merge or `index.lock` in the checkout also holds it. Finish or abort the git
+operation (`git rebase --abort`, `git merge --abort`) and the next cycle runs.
+
+A `cycle.d/begin/` script that hangs holds every cycle. While you fix it, run the cycle
+without it: `$core cycle begin --skip-hook <name>`. The skip is said and logged.
+
+## When the disk fills
+
+A full disk shows as listener `write` problems, failed inputs and failed commits.
+
+- **Scratch.** The bot writes throwaway files under `.scratch/` in its checkout. Clear finished
+  folders; leave `.scratch/opsbot-core/` alone.
+- **Worktrees.** `$core worktrees` lists the pool, stray worktrees, temporary clones and stray
+  processes. `$core worktrees --prune` removes the strays that are safe to remove; it never
+  stops a process. `$core worktree return <path>` gives a leased worktree back.
+- **A data disk.** Put the worktree root there: set `"host": {"worktrees": {"root":
+  "/mnt/data/mybot"}}` in `opsbot.json`, have root run
+  `sudo install -d -o mybot -g mybot -m 700 /mnt/data/mybot`, then
+  `.agents/skills/opsbot-host/scripts/opsbot-host worktrees install` and `$core start
+  --continue`. `opsbot-host status` shows the root's filesystem and free space.
+- **The browser.** `.agents/skills/opsbot-host/scripts/opsbot-host browser session prune` lists
+  caches Chrome rebuilds; add `--apply` (with Chrome stopped) to remove them. It never touches
+  logins or cookies.
+
+## Compaction and cold start
+
+A session's context is summarized when it passes the compaction window (`loop.autocompact`, or
+the mode's default: 750k for a strategist, 300k for a dispatcher). After that, and after every
+start, resume or `/clear`, the bot must read `.scratch/opsbot-core/reground.md` whole before any
+other tool. The pack holds the rule card, the kit's house rules, what the bot owes (from
+`opsbot.d/wake.d/` and the record's recalls) and its last 48 hours.
+
+- To see what the bot will read: `$core cold-start`.
+- Idle compaction is off: `start` turns it off, since a bot idles between cycles by design.
+- What the bot must still know after a compaction belongs in a record with a recall, never only
+  in the session. `$core record status` shows each sheet and whether anything recalls it.
+- If a cycle prints a `session` field, the running session was launched some other way and
+  lacks a setting (a model, a window, a hook). Restart it with `$core start --continue`.
+
+## Moving to another host
+
+The repo carries the bot's program, its record and its log, so a new host needs the repo and
+the sign-ins.
+
+1. On the old host: stop the session, then `$core infra uninstall` so the listeners and timers
+   stop. The log branch is pushed at every `cycle end`; only the current hour's run of quiet
+   cycles may exist on the old host alone.
+2. On the new host: make the bot's user, run the bootstrap, and sign in again (`claude`, `gh`,
+   each channel's tokens and sign-ins; the token files in `~/.config/<bot>/` do not travel in
+   the repo).
+3. Clone the repo, run `$core settings validate --head`, `$core infra install`, and start the
+   session with `$core start`. A new host has no session to resume, so the bot starts cold and
+   regrounds from its pack.
+
+Never run the same bot on two hosts at once. Only one checkout may write a bot's log: a refused
+push of `opsbot/log` means another host is running it, and the check reports that as a failure.
+A clone you keep for reading (a person's checkout of the bot's repo) should say so:
+`git config opsbot.writer false`. `start` refuses to run there.
+
+## Security checklist
+
+- [ ] The bot runs as its own Linux user, with lingering on.
+- [ ] Every token and key is in a file under `~/.config/<bot>/`, mode 600, owned by the bot's
+      user, and outside the repo: the Slack app-level token, the Google listener grant, the
+      screen's API key, the VNC password.
+- [ ] Nothing secret is in the repo, `opsbot.json`, `.claude/settings.json`, a chat, an issue or
+      a commit message.
+- [ ] The bot has its own Slack bot user, Google account, GitHub account and phone number.
+      `opsbot-slack status` shows `identity` as `ok`.
+- [ ] The screen, if used, has an API key of the bot's own, never a person's Claude Code login.
+- [ ] `.claude/settings.json` allow rules each name one script or command. A person reviews
+      every change to it and to `bin/`.
+- [ ] The `docker` group is given only to a bot that must run containers.
+- [ ] VNC listens on the Tailscale address only (`desktop install` refuses anything wider).
+- [ ] The bot's repo is private. Issues and pull requests on this public kit carry no names,
+      ids, hosts or numbers from your deployment.
