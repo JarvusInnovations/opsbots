@@ -28,6 +28,18 @@ home directory shown as `~`, as the core's own help does. Why: a newcomer pastes
 prints; a bare `opsbot-core infra install` fails with "command not found" at the first step
 that matters. Tools that are on `PATH` (`gh`, `slack-axi`, `gitsheets-axi`, `jq`) stay bare.
 
+One exception: a command that runs only from a bot's installed checkout (it refuses itself
+anywhere else) and that the bot runs under a narrow allow rule the kit documents prints every
+command line it gives the bot in the form that rule matches: relative to the checkout's root,
+typed from that root. Today that is `opsbot-github merge`, whose rule is
+`Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)`; it names the core the same
+way (`.agents/skills/opsbot-core/scripts/opsbot-core`, which the core's rule
+`Bash(.agents/skills/opsbot-core/scripts/opsbot-core:*)` matches). Why: a bot pastes the next
+step the command prints; a `~/…` or absolute path misses the rule and stops on a permission
+prompt, or goes to the classifier, for the one command the rule was written for. Such a command
+always knows the root, because its own check resolved it, so the relative form is always right
+where it runs. Every other command keeps the real path.
+
 A mothership is a repo with the `mothership` skill: the fleet sheets and, later, the
 mechanic. Many motherships; each tracks its own fleet.
 

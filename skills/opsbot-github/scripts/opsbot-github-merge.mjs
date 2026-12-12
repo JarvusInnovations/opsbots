@@ -532,7 +532,7 @@ function mergeSettingsProblems(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
   const o = v;
   const out = [];
-  for (const k of Object.keys(o)) if (k !== "//" && !MERGE_KEYS.includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors and ignore_checks`);
+  for (const k of Object.keys(o)) if (k !== "//" && !MERGE_KEYS.includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors, ignore_checks and required_checks`);
   const list = (k, re, what) => {
     const x = o[k];
     if (x === void 0) return;
@@ -541,12 +541,63 @@ function mergeSettingsProblems(v) {
   list("repos", REPO_RE, "a list of owner/repo");
   list("authors", LOGIN_RE, "a list of GitHub logins");
   list("ignore_checks", null, "a list of check names");
+  const rc = o.required_checks;
+  if (rc !== void 0) {
+    if (!rc || typeof rc !== "object" || Array.isArray(rc)) out.push(`merge.required_checks must be an object from owner/repo or "*" to a list of check names`);
+    else {
+      const ignored = new Set(Array.isArray(o.ignore_checks) ? o.ignore_checks : []);
+      for (const [k, names] of Object.entries(rc)) {
+        if (k === "//") continue;
+        if (k !== "*" && !REPO_RE.test(k)) out.push(`merge.required_checks key ${JSON.stringify(k.slice(0, 60))} is neither owner/repo nor "*"`);
+        if (!Array.isArray(names) || !names.every((s) => typeof s === "string" && s.trim() !== "")) {
+          out.push(`merge.required_checks[${JSON.stringify(k.slice(0, 60))}] must be a list of check names`);
+          continue;
+        }
+        const both = names.filter((n) => ignored.has(n));
+        if (both.length) out.push(`merge.required_checks[${JSON.stringify(k.slice(0, 60))}] names ${both.join(", ")}, which merge.ignore_checks ignores: a check cannot be both`);
+      }
+    }
+  }
   return out;
 }
 function mergeSettings(v) {
   const o = v && typeof v === "object" && !Array.isArray(v) ? v : {};
   const arr = (k) => Array.isArray(o[k]) ? o[k] : [];
-  return { repos: arr("repos"), authors: arr("authors"), ignore_checks: arr("ignore_checks") };
+  const rc = o.required_checks && typeof o.required_checks === "object" && !Array.isArray(o.required_checks) ? o.required_checks : {};
+  const required_checks = {};
+  for (const [k, v2] of Object.entries(rc)) if (k !== "//" && Array.isArray(v2)) required_checks[k] = v2;
+  return { repos: arr("repos"), authors: arr("authors"), ignore_checks: arr("ignore_checks"), required_checks };
+}
+function requiredChecksFor(ms, repo) {
+  const own = Object.keys(ms.required_checks).find((k) => k !== "*" && k.toLowerCase() === repo.toLowerCase());
+  return [...new Set(own !== void 0 ? ms.required_checks[own] : ms.required_checks["*"] ?? [])];
+}
+function requiredCheckProblems(rollup, required) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const c of rollup) {
+    if (!c || typeof c !== "object") continue;
+    const o = c;
+    let name, verdict;
+    if (o.__typename === "StatusContext") {
+      name = o.context;
+      verdict = o.state === "SUCCESS" ? "ok" : ["PENDING", "EXPECTED"].includes(String(o.state)) ? "pending" : String(o.state ?? "no state");
+    } else {
+      name = o.name;
+      verdict = o.status !== "COMPLETED" ? "pending" : o.conclusion === "SUCCESS" ? "ok" : String(o.conclusion ?? "no conclusion");
+    }
+    if (typeof name !== "string") continue;
+    seen.set(name, [...seen.get(name) ?? [], verdict]);
+  }
+  const out = [];
+  for (const r of required) {
+    const v = seen.get(r);
+    if (!v) out.push(`${r} missing`);
+    else {
+      const bad = v.find((x) => x !== "ok");
+      if (bad) out.push(`${r} ${bad.toLowerCase()}`);
+    }
+  }
+  return out;
 }
 var KIT_REPO, RELEASE_TAG_RE, GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
 var init_guard = __esm({
@@ -561,7 +612,7 @@ var init_guard = __esm({
     MERGE_KEY = "merge";
     REPO_RE = /^[\w.-]+\/[\w.-]+$/;
     LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
-    MERGE_KEYS = ["repos", "authors", "ignore_checks"];
+    MERGE_KEYS = ["repos", "authors", "ignore_checks", "required_checks"];
   }
 });
 
@@ -635,24 +686,8 @@ var init_lockhash = __esm({
 });
 
 // src/shared/kit-paths.ts
-import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-function skillsDir() {
-  let self;
-  try {
-    self = fileURLToPath(import.meta.url);
-  } catch {
-    self = process.argv[1] ?? "";
-  }
-  if (self.endsWith(".mjs")) return resolve(dirname(self), "..", "..");
-  return resolve(dirname(self), "..", "..", "skills");
-}
-function kitCmd(tool) {
-  const p = resolve(skillsDir(), tool, "scripts", tool);
-  const h = homedir();
-  const shown = h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
-  return /\s/.test(shown) ? `"${shown}"` : shown;
+function installedCmd(tool) {
+  return `.agents/skills/${tool}/scripts/${tool}`;
 }
 var init_kit_paths = __esm({
   "src/shared/kit-paths.ts"() {
@@ -663,6 +698,7 @@ var init_kit_paths = __esm({
 // src/opsbot-github/merge.ts
 var merge_exports = {};
 __export(merge_exports, {
+  GH_CMD: () => GH_CMD,
   SKILL_NAME: () => SKILL_NAME,
   badChecks: () => badChecks,
   isReleaseTitle: () => isReleaseTitle,
@@ -672,8 +708,8 @@ __export(merge_exports, {
 });
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync as readdirSync2, readFileSync as readFileSync2, realpathSync as realpathSync2, statSync as statSync2 } from "node:fs";
-import { dirname as dirname2, join as join2, relative } from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { dirname, join as join2, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 function toolEnv() {
   const env = {};
   for (const k of KEEP_ENV) if (process.env[k] !== void 0) env[k] = process.env[k];
@@ -987,7 +1023,8 @@ async function mergeRun(argv2) {
   --head      the head commit that was reviewed, 40 hex characters; required to merge
   --dry-run   print every check and the decision; merge nothing
 Refuses: ${GUARDED_PATHS}; the kit's scripts unless a kit release; merge in opsbot.json; a release
-PR; checks not green; anything not opened by merge.authors. Exit 0 merged \xB7 1 failed \xB7 2 refused \xB7 3
+PR; checks not green; a merge.required_checks name missing or not passed; anything not opened by
+merge.authors. Type it from the checkout's root, as below: that is the form the allow rule matches. Exit 0 merged \xB7 1 failed \xB7 2 refused \xB7 3
 this install failed its own verification.
 examples:
   ${GH_CMD} merge 12 --dry-run
@@ -996,7 +1033,7 @@ examples:
 `);
     return 0;
   }
-  const skillDir = realpathSync2(join2(dirname2(fileURLToPath2(import.meta.url)), ".."));
+  const skillDir = realpathSync2(join2(dirname(fileURLToPath(import.meta.url)), ".."));
   const self = verifySelf(skillDir);
   const ref = `refs/remotes/origin/${self.defaultBranch}`;
   const cfgText = git(self.root, ["show", `${ref}:${SETTINGS_FILE_NAME}`]);
@@ -1076,6 +1113,11 @@ examples:
     if (tr.truncated) check("checks", false, "", "no check reported, and the head's tree is too large to tell whether CI exists");
     else check("checks", !wf, "no checks, and the head has no workflow to report one", "workflows but no check reported yet");
   }
+  const required = requiredChecksFor(ms, repo);
+  if (required.length) {
+    const bad = requiredCheckProblems(pr.statusCheckRollup, required);
+    check("required-checks", bad.length === 0, `${required.join(", ")} passed`, `required by merge.required_checks: ${bad.join(", ")}`);
+  } else check("required-checks", true, "none named for this repository", "");
   check("mergeable", pr.mergeable === "MERGEABLE", "mergeable", pr.mergeable === "UNKNOWN" ? "GitHub has not worked out whether it can merge (UNKNOWN): try again" : `not mergeable (${pr.mergeable})`);
   check("merge-state", pr.mergeStateStatus === "CLEAN" || pr.mergeStateStatus === "HAS_HOOKS", `merge state ${String(pr.mergeStateStatus).toLowerCase()}`, `merge state is ${pr.mergeStateStatus}, not clean`);
   const dec = pr.reviewDecision ?? "";
@@ -1138,8 +1180,8 @@ var init_merge = __esm({
     SHA_RE = /^[0-9a-f]{40}$/;
     REPO_RE2 = /^[\w.-]+\/[\w.-]+$/;
     HOOK_TIMEOUT_MS = 6e4;
-    GH_CMD = kitCmd("opsbot-github");
-    CORE_CMD = kitCmd("opsbot-core");
+    GH_CMD = installedCmd("opsbot-github");
+    CORE_CMD = installedCmd("opsbot-core");
     USAGE = `${GH_CMD} merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]`;
     ToolError = class extends Error {
     };
@@ -1169,7 +1211,7 @@ var init_merge = __esm({
 });
 
 // src/opsbot-github/version.ts
-var VERSION = true ? "v0.24.0-84-gd92dd9b" : "dev";
+var VERSION = true ? "v0.24.0-104-g51f8dc1" : "dev";
 
 // src/opsbot-github/bin.ts
 var argv = process.argv.slice(2);

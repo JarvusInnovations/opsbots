@@ -385,8 +385,8 @@ reads at every start.
   48 hours.
 - **Guards in code.** The post commands refuse to post as anyone but the bot, refuse a mention
   that would notify nobody, stop bot-to-bot loops, and post nothing when the screen blocks or
-  fails. None has an override flag. `opsbot-github merge` refuses a release pull request and any
-  head but the reviewed one, and leaves three guarded places to a person: `bin/`, `.github/`, and
+  fails. None has an override flag. `opsbot-github merge` refuses a release pull request, any
+  head but the reviewed one, and a missing or failed check that `merge.required_checks` names, and leaves three guarded places to a person: `bin/`, `.github/`, and
   the two files `.claude/settings.json` and `.claude/settings.local.json`. It merges a change to
   the kit's own scripts only when it is exactly a published release, and checks its own copy
   against that release before it runs.

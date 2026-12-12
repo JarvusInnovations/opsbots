@@ -105,13 +105,16 @@ watcher polls `repos` only, and the watch list is read at each check.
 .agents/skills/opsbot-github/scripts/opsbot-github merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]
 ```
 
+Type it from your checkout's root, by that path: it is the form your allow rule matches. Every
+command it prints (`help` after a `--dry-run`, its usage) is in that form; run it as printed.
 `<pr>` is a number (in `--repo`, else your own repo), `owner/name#<n>`, a URL or `TAG#<n>`.
 `--dry-run` prints every check and the head to pass; `--head` is required to merge. Exit 0
 merged · 1 a tool or GitHub failed · 2 refused · 3 this install failed its own check.
 
 It merges only a PR opened by `merge.authors` (default: the login `gh` uses), in your own repo
 or `merge.repos`, into the default branch, with every check green (but `merge.ignore_checks`),
-mergeable, at exactly the reviewed head, as a real merge commit. It refuses, whatever the
+every check named in `merge.required_checks` for that repo reported and `SUCCESS` (exact name;
+skipped does not count), mergeable, at exactly the reviewed head, as a real merge commit. It refuses, whatever the
 settings say:
 
 - a release PR;
@@ -124,7 +127,8 @@ settings say:
   its scripts are byte for byte that release's. Take kit updates by PR: `npx skills add
   JarvusInnovations/opsbots#vX.Y.Z -s <skills> -y`, commit, open the PR, merge it here. Your sync
   never pushes such a commit directly;
-- a change to `merge` in `opsbot.json`: your merge scope is a person's to change;
+- a change to `merge` in `opsbot.json`, `required_checks` included: your merge scope is a
+  person's to change;
 - a refusal from a hook in `opsbot.d/merge.d/`. Hooks are yours and can only refuse.
 
 Before it reads the PR it checks itself: installed under `.agents/skills/` from a release tag,
