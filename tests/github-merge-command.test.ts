@@ -580,11 +580,22 @@ describe("settings validate: merge", () => {
     expect(v({ repos: [APP], authors: [BOT, "helper-app[bot]"], ignore_checks: ["e2e"] })).toEqual([]);
     expect(v(undefined)).toEqual([]);
     expect(v("all")).toEqual(["merge must be an object"]);
-    expect(v({ method: "squash" })).toEqual(["merge.method is not a setting: merge takes repos, authors and ignore_checks"]);
+    expect(v({ method: "squash" })).toEqual(["merge.method is not a setting: merge takes repos, authors, ignore_checks and required_checks"]);
     expect(v({ repos: "x/y" })).toEqual(["merge.repos must be a list of owner/repo"]);
     expect(v({ authors: ["not a login"] })).toEqual(["merge.authors must be a list of GitHub logins"]);
     expect(v({ ignore_checks: [""] })).toEqual(["merge.ignore_checks must be a list of check names"]);
     expect(shared.mergeSettingsProblems({ repos: "x/y" })).toEqual(v({ repos: "x/y" }));
+  });
+
+  test("required_checks: an object from owner/repo or \"*\" to check names, none also ignored", () => {
+    expect(v({ required_checks: { "*": ["test"], [APP]: ["build", "test"], "Example-Org/Other": [] } })).toEqual([]);
+    expect(v({ required_checks: ["test"] })).toEqual(['merge.required_checks must be an object from owner/repo or "*" to a list of check names']);
+    expect(v({ required_checks: { "not a repo": ["test"] } })).toEqual(['merge.required_checks key "not a repo" is neither owner/repo nor "*"']);
+    expect(v({ required_checks: { "*": "test" } })).toEqual(['merge.required_checks["*"] must be a list of check names']);
+    expect(v({ required_checks: { "*": [""] } })).toEqual(['merge.required_checks["*"] must be a list of check names']);
+    expect(v({ ignore_checks: ["e2e"], required_checks: { [APP]: ["test", "e2e"] } })).toEqual([`merge.required_checks["${APP}"] names e2e, which merge.ignore_checks ignores: a check cannot be both`]);
+    const bad = { required_checks: { "*": [1] } };
+    expect(shared.mergeSettingsProblems(bad)).toEqual(v(bad));
   });
 });
 
@@ -595,5 +606,170 @@ describe("the old merge script is deprecated", () => {
     expect(r.stderr).toMatch(/bin\/merge-pr is deprecated; \S+\/opsbot-github\/scripts\/opsbot-github merge replaces it/);
     expect(readFileSync(join(SKILL, "templates/merge-pr"), "utf8")).toContain("DEPRECATED: `.agents/skills/opsbot-github/scripts/opsbot-github merge` replaces this script");
     rmSync(join(e.root, "bin"), { recursive: true, force: true });
+  });
+});
+
+describe("opsbot-github merge: merge.required_checks", () => {
+  const run = (n: string, o: any = {}) => ({ __typename: "CheckRun", name: n, status: "COMPLETED", conclusion: "SUCCESS", ...o });
+  const st = (n: string, state = "SUCCESS") => ({ __typename: "StatusContext", context: n, state });
+
+  test("present and green: merges, and --dry-run names the required checks", () => {
+    const e = bot({ merge: { required_checks: { "*": ["test", "ci/x"] } } });
+    const d = merge(e, [...ok, "--dry-run"]);
+    expect(d.status, d.out).toBe(0);
+    expect(d.stdout).toMatch(/required-checks,ok,test, ci\/x passed/);
+    expect(merge(e, ok).merges.length).toBe(1);
+  });
+
+  test("missing: refused, naming the check, while every reported check is green", () => {
+    const e = bot({ merge: { required_checks: { "*": ["unit-tests"] } } });
+    refused(e, ok, /required-checks,required by merge\.required_checks: unit-tests missing/);
+  });
+
+  test("failing, pending and skipped: each refused, naming the check", () => {
+    for (const [o, re] of [
+      [{ conclusion: "FAILURE" }, /unit-tests failure/],
+      [{ status: "IN_PROGRESS", conclusion: null }, /unit-tests pending/],
+      [{ conclusion: "SKIPPED" }, /unit-tests skipped/],
+      [{ conclusion: "NEUTRAL" }, /unit-tests neutral/],
+    ] as const) {
+      const e = bot({ merge: { required_checks: { "*": ["unit-tests"] }, ignore_checks: [] } });
+      change(e, S, (pr) => { pr.statusCheckRollup.push(run("unit-tests", o)); });
+      refused(e, ok, re);
+    }
+    const e = bot({ merge: { required_checks: { "*": ["deploy/preview"] } } });
+    change(e, S, (pr) => { pr.statusCheckRollup.push(st("deploy/preview", "PENDING")); });
+    refused(e, ok, /deploy\/preview pending/);
+  });
+
+  test("a failing required check is refused even when ignore_checks would let an unrequired one fail", () => {
+    const e = bot({ merge: { required_checks: { "*": ["test"] }, ignore_checks: ["lint"] } });
+    change(e, S, (pr) => { pr.statusCheckRollup.push(run("lint", { conclusion: "FAILURE" })); });
+    expect(merge(e, ok).status).toBe(0);
+  });
+
+  test("a name reported twice must pass both times", () => {
+    const e = bot({ merge: { required_checks: { "*": ["test"] }, ignore_checks: [] } });
+    change(e, S, (pr) => { pr.statusCheckRollup.push(run("test", { conclusion: "FAILURE" })); });
+    refused(e, ok, /test failure/);
+  });
+
+  test("names match exactly: a check that differs only in case is missing", () => {
+    const e = bot({ merge: { required_checks: { "*": ["Test"] } } });
+    refused(e, ok, /Test missing/);
+  });
+
+  test("per repository: a repo's own list replaces \"*\", matched without regard to case; [] requires nothing", () => {
+    const rc = { "*": ["unit-tests"], "Example-Org/App": ["test"] };
+    const e = bot({ merge: { repos: [APP], required_checks: rc } });
+    expect(merge(e, [A, "--head", SHA]).status).toBe(0);
+    refused(e, ok, /unit-tests missing/);
+    const x = bot({ merge: { repos: [APP], required_checks: { "*": ["unit-tests"], [APP]: [] } } });
+    const r = merge(x, [A, "--head", SHA, "--dry-run"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.stdout).toContain("none named for this repository");
+  });
+
+  test("zero reported checks: refused as before with a workflow; with no workflow a required check is missing", () => {
+    const e = bot({ merge: { required_checks: { "*": ["test"] } } });
+    change(e, S, (pr) => { pr.statusCheckRollup = []; });
+    const r = refused(e, ok, /workflows but no check reported yet/);
+    expect(r.out).toContain("test missing");
+    const x = bot({ merge: { required_checks: { "*": ["test"] } }, world: (w) => { w.tree = { truncated: false, tree: [{ path: "README.md" }] }; } });
+    change(x, S, (pr) => { pr.statusCheckRollup = []; });
+    refused(x, ok, /test missing/);
+  });
+
+  test("a bad required_checks on origin refuses with settings validate's words", () => {
+    refused(bot({ merge: { required_checks: ["test"] } }), ok, /merge\.required_checks must be an object/);
+  });
+
+  test("a PR that changes required_checks is refused: it is part of merge, a person's merge", () => {
+    for (const after of [{ repos: [APP] }, { repos: [APP], required_checks: { "*": [] } }, { repos: [APP], required_checks: { "*": ["test", "lint"] } }]) {
+      const e = bot();
+      change(e, S, (_pr, files, w) => {
+        files.push(f("opsbot.json"));
+        w.contents[`${SELF}@${BASE}:opsbot.json`] = JSON.stringify({ name: "testbot", merge: { repos: [APP], required_checks: { "*": ["test"] } } });
+        w.contents[`${SELF}@${SHA}:opsbot.json`] = JSON.stringify({ name: "testbot", merge: after });
+      });
+      refused(e, ok, /merge-scope,changes merge in opsbot\.json/);
+    }
+  });
+
+  test("the sync holds a commit that changes required_checks", () => {
+    const e = setup({});
+    envs.push(e);
+    const bare = join(e.dir, "o.git");
+    g(e.dir, "init", "-q", "--bare", "-b", "main", bare);
+    g(e.root, "remote", "add", "origin", bare);
+    writeFileSync(join(e.root, "opsbot.json"), JSON.stringify({ name: "t", merge: { required_checks: { "*": ["test"] } } }));
+    g(e.root, "add", "-A");
+    g(e.root, "commit", "-qm", "init");
+    g(e.root, "push", "-q", "-u", "origin", "main");
+    writeFileSync(join(e.root, "opsbot.json"), JSON.stringify({ name: "t", merge: { required_checks: { "*": [] } } }));
+    g(e.root, "commit", "-qam", "drop the test gate");
+    expect(repoTs.guardedCommit(e.root)).toMatchObject({ kind: "merge-scope", path: "opsbot.json" });
+    expect(repoTs.pushCommits(e.root)).toContain("when it changes the merge scope");
+  });
+});
+
+describe("opsbot-github merge: every command it prints matches the documented allow rule", () => {
+  const ROOT = join(import.meta.dir, "..");
+  /** The allow rules the docs give for the kit's commands, read from the docs themselves. */
+  function documentedRules(): string[] {
+    const docs = ["skills/opsbot-github/README.md", "skills/opsbot-github/SKILL.md", "specs/skills/opsbot-github.md", "specs/permissions.md", "README.md", "docs/operations.md", "skills/opsbot-core/templates/claude/settings.json"];
+    const rules = new Set<string>();
+    for (const d of docs) {
+      const p = join(ROOT, d);
+      if (!existsSync(p)) continue;
+      for (const m of readFileSync(p, "utf8").matchAll(/Bash\((\.agents\/skills\/opsbot-(?:github|core)\/scripts\/opsbot-(?:github|core)[^)]*)\)/g)) rules.add(m[1]!);
+    }
+    return [...rules];
+  }
+  /** Claude Code's Bash rule: `X *` is X, a space, then anything; `X:*` is X followed by anything. */
+  const matches = (rule: string, cmd: string) => {
+    if (rule.endsWith(" *")) return cmd.startsWith(rule.slice(0, -1));
+    if (rule.endsWith(":*")) return cmd === rule.slice(0, -2) || cmd.startsWith(`${rule.slice(0, -2)} `);
+    return cmd === rule;
+  };
+  /** Every command line in an output that names a kit command, from the path to the end of the value. */
+  const printed = (text: string) => [...text.replace(/\\"/g, '"').matchAll(/[^\s",]*scripts\/opsbot-(?:github|core)(?![\w.-])[^"\n,]*/g)].map((m) => m[0].trim());
+
+  test("the docs give the merge command's rule repo-relative, and the core's", () => {
+    const rules = documentedRules();
+    expect(rules).toContain(".agents/skills/opsbot-github/scripts/opsbot-github merge *");
+    expect(rules.some((r) => r.startsWith(".agents/skills/opsbot-core/scripts/opsbot-core"))).toBe(true);
+  });
+
+  test("usage, --help, the --head hint, a settings refusal and a dry run all print the rule's form", () => {
+    const rules = documentedRules();
+    const outs: Array<[string, string]> = [];
+    const e = bot();
+    const raw = (args: string[]) => spawnSync(e.cmd, ["merge", ...args], { cwd: e.root, encoding: "utf8", timeout: 60000, env: { PATH: `${join(e.dir, "bin")}:${dirname(NODE)}:${process.env.PATH}`, HOME: e.home } });
+    outs.push(["--help", raw(["--help"]).stdout]);
+    outs.push(["no --head", raw(["5"]).stdout]);
+    outs.push(["unknown flag", raw(["5", "--squash"]).stdout]);
+    outs.push(["not a PR", raw(["not-a-pr", "--dry-run"]).stdout]);
+    outs.push(["dry run", raw(["5", "--dry-run"]).stdout]);
+    const b = bot({ merge: { repos: "x" } });
+    outs.push(["bad settings", spawnSync(b.cmd, ["merge", "5", "--dry-run"], { cwd: b.root, encoding: "utf8", timeout: 60000, env: { PATH: `${join(b.dir, "bin")}:${dirname(NODE)}:${process.env.PATH}`, HOME: b.home } }).stdout]);
+    let n = 0;
+    for (const [what, out] of outs) {
+      const lines = printed(out);
+      expect([what, lines.length > 0], out).toEqual([what, true]);
+      for (const l of lines) {
+        n++;
+        expect([what, l, rules.some((r) => matches(r, l))]).toEqual([what, l, true]);
+      }
+      expect(out).not.toContain(e.root);
+      expect(out).not.toMatch(/~\/[^\s]*scripts\/opsbot-/);
+    }
+    expect(n).toBeGreaterThanOrEqual(9);
+  });
+
+  test("the kit's other commands keep the real path: the shim's own usage is not repo-relative", () => {
+    const e = bot();
+    const r = spawnSync(e.cmd, ["--help"], { cwd: e.root, encoding: "utf8", env: { PATH: `${join(e.dir, "bin")}:${dirname(NODE)}:${process.env.PATH}`, HOME: e.home } });
+    expect(`${r.stdout}${r.stderr}`).toMatch(/usage: (?:~|\/)\S*\/\.agents\/skills\/opsbot-github\/scripts\/opsbot-github /);
   });
 });

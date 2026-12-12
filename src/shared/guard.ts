@@ -134,11 +134,13 @@ export interface MergeSettings {
   repos: string[];
   authors: string[];
   ignore_checks: string[];
+  /** Repository (`owner/repo`, or `*` for the default) → check names that must be present and succeed. */
+  required_checks: Record<string, string[]>;
 }
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
-const MERGE_KEYS = ["repos", "authors", "ignore_checks"] as const;
+const MERGE_KEYS = ["repos", "authors", "ignore_checks", "required_checks"] as const;
 
 /** Problems with `merge` in opsbot.json, one string each; empty when sane or absent. */
 export function mergeSettingsProblems(v: unknown): string[] {
@@ -146,7 +148,7 @@ export function mergeSettingsProblems(v: unknown): string[] {
   if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
   const o = v as Record<string, unknown>;
   const out: string[] = [];
-  for (const k of Object.keys(o)) if (k !== "//" && !(MERGE_KEYS as readonly string[]).includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors and ignore_checks`);
+  for (const k of Object.keys(o)) if (k !== "//" && !(MERGE_KEYS as readonly string[]).includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors, ignore_checks and required_checks`);
   const list = (k: string, re: RegExp | null, what: string) => {
     const x = o[k];
     if (x === undefined) return;
@@ -155,6 +157,23 @@ export function mergeSettingsProblems(v: unknown): string[] {
   list("repos", REPO_RE, "a list of owner/repo");
   list("authors", LOGIN_RE, "a list of GitHub logins");
   list("ignore_checks", null, "a list of check names");
+  const rc = o.required_checks;
+  if (rc !== undefined) {
+    if (!rc || typeof rc !== "object" || Array.isArray(rc)) out.push(`merge.required_checks must be an object from owner/repo or "*" to a list of check names`);
+    else {
+      const ignored = new Set(Array.isArray(o.ignore_checks) ? o.ignore_checks : []);
+      for (const [k, names] of Object.entries(rc as Record<string, unknown>)) {
+        if (k === "//") continue;
+        if (k !== "*" && !REPO_RE.test(k)) out.push(`merge.required_checks key ${JSON.stringify(k.slice(0, 60))} is neither owner/repo nor "*"`);
+        if (!Array.isArray(names) || !names.every((s) => typeof s === "string" && s.trim() !== "")) {
+          out.push(`merge.required_checks[${JSON.stringify(k.slice(0, 60))}] must be a list of check names`);
+          continue;
+        }
+        const both = names.filter((n) => ignored.has(n));
+        if (both.length) out.push(`merge.required_checks[${JSON.stringify(k.slice(0, 60))}] names ${both.join(", ")}, which merge.ignore_checks ignores: a check cannot be both`);
+      }
+    }
+  }
   return out;
 }
 
@@ -162,5 +181,49 @@ export function mergeSettingsProblems(v: unknown): string[] {
 export function mergeSettings(v: unknown): MergeSettings {
   const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const arr = (k: string) => (Array.isArray(o[k]) ? (o[k] as string[]) : []);
-  return { repos: arr("repos"), authors: arr("authors"), ignore_checks: arr("ignore_checks") };
+  const rc = o.required_checks && typeof o.required_checks === "object" && !Array.isArray(o.required_checks) ? (o.required_checks as Record<string, unknown>) : {};
+  const required_checks: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(rc)) if (k !== "//" && Array.isArray(v)) required_checks[k] = v as string[];
+  return { repos: arr("repos"), authors: arr("authors"), ignore_checks: arr("ignore_checks"), required_checks };
+}
+
+/** The check names `merge.required_checks` requires in `repo`: its own key (any case) replaces `*`. */
+export function requiredChecksFor(ms: MergeSettings, repo: string): string[] {
+  const own = Object.keys(ms.required_checks).find((k) => k !== "*" && k.toLowerCase() === repo.toLowerCase());
+  return [...new Set(own !== undefined ? ms.required_checks[own]! : (ms.required_checks["*"] ?? []))];
+}
+
+/**
+ * The required checks a rollup does not satisfy, as "<name> missing", "<name> pending" or
+ * "<name> <state>"; empty when every one is reported and succeeded. A name matches a check run's
+ * `name` or a status's `context` exactly, case included. A run succeeds only with conclusion
+ * `SUCCESS` (a skipped job ran nothing); a status only with state `SUCCESS`. A name reported more
+ * than once must succeed every time.
+ */
+export function requiredCheckProblems(rollup: unknown[], required: string[]): string[] {
+  const seen = new Map<string, string[]>();
+  for (const c of rollup) {
+    if (!c || typeof c !== "object") continue;
+    const o = c as Record<string, unknown>;
+    let name: unknown, verdict: string;
+    if (o.__typename === "StatusContext") {
+      name = o.context;
+      verdict = o.state === "SUCCESS" ? "ok" : ["PENDING", "EXPECTED"].includes(String(o.state)) ? "pending" : String(o.state ?? "no state");
+    } else {
+      name = o.name;
+      verdict = o.status !== "COMPLETED" ? "pending" : o.conclusion === "SUCCESS" ? "ok" : String(o.conclusion ?? "no conclusion");
+    }
+    if (typeof name !== "string") continue;
+    seen.set(name, [...(seen.get(name) ?? []), verdict]);
+  }
+  const out: string[] = [];
+  for (const r of required) {
+    const v = seen.get(r);
+    if (!v) out.push(`${r} missing`);
+    else {
+      const bad = v.find((x) => x !== "ok");
+      if (bad) out.push(`${r} ${bad.toLowerCase()}`);
+    }
+  }
+  return out;
 }
