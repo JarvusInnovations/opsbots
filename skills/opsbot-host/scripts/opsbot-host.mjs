@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-host/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-27-g853b3e6" : "dev";
+    VERSION = true ? "v0.24.0-41-g54be9c6" : "dev";
   }
 });
 
@@ -1792,6 +1792,13 @@ var init_reference = __esm({
   }
 });
 
+// src/shared/guard.ts
+var init_guard = __esm({
+  "src/shared/guard.ts"() {
+    "use strict";
+  }
+});
+
 // src/opsbot-core/repo.ts
 import { spawnSync } from "node:child_process";
 import { join as join2, resolve as resolve2 } from "node:path";
@@ -1825,6 +1832,8 @@ var init_repo = __esm({
   "src/opsbot-core/repo.ts"() {
     "use strict";
     init_dist2();
+    init_guard();
+    init_guard();
   }
 });
 

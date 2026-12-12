@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-27-g853b3e6" : "dev";
+    VERSION = true ? "v0.24.0-41-g54be9c6" : "dev";
   }
 });
 
@@ -2062,6 +2062,88 @@ var init_reference = __esm({
   }
 });
 
+// src/shared/guard.ts
+function isGuardedPath(p) {
+  const l = p.toLowerCase();
+  return l.startsWith("bin/") || l.startsWith(".github/") || /(^|\/)\.claude\/settings(\.local)?\.json$/.test(l);
+}
+function kitSkillOfPath(p) {
+  const m = KIT_SCRIPTS_RE.exec(p);
+  return m ? m[1] : null;
+}
+function isKitSkillName(name) {
+  return name.toLowerCase().startsWith("opsbot-");
+}
+function parseLock(text) {
+  if (text === null) return null;
+  const v = JSON.parse(text);
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("skills-lock.json is not an object");
+  const skills = v.skills ?? {};
+  if (!skills || typeof skills !== "object" || Array.isArray(skills)) throw new Error("skills-lock.json's skills is not an object");
+  for (const [k, e] of Object.entries(skills)) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) throw new Error(`skills-lock.json's entry ${k} is not an object`);
+  }
+  return { skills };
+}
+function kitEntriesChanged(before, after) {
+  const a = before?.skills ?? {};
+  const b = after?.skills ?? {};
+  const names = new Set([...Object.keys(a), ...Object.keys(b)].filter(isKitSkillName));
+  return [...names].filter((n) => canonicalJson(a[n]) !== canonicalJson(b[n])).sort();
+}
+function canonicalJson(v) {
+  if (v === void 0) return "undefined";
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  const o = v;
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(",")}}`;
+}
+function mergeScopeOf(text) {
+  if (text === null) return "undefined";
+  try {
+    const v = JSON.parse(text);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    return canonicalJson(v[MERGE_KEY]);
+  } catch {
+    return null;
+  }
+}
+function mergeScopeChanged(before, after) {
+  const a = mergeScopeOf(before);
+  const b = mergeScopeOf(after);
+  return a === null || b === null || a !== b;
+}
+function mergeSettingsProblems(v) {
+  if (v === void 0) return [];
+  if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
+  const o = v;
+  const out = [];
+  for (const k of Object.keys(o)) if (k !== "//" && !MERGE_KEYS.includes(k)) out.push(`merge.${k} is not a setting: merge takes repos, authors and ignore_checks`);
+  const list = (k, re, what) => {
+    const x = o[k];
+    if (x === void 0) return;
+    if (!Array.isArray(x) || !x.every((s) => typeof s === "string" && s.trim() !== "" && (!re || re.test(s)))) out.push(`merge.${k} must be ${what}`);
+  };
+  list("repos", REPO_RE, "a list of owner/repo");
+  list("authors", LOGIN_RE, "a list of GitHub logins");
+  list("ignore_checks", null, "a list of check names");
+  return out;
+}
+var GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
+var init_guard = __esm({
+  "src/shared/guard.ts"() {
+    "use strict";
+    GUARDED_PATHS = "bin/, .github/, .claude/settings.json and .claude/settings.local.json";
+    LOCK_FILE = "skills-lock.json";
+    KIT_SCRIPTS_RE = /^\.agents\/skills\/(opsbot-[^/]+)\/scripts\//i;
+    SETTINGS_FILE_NAME = "opsbot.json";
+    MERGE_KEY = "merge";
+    REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+    LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
+    MERGE_KEYS = ["repos", "authors", "ignore_checks"];
+  }
+});
+
 // src/opsbot-core/repo.ts
 import { spawnSync } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
@@ -2151,8 +2233,29 @@ ${t}` : subject;
   if (c.code !== 0) return firstLine(c.stderr || c.stdout) || "git commit failed";
   return null;
 }
-function isGuardedPath(p) {
-  return p.startsWith("bin/") || p.startsWith(".github/") || /(^|\/)\.claude\/settings(\.local)?\.json$/.test(p);
+function showAt(root, commit, path) {
+  const r = git(root, ["show", `${commit}:${path}`]);
+  return r.code === 0 ? r.stdout : null;
+}
+function guardedChange(root, commit, files) {
+  const g = files.find(isGuardedPath);
+  if (g !== void 0) return { path: g, kind: "guarded" };
+  const k = files.find((p) => kitSkillOfPath(p) !== null);
+  if (k !== void 0) return { path: k, kind: "kit" };
+  const parent = git(root, ["rev-parse", "--verify", "-q", `${commit}^`]).stdout.trim() || null;
+  const lock = files.find((p) => p.toLowerCase() === LOCK_FILE);
+  if (lock !== void 0) {
+    let changed;
+    try {
+      changed = kitEntriesChanged(parseLock(parent ? showAt(root, parent, lock) : null), parseLock(showAt(root, commit, lock)));
+    } catch {
+      changed = ["unreadable"];
+    }
+    if (changed.length) return { path: lock, kind: "kit" };
+  }
+  const cfg = files.find((p) => p === SETTINGS_FILE_NAME);
+  if (cfg !== void 0 && mergeScopeChanged(parent ? showAt(root, parent, cfg) : null, showAt(root, commit, cfg))) return { path: cfg, kind: "merge-scope" };
+  return null;
 }
 function guardedCommit(root) {
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
@@ -2161,13 +2264,16 @@ function guardedCommit(root) {
   const commits = git(root, ["rev-list", "--reverse", ...range]).stdout.split("\n").filter(Boolean);
   for (const c of commits) {
     const files = git(root, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", c]).stdout.split("\0").filter(Boolean);
-    const path = files.find(isGuardedPath);
-    if (path !== void 0) return { commit: c, subject: git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80), path };
+    const hit = guardedChange(root, c, files);
+    if (hit) return { commit: c, subject: git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80), ...hit };
   }
   return null;
 }
 function guardedReason(g) {
-  return `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
+  const base2 = `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
+  if (g.kind === "kit") return `${base2} unless it is a kit release: land a kit update by pull request through opsbot-github merge`;
+  if (g.kind === "merge-scope") return `${base2} when it changes the merge scope (merge in opsbot.json)`;
+  return base2;
 }
 function pushCommits(root) {
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
@@ -2238,11 +2344,13 @@ function isValidTimeZone(tz) {
     return false;
   }
 }
-var gitDirs, BLOCKERS, GUARDED_PATHS, ISO_RE;
+var gitDirs, BLOCKERS, ISO_RE;
 var init_repo = __esm({
   "src/opsbot-core/repo.ts"() {
     "use strict";
     init_dist2();
+    init_guard();
+    init_guard();
     gitDirs = /* @__PURE__ */ new Map();
     BLOCKERS = [
       ["rebase-merge", "a rebase is in progress"],
@@ -2253,7 +2361,6 @@ var init_repo = __esm({
       ["BISECT_LOG", "a bisect is in progress"],
       ["index.lock", "the git index is locked (index.lock)"]
     ];
-    GUARDED_PATHS = "bin/, .github/, .claude/settings.json and .claude/settings.local.json";
     ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
   }
 });
@@ -3676,7 +3783,8 @@ function validateSettings(raw) {
     "record",
     "log",
     "references",
-    "console"
+    "console",
+    "merge"
   ]);
   str2(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
   str2(raw, "mark", "", true);
@@ -3772,6 +3880,7 @@ function validateSettings(raw) {
       if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
   }
+  problems.push(...mergeSettingsProblems(raw.merge));
   const host = obj(raw, "host", "", false);
   if (host) problems.push(...hostWorktreesProblems(host));
   const wake2 = obj(raw, "wake", "", false);
@@ -3897,13 +4006,14 @@ function syncPathProblems(v, key) {
   if (typeof v !== "string" || !v.trim()) return [`${key} must be a non-empty repo-relative path`];
   const segs = v.split(/[\\/]+/).filter((x) => x !== "" && x !== ".");
   const q = JSON.stringify(v);
-  if (segs[0] !== ".claude" || segs.includes("..")) {
+  if (segs[0]?.toLowerCase() !== ".claude" || segs.includes("..")) {
     const p = repoDirProblems(v, key);
     if (p.length) return p;
   }
-  if (segs[0] === "bin" || segs[0] === ".github") return [`${key} ${q} is under ${segs[0]}/, which a person merges: the sync never pushes it`];
-  if (segs[0] !== ".claude") return [];
-  const rest = segs.slice(1).join("/");
+  const top = segs[0].toLowerCase();
+  if (top === "bin" || top === ".github") return [`${key} ${q} is under ${segs[0]}/, which a person merges: the sync never pushes it`];
+  if (top !== ".claude") return [];
+  const rest = segs.slice(1).join("/").toLowerCase();
   if (rest === "") return [`${key} ${q} holds .claude/settings.json and .claude/settings.local.json, which a person merges: name .claude/CLAUDE.md or .claude/skills instead`];
   if (rest === "settings.json" || rest === "settings.local.json") return [`${key} ${q} is a settings file, which a person merges: the sync never pushes it`];
   return [];
@@ -4142,6 +4252,7 @@ var init_settings = __esm({
     init_record();
     init_treehouse();
     init_askcheck();
+    init_guard();
     SETTINGS_FILE = "opsbot.json";
     LOOP_MODES = ["strategist", "dispatcher"];
     MODE_AUTOCOMPACT = { strategist: "750k", dispatcher: "300k" };
@@ -11338,7 +11449,7 @@ function guardedHold(root, branch) {
       conv: "repo",
       kind: "repo-sync",
       from: "opsbot-core",
-      text: `The checkout's own commits were not pushed: ${why} (${GUARDED_PATHS} wait for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
+      text: g.kind === "kit" ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.` : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
     }
   };
 }
@@ -15581,7 +15692,7 @@ function runsWorktreeAdd(command, depth = 0) {
   return false;
 }
 var ASSIGNMENT, RESERVED, SHELLS, GIT_ARG_OPTIONS, base;
-var init_guard = __esm({
+var init_guard2 = __esm({
   "src/opsbot-core/guard.ts"() {
     "use strict";
     ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -15860,7 +15971,7 @@ var init_worktree = __esm({
     "use strict";
     init_dist2();
     init_args();
-    init_guard();
+    init_guard2();
     init_invocation();
     init_repo();
     init_settings();
