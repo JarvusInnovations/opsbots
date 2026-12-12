@@ -20,6 +20,7 @@ import { isValidTimeZone, showHead } from "./repo.js";
 import { recallEntries, recordProblems, type Recall } from "./record.js";
 import { hostWorktreesProblems } from "./treehouse.js";
 import { DEFAULT_TELLS } from "./askcheck.js";
+import { mergeSettingsProblems } from "../shared/guard.js";
 
 export const SETTINGS_FILE = "opsbot.json";
 
@@ -310,6 +311,7 @@ export function validateSettings(raw: unknown): string[] {
     "log",
     "references",
     "console",
+    "merge",
   ]);
   str(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
   str(raw, "mark", "", true);
@@ -413,6 +415,8 @@ export function validateSettings(raw: unknown): string[] {
       if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
   }
+  // `merge` is opsbot-github merge's scope, checked by the command's own code
+  problems.push(...mergeSettingsProblems(raw.merge));
   // `host` belongs to opsbot-host (display, ports); it is checked there, not here, except
   // `host.worktrees`, which the core reads too (worktree get, start)
   const host = obj(raw, "host", "", false);
@@ -567,13 +571,14 @@ function syncPathProblems(v: unknown, key: string): string[] {
   if (typeof v !== "string" || !v.trim()) return [`${key} must be a non-empty repo-relative path`];
   const segs = v.split(/[\\/]+/).filter((x) => x !== "" && x !== ".");
   const q = JSON.stringify(v);
-  if (segs[0] !== ".claude" || segs.includes("..")) {
+  if (segs[0]?.toLowerCase() !== ".claude" || segs.includes("..")) {
     const p = repoDirProblems(v, key);
     if (p.length) return p;
   }
-  if (segs[0] === "bin" || segs[0] === ".github") return [`${key} ${q} is under ${segs[0]}/, which a person merges: the sync never pushes it`];
-  if (segs[0] !== ".claude") return [];
-  const rest = segs.slice(1).join("/");
+  const top = segs[0]!.toLowerCase();
+  if (top === "bin" || top === ".github") return [`${key} ${q} is under ${segs[0]}/, which a person merges: the sync never pushes it`];
+  if (top !== ".claude") return [];
+  const rest = segs.slice(1).join("/").toLowerCase();
   if (rest === "") return [`${key} ${q} holds .claude/settings.json and .claude/settings.local.json, which a person merges: name .claude/CLAUDE.md or .claude/skills instead`];
   if (rest === "settings.json" || rest === "settings.local.json") return [`${key} ${q} is a settings file, which a person merges: the sync never pushes it`];
   return [];

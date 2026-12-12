@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AxiError } from "axi-sdk-js";
+import { isGuardedPath, kitEntriesChanged, kitSkillOfPath, LOCK_FILE, mergeScopeChanged, parseLock, SETTINGS_FILE_NAME } from "../shared/guard.js";
 
 export interface RunResult {
   code: number;
@@ -145,32 +146,71 @@ export function commitOnly(root: string, files: string[], subject: string): stri
  * and the two settings files, `.claude/settings.json` and `.claude/settings.local.json`, at the
  * root or in any directory. The rest of `.claude/` (CLAUDE.md, skills) is the bot's own.
  */
-export const GUARDED_PATHS = "bin/, .github/, .claude/settings.json and .claude/settings.local.json";
-export function isGuardedPath(p: string): boolean {
-  return p.startsWith("bin/") || p.startsWith(".github/") || /(^|\/)\.claude\/settings(\.local)?\.json$/.test(p);
+export { GUARDED_PATHS, isGuardedPath } from "../shared/guard.js";
+
+export interface GuardedCommit {
+  commit: string;
+  subject: string;
+  path: string;
+  /** Why the path waits: a guarded place, the kit's own code, or the merge command's scope. */
+  kind: "guarded" | "kit" | "merge-scope";
+}
+
+/** A file at a commit, or null when the commit has no such file. */
+function showAt(root: string, commit: string, path: string): string | null {
+  const r = git(root, ["show", `${commit}:${path}`]);
+  return r.code === 0 ? r.stdout : null;
+}
+
+/**
+ * Why one commit waits for a person, or null. `files` are the paths it changes, as added and
+ * as they were before (renames read as a delete and an add). The same rule as
+ * `opsbot-github merge`, from the same module (src/shared/guard.ts).
+ */
+export function guardedChange(root: string, commit: string, files: string[]): { path: string; kind: GuardedCommit["kind"] } | null {
+  const g = files.find(isGuardedPath);
+  if (g !== undefined) return { path: g, kind: "guarded" };
+  const k = files.find((p) => kitSkillOfPath(p) !== null);
+  if (k !== undefined) return { path: k, kind: "kit" };
+  const parent = git(root, ["rev-parse", "--verify", "-q", `${commit}^`]).stdout.trim() || null;
+  const lock = files.find((p) => p.toLowerCase() === LOCK_FILE);
+  if (lock !== undefined) {
+    let changed: string[];
+    try {
+      changed = kitEntriesChanged(parseLock(parent ? showAt(root, parent, lock) : null), parseLock(showAt(root, commit, lock)));
+    } catch {
+      changed = ["unreadable"];
+    }
+    if (changed.length) return { path: lock, kind: "kit" };
+  }
+  const cfg = files.find((p) => p === SETTINGS_FILE_NAME);
+  if (cfg !== undefined && mergeScopeChanged(parent ? showAt(root, parent, cfg) : null, showAt(root, commit, cfg))) return { path: cfg, kind: "merge-scope" };
+  return null;
 }
 
 /**
  * The first of the checkout's own commits (on HEAD and not on its branch's remote-tracking ref;
- * with none, on no `origin` ref) that changes a guarded path, as it was added or as it was before
- * (renames are read as a delete and an add); null when none does.
+ * with none, on no `origin` ref) that waits for a person (`guardedChange`); null when none does.
  */
-export function guardedCommit(root: string): { commit: string; subject: string; path: string } | null {
+export function guardedCommit(root: string): GuardedCommit | null {
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
   const tracking = b && git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${b}`]).code === 0 ? `refs/remotes/origin/${b}` : null;
   const range = tracking ? [`${tracking}..HEAD`] : ["HEAD", "--not", "--remotes=origin"];
   const commits = git(root, ["rev-list", "--reverse", ...range]).stdout.split("\n").filter(Boolean);
   for (const c of commits) {
     const files = git(root, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", c]).stdout.split("\0").filter(Boolean);
-    const path = files.find(isGuardedPath);
-    if (path !== undefined) return { commit: c, subject: git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80), path };
+    const hit = guardedChange(root, c, files);
+    if (hit) return { commit: c, subject: git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80), ...hit };
   }
   return null;
 }
 
 /** Why the checkout's own commits are held back from origin, as the closing line says it. */
-export function guardedReason(g: { commit: string; subject: string; path: string }): string {
-  return `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
+export function guardedReason(g: { commit: string; subject: string; path: string; kind?: GuardedCommit["kind"] }): string {
+  const base = `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
+  if (g.kind === "kit") return `${base} unless it is a kit release: land a kit update by pull request through opsbot-github merge`;
+  if (g.kind === "merge-scope") return `${base} when it changes the merge scope (merge in opsbot.json)`;
+  return base;
 }
 
 /**
