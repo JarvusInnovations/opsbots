@@ -192,7 +192,12 @@ A clone you keep for reading (a person's checkout of the bot's repo) should say 
 every bot runs the same guard, and a change to the guard reaches every bot as a kit update.
 
 - `opsbot-github merge <pr> --dry-run` prints every check and the head to pass; `--head <sha>`
-  merges, as a merge commit, only at that head.
+  merges, as a merge commit, only at that head. The bot types it from its checkout root as
+  `.agents/skills/opsbot-github/scripts/opsbot-github merge …`, the form the allow rule matches,
+  and every command it prints is in that form.
+- `merge.required_checks` in `opsbot.json` names checks that must be present and pass by name
+  (`{"*": ["test"]}`, or per repository). It is part of `merge`, so only a person changes it;
+  use it, not a hook, for a test job the bot must never merge without.
 - It always refuses `bin/`, `.github/`, `.claude/settings.json` and `.claude/settings.local.json`;
   the kit's scripts and `skills-lock.json` unless the pull request is exactly a kit release; a
   change to `merge` in `opsbot.json`; and release pull requests.
@@ -202,6 +207,6 @@ every bot runs the same guard, and a change to the guard reaches every bot as a 
 **Moving a bot to it**, once per bot, in one pull request a person merges: install the kit by
 its release tag; add `Bash(.agents/skills/opsbot-github/scripts/opsbot-github merge *)` to the
 allow rules in `.claude/settings.json`; set `merge` in `opsbot.json` if the bot merges in other
-repos, for other authors, or must ignore a check; delete `bin/merge-pr` (or its own merge script)
+repos, for other authors, must ignore a check or must require one by name; delete `bin/merge-pr` (or its own merge script)
 and its allow rule; and change the rule card and `CLAUDE.md`'s *Routine operations* to name the
 command. The opsbot-github README has the details.
