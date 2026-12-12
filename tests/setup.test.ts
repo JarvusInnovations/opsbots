@@ -318,3 +318,30 @@ describe("start", () => {
     } finally { bot.cleanup(); }
   });
 });
+
+describe("the runtime: herdr is the only adapter, and the kit says when it cannot reach the session", () => {
+  test("start says so outside herdr and not inside it; --dry-run carries it as a field", () => {
+    bot = makeBot();
+    const out = cli(bot, ["start", "--dry-run"]);
+    expect(out.code).toBe(0);
+    expect(out.out).toContain("runtime:");
+    expect(out.out).toContain("not inside herdr");
+    expect(out.out).toContain("the nudge cannot reach it");
+    const inside = cli(bot, ["start", "--dry-run"], { env: { HERDR_ENV: "1" } });
+    expect(inside.code).toBe(0);
+    expect(inside.out).not.toContain("not inside herdr");
+  });
+
+  test("infra status says whether the adapter finds the session, and the exit code does not change", () => {
+    bot = makeBot();
+    fakeSystemctl(bot);
+    const fake = join(bot.home, "runtime.json");
+    writeFileSync(fake, JSON.stringify({ status: "idle", pane: "p7" }));
+    const found = cli(bot, ["infra", "status"], { env: { OPSBOT_RUNTIME_FAKE: fake } });
+    expect(found.out).toContain("session found (pane p7, idle): the nudge can reach it");
+    writeFileSync(fake, JSON.stringify({ error: { code: "agent_not_found", message: "no herdr agent named testbot" } }));
+    const lost = cli(bot, ["infra", "status"], { env: { OPSBOT_RUNTIME_FAKE: fake } });
+    expect(lost.out).toContain("cannot find the session (agent_not_found: no herdr agent named testbot): the nudge cannot reach it");
+    expect(lost.code).toBe(found.code);
+  });
+});

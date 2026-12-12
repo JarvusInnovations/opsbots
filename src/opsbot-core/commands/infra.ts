@@ -11,7 +11,8 @@
  *
  * Units go to $XDG_CONFIG_HOME/systemd/user (~/.config/systemd/user).
  * `status` re-renders and compares, so a unit that no longer matches
- * opsbot.json is reported stale (one value, one place). OPSBOT_SYSTEMCTL
+ * opsbot.json is reported stale (one value, one place). It also says whether the runtime
+ * adapter finds the bot's session (the `runtime` line). OPSBOT_SYSTEMCTL
  * replaces `systemctl` in tests.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +25,7 @@ import { discover } from "../lifecycle.js";
 import { firstLine, requireRoot, run } from "../repo.js";
 import { loadSettings, streamEnvOf, type Settings } from "../settings.js";
 import { readSleep, sleepStatusLine } from "../sleep.js";
+import { runtimeFor } from "../runtime.js";
 import { WRITER_KEY, markWriter } from "./logbranch.js";
 
 export const INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
@@ -249,6 +251,7 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     if (discover(root, "escalate").scripts.length === 0) {
       out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
     }
+    out.runtime = runtimeLine(settings);
     if (settings.sleep) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
@@ -312,4 +315,14 @@ export function infraCommand(args: string[]): Record<string, unknown> {
       { step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) },
     ],
   };
+}
+
+/** Whether the runtime adapter finds the bot's session now: the nudge, the backstop and the sleep
+ * timer reach it only through the adapter, and herdr is the only one. Information, never a unit
+ * problem: a session that is not running yet is not a broken install. */
+export function runtimeLine(settings: Settings): string {
+  const rt = runtimeFor(settings);
+  const found = rt.get(settings.runtime.agent);
+  if (found.ok) return `${rt.name} · session found (pane ${found.pane}, ${found.status}): the nudge can reach it`;
+  return `${rt.name} cannot find the session (${found.code}: ${found.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
 }
