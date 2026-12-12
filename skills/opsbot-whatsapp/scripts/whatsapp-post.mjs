@@ -39,6 +39,19 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, appendFileSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { homedir as __kitHomedir } from "node:os";
+import { dirname as __kitDirname, resolve as __kitResolve } from "node:path";
+import { fileURLToPath as __kitFileURLToPath } from "node:url";
+
+// The kit's commands are not on PATH: a printed hint names one by its real path, found from this
+// file's own place in the skills directory, with the home directory shown as ~.
+const kitCmd = (tool) => {
+  const p = __kitResolve(__kitDirname(__kitFileURLToPath(import.meta.url)), "..", "..", tool, "scripts", tool);
+  const h = __kitHomedir();
+  return h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
+};
+const CORE_CMD = kitCmd("opsbot-core");
+const WHATSAPP_CMD = kitCmd("opsbot-whatsapp");
 
 const EXIT = { ok: 0, whatsapp: 1, usage: 2, blocked: 3, screenFailed: 4, peerGuard: 6 };
 const CHAT_RE = /^(\+\d{6,15}|\d{6,32}(-\d+)?@(g\.us|lid|s\.whatsapp\.net))$/;
@@ -56,8 +69,8 @@ function emit(obj, code) {
 }
 function usage(msg) {
   console.error(`error: ${msg}`);
-  console.error("usage: opsbot-whatsapp post <chat> [--reply <id>] [--file <path>] [--retry-id <send id>] [--dry-run] [<text> | -]");
-  console.error("       opsbot-whatsapp classify <chat>");
+  console.error(`usage: ${WHATSAPP_CMD} post <chat> [--reply <id>] [--file <path>] [--retry-id <send id>] [--dry-run] [<text> | -]`);
+  console.error(`       ${WHATSAPP_CMD} classify <chat>`);
   process.exit(EXIT.usage);
 }
 
@@ -362,7 +375,7 @@ function peerGuard(chat, text) {
     } };
   }
   const n = postsLastHour(chat);
-  if (n === null) return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to ${chat} in the last hour cannot be counted; ask the operator`, next: "run opsbot-core log read posts/whatsapp to see why, or ask the operator" } };
+  if (n === null) return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to ${chat} in the last hour cannot be counted; ask the operator`, next: `run ${CORE_CMD} log read posts/whatsapp to see why, or ask the operator` } };
   if (n >= peerPerHour) return { refuse: { peer_guard: "hourly", peer, error: `${n} posts to ${chat} in the last hour; ask the operator`, next: "wait, or ask the operator" } };
   return { peer };
 }
@@ -657,7 +670,7 @@ function cmdStatusRows() {
 
   // streams.whatsapp itself
   if (!cfg.streams || !cfg.streams.whatsapp) {
-    row("missing", "streams.whatsapp", "no streams.whatsapp in opsbot.json", "opsbot-whatsapp install prints the block to merge");
+    row("missing", "streams.whatsapp", "no streams.whatsapp in opsbot.json", `${WHATSAPP_CMD} install prints the block to merge`);
   } else {
     const absent = [];
     if (!account) absent.push("account");

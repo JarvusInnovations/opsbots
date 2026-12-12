@@ -13,6 +13,18 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { homedir as __kitHomedir } from "node:os";
+import { dirname as __kitDirname, resolve as __kitResolve } from "node:path";
+import { fileURLToPath as __kitFileURLToPath } from "node:url";
+
+// The kit's commands are not on PATH: a printed hint names one by its real path, found from this
+// file's own place in the skills directory, with the home directory shown as ~.
+const kitCmd = (tool) => {
+  const p = __kitResolve(__kitDirname(__kitFileURLToPath(import.meta.url)), "..", "..", tool, "scripts", tool);
+  const h = __kitHomedir();
+  return h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
+};
+const GITHUB_CMD = kitCmd("opsbot-github");
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TEMPLATE = join(SKILL, "templates", "merge-pr");
@@ -182,7 +194,7 @@ function watch(args) {
     console.error(`error: ${String(e.message).startsWith("the watch list") ? e.message : `cannot read the watch list (log state ${name}): ${e.message}`}`);
     return 1;
   }
-  console.error("usage: opsbot-github watch list | add [--no-check] <url|owner/repo#n|owner/repo> [note…] | remove <ref>");
+  console.error(`usage: ${GITHUB_CMD} watch list | add [--no-check] <url|owner/repo#n|owner/repo> [note…] | remove <ref>`);
   return 2;
 }
 

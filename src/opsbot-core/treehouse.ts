@@ -5,6 +5,7 @@
  * anything. Treehouse (https://github.com/kunchenguid/treehouse, MIT) owns the pool; this module
  * only calls it.
  */
+import { siblingInvocation } from "./invocation.js";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, normalize, resolve, sep } from "node:path";
@@ -141,7 +142,9 @@ export function missingTreehouse(r: RunResult): boolean {
   return r.code === 127;
 }
 
-export const INSTALL_HINT = "Install it as the bot's user: opsbot-host worktrees install (the opsbot-host skill)";
+export function installHint(): string {
+  return `Install it as the bot's user: ${siblingInvocation("opsbot-host")} worktrees install (the opsbot-host skill)`;
+}
 
 let ifCleanCache: boolean | null = null;
 /** Whether the installed treehouse has `return --if-clean` (released after 3.1.8). */

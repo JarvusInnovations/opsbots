@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { intFlag, parseArgs, setExit, usageError } from "../args.js";
 import { delayLine, nextDelay } from "../cadence.js";
-import { cliInvocation } from "../invocation.js";
+import { cliInvocation, siblingInvocation } from "../invocation.js";
 import { POINTS, POINT_DIRS, discover, parsePoint, type Point } from "../lifecycle.js";
 import { git, nowMs, parseIso, requireRoot, showHead } from "../repo.js";
 import { autoMemoryDirectoryProblem } from "../memory.js";
@@ -260,7 +260,7 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     const branch = isLogObj(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
     const v = gitsheetsVersion();
     if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
-      problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`opsbot-host bootstrap\` installs it`);
+      problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`${siblingInvocation("opsbot-host")} bootstrap\` installs it`);
     }
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);

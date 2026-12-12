@@ -20,6 +20,17 @@ set -uo pipefail
 
 SKILL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 TEMPLATES="$SKILL/templates"
+# The kit's commands are not on PATH: everything this script prints names them by their real
+# path, found from this skill's own location (a sibling skill in the same skills directory), with
+# the home directory shown as ~.
+kit_cmd() {
+  local p; p="$(dirname "$SKILL")/$1/scripts/$1"
+  case "$p" in "$HOME"/*) p="~${p#"$HOME"}" ;; esac
+  case "$p" in *" "*) p="\"$p\"" ;; esac
+  printf '%s' "$p"
+}
+SELF_CMD="$(kit_cmd opsbot-google)"
+CORE_CMD="$(kit_cmd opsbot-core)"
 LIB="$SKILL/scripts/google-push.mjs"
 READLIB="$SKILL/scripts/gmail-read.mjs"
 GMAIL_PIECES=(monitor.d/30-gmail-push heartbeat.d/15-gmail-push)
@@ -29,8 +40,8 @@ MEET_PIECES=(monitor.d/35-meet-transcripts heartbeat.d/25-meet-transcripts)
 CHAT_PIECES=(monitor.d/32-chat-push heartbeat.d/16-chat-push)
 
 usage() {
-  cat <<'EOF'
-usage: opsbot-google <command> [flags]
+  cat <<EOF
+usage: $SELF_CMD <command> [flags]
 commands:
   install [--source gmail|gmail-read|meet|chat|both|all|<list>] [--admin] [--dry-run] [--force]
                                  copy the source's scripts into opsbot.d/ (a file that differs is
@@ -198,7 +209,7 @@ cmd_install() {
     mproject=$(cfg streams.meet_push.project); mtopic=$(cfg streams.meet_push.topic); msub=$(cfg streams.meet_push.subscription)
     mwake=$(cfg streams.meet_push.wake_file); mwake=${mwake:-"~/.cache/$name/meet-push.jsonl"}
     maccount=${maccount:-"<the bot's Google account, the meetings' organizer>"}
-    muser=${muser:-"<that account's directory id; opsbot-google status --source meet says how to find it>"}
+    muser=${muser:-"<that account's directory id; $SELF_CMD status --source meet says how to find it>"}
     mproject=${mproject:-"<the Google Cloud project that holds the topic>"}
     mtopic=${mtopic:-"<the Pub/Sub topic Meet events are delivered to>"}
     msub=${msub:-"<the pull subscription on that topic>"}
@@ -218,7 +229,7 @@ cmd_install() {
     cproject=$(cfg streams.chat_push.project); ctopic=$(cfg streams.chat_push.topic); csub=$(cfg streams.chat_push.subscription)
     cwake=$(cfg streams.chat_push.wake_file); cwake=${cwake:-"~/.cache/$name/chat-push.jsonl"}
     caccount=${caccount:-"<the bot's Google account, a member of the spaces it hears>"}
-    cuser=${cuser:-"<that account's Chat user id, users/<id>; opsbot-google status --source chat says how to find it>"}
+    cuser=${cuser:-"<that account's Chat user id, users/<id>; $SELF_CMD status --source chat says how to find it>"}
     cproject=${cproject:-"<the Google Cloud project of the OAuth client, which holds the topic>"}
     ctopic=${ctopic:-"<the Pub/Sub topic Chat events are delivered to>"}
     csub=${csub:-"<the pull subscription on that topic>"}
@@ -321,15 +332,15 @@ EOF
 
 Then, in order:
   1. the cloud objects: templates/infra/<source>/ in the skill, or templates/infra/README.md
-  2. opsbot-google login$loginsrc --client <the Desktop app client's JSON>   (--paste on a headless host)
-  3. opsbot-google ensure$srcflag
-  4. opsbot-core infra install
-  5. opsbot-google status$srcflag
+  2. $SELF_CMD login$loginsrc --client <the Desktop app client's JSON>   (--paste on a headless host)
+  3. $SELF_CMD ensure$srcflag
+  4. $CORE_CMD infra install
+  5. $SELF_CMD status$srcflag
 EOF
-  else cat <<'EOF'
+  else cat <<EOF
 
 Then: sign the bot's user in to each account with gws-axi (gws-axi auth), and run
-opsbot-google status --source gmail-read until every row is ok.
+$SELF_CMD status --source gmail-read until every row is ok.
 EOF
   fi
   return 0
@@ -387,8 +398,8 @@ cmd_status() {
   for p in "${pieces[@]}"; do
     case "$p" in bin/*) rel="$p"; adminflag=" --admin" ;; *) rel="opsbot.d/$p"; adminflag="" ;; esac
     dst="$ROOT/$rel"
-    if [ ! -e "$dst" ]; then row missing "$p" "not installed" "opsbot-google install --source $srcarg"
-    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "opsbot-google install --source $srcarg$adminflag --force   (after keeping any change you meant)"
+    if [ ! -e "$dst" ]; then row missing "$p" "not installed" "$SELF_CMD install --source $srcarg"
+    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "$SELF_CMD install --source $srcarg$adminflag --force   (after keeping any change you meant)"
     elif [ ! -x "$dst" ]; then row differs "$p" "not executable" "chmod 755 $rel"
     else row ok "$p" "matches the template"; fi
   done
@@ -396,11 +407,11 @@ cmd_status() {
   local unit lname=listener
   for unit in "${units[@]}"; do
     case "$unit" in *meet-transcripts*) lname="meet listener" ;; *chat-push*) lname="chat listener" ;; *) lname=listener ;; esac
-    if ! command -v systemctl >/dev/null; then row missing "$lname" "$unit: no systemctl on this host" "opsbot-core infra install (on a systemd host)"
+    if ! command -v systemctl >/dev/null; then row missing "$lname" "$unit: no systemctl on this host" "$CORE_CMD infra install (on a systemd host)"
     else
       local st; st=$(systemctl --user is-active "$unit" 2>/dev/null | head -1); st=${st:-unknown}
       if [ "$st" = active ]; then row ok "$lname" "$unit active"
-      else row missing "$lname" "$unit $st" "opsbot-core infra install; journalctl --user -u $unit"; fi
+      else row missing "$lname" "$unit $st" "$CORE_CMD infra install; journalctl --user -u $unit"; fi
     fi
   done
 

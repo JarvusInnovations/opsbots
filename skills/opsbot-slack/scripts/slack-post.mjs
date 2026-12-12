@@ -46,6 +46,19 @@ import { accessSync, appendFileSync, constants, existsSync, mkdirSync, mkdtempSy
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { GROUP_WORDS, mentionHelp, mentionProblems } from "./mentions.mjs";
+import { homedir as __kitHomedir } from "node:os";
+import { dirname as __kitDirname, resolve as __kitResolve } from "node:path";
+import { fileURLToPath as __kitFileURLToPath } from "node:url";
+
+// The kit's commands are not on PATH: a printed hint names one by its real path, found from this
+// file's own place in the skills directory, with the home directory shown as ~.
+const kitCmd = (tool) => {
+  const p = __kitResolve(__kitDirname(__kitFileURLToPath(import.meta.url)), "..", "..", tool, "scripts", tool);
+  const h = __kitHomedir();
+  return h && p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p;
+};
+const CORE_CMD = kitCmd("opsbot-core");
+const SLACK_CMD = kitCmd("opsbot-slack");
 
 const EXIT = { ok: 0, slack: 1, usage: 2, blocked: 3, screenFailed: 4, identity: 5, peerGuard: 6, mentions: 7 };
 const CONV_RE = /^[CDG][A-Z0-9]{2,}$/;
@@ -63,8 +76,8 @@ function emit(obj, code) {
 }
 function usage(msg) {
   console.error(`error: ${msg}`);
-  console.error("usage: opsbot-slack post <conv> [--reply <ts>] [--dry-run] [<markdown> | -]");
-  console.error("       opsbot-slack classify <conv>");
+  console.error(`usage: ${SLACK_CMD} post <conv> [--reply <ts>] [--dry-run] [<markdown> | -]`);
+  console.error(`       ${SLACK_CMD} classify <conv>`);
   process.exit(EXIT.usage);
 }
 
@@ -558,7 +571,7 @@ async function peerGuard(conv, reply, text) {
   if (!mentioned.length && answersPerson(reply, senders)) return { peer, kind: asks ? "sa" : "s", exempt: "answers_person" };
   const n = peerPostsLastHour(conv);
   if (n === null) {
-    return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to bots in ${conv} in the last hour cannot be counted; ask the operator`, next: "run opsbot-core log read posts/slack to see why, or ask the operator" } };
+    return { refuse: { peer_guard: "hourly", peer, error: `the post log on the log branch cannot be read, so the posts to bots in ${conv} in the last hour cannot be counted; ask the operator`, next: `run ${CORE_CMD} log read posts/slack to see why, or ask the operator` } };
   }
   if (n >= peerPerHour) {
     return { refuse: { peer_guard: "hourly", peer, error: `${n} posts to bots in ${conv} in the last hour; ask the operator`, next: "wait, or ask the operator" } };

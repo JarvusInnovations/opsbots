@@ -23,13 +23,24 @@ set -uo pipefail
 
 SKILL="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 TEMPLATES="$SKILL/templates"
+# The kit's commands are not on PATH: everything this script prints names them by their real
+# path, found from this skill's own location (a sibling skill in the same skills directory), with
+# the home directory shown as ~.
+kit_cmd() {
+  local p; p="$(dirname "$SKILL")/$1/scripts/$1"
+  case "$p" in "$HOME"/*) p="~${p#"$HOME"}" ;; esac
+  case "$p" in *" "*) p="\"$p\"" ;; esac
+  printf '%s' "$p"
+}
+SELF_CMD="$(kit_cmd opsbot-github)"
+CORE_CMD="$(kit_cmd opsbot-core)"
 LIB="$SKILL/scripts/github-lib.mjs"
 BASE=(heartbeat.d/20-github monitor.d/30-github-activity wake.d/50-github)
 OPTIONAL=(heartbeat.d/22-github-actions heartbeat.d/35-github-notifications)
 
 usage() {
-  cat <<'EOF'
-usage: opsbot-github <command> [flags]
+  cat <<EOF
+usage: $SELF_CMD <command> [flags]
 commands:
   merge <pr> [--repo owner/name] [--head <sha>] [--dry-run]
                                  merge one of the bot's own pull requests as a merge commit on the
@@ -172,14 +183,14 @@ so a wake from the watcher checks only 20-github: a fast cycle.)
 Scope keys under streams.github, at least one: repos (each read directly, and the watcher polls
 them), org (every repo of an owner, read through search), involves (true: anything the signed-in
 account is involved in), watch_state (a log-branch baseline name holding a watch list; then
-opsbot-github watch add|remove|list). Optional: ignore_actors, automated_prefixes (default the
+$SELF_CMD watch add|remove|list). Optional: ignore_actors, automated_prefixes (default the
 bot's mark), cap (50), poll_seconds (60), debounce_seconds (120), wake_grace_seconds (20),
 wake_records (repo paths the start pack's section greps for links). See the skill's SKILL.md.
 Issue and PR link tags are references.repos, the core's setting; this skill reads them there.
 
 gh must be signed in as the bot's own GitHub account (gh auth login). Then:
-  opsbot-core infra install     (the watcher's unit)
-  opsbot-github status
+  $CORE_CMD infra install     (the watcher's unit)
+  $SELF_CMD status
 EOF
   return 0
 }
@@ -292,7 +303,7 @@ cmd_status() {
   # settings
   local problems; problems=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" settings-check 2>&1)
   if [ -z "$problems" ]; then row ok settings "streams.github is sane"
-  else while IFS= read -r p; do row differs settings "$p" "edit streams.github in opsbot.json (opsbot-github install prints a block)"; done <<<"$problems"; fi
+  else while IFS= read -r p; do row differs settings "$p" "edit streams.github in opsbot.json ($SELF_CMD install prints a block)"; done <<<"$problems"; fi
 
   # scripts
   local p dst
@@ -300,17 +311,17 @@ cmd_status() {
     dst="$ROOT/opsbot.d/$p"
     if [ ! -e "$dst" ]; then
       case "$p" in
-        heartbeat.d/22-github-actions) [ -n "$(cfg streams.github.actions_repos)" ] && row missing "$p" "actions_repos is set but the input is not installed" "opsbot-github install --with actions" ;;
-        heartbeat.d/35-github-notifications) [ -n "$(cfg streams.github.notification_reasons)" ] && row missing "$p" "notification_reasons is set but the input is not installed" "opsbot-github install --with notifications" ;;
-        *) row missing "$p" "not installed" "opsbot-github install" ;;
+        heartbeat.d/22-github-actions) [ -n "$(cfg streams.github.actions_repos)" ] && row missing "$p" "actions_repos is set but the input is not installed" "$SELF_CMD install --with actions" ;;
+        heartbeat.d/35-github-notifications) [ -n "$(cfg streams.github.notification_reasons)" ] && row missing "$p" "notification_reasons is set but the input is not installed" "$SELF_CMD install --with notifications" ;;
+        *) row missing "$p" "not installed" "$SELF_CMD install" ;;
       esac
-    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "opsbot-github install --force   (after keeping any change you meant)"
+    elif ! cmp -s "$TEMPLATES/$p" "$dst"; then row differs "$p" "differs from the template" "$SELF_CMD install --force   (after keeping any change you meant)"
     elif [ ! -x "$dst" ]; then row differs "$p" "not executable" "chmod 755 opsbot.d/$p"
     else row ok "$p" "matches the template"; fi
   done
   dst="$ROOT/bin/merge-pr"
   if [ -e "$dst" ]; then
-    if ! node "$LIB" same-merge "$dst" 2>/dev/null; then row differs bin/merge-pr "differs from the template outside its scope" "opsbot-github install merge-pr … --force, in a PR a person merges"
+    if ! node "$LIB" same-merge "$dst" 2>/dev/null; then row differs bin/merge-pr "differs from the template outside its scope" "$SELF_CMD install merge-pr … --force, in a PR a person merges"
     elif [ ! -x "$dst" ]; then row differs bin/merge-pr "not executable" "chmod 755 bin/merge-pr, in a PR a person merges"
     else row ok bin/merge-pr "matches the template (deprecated: opsbot-github merge replaces it); scope: $(node "$LIB" scope-of "$dst" | sed -n 's/^REPOS=//p')"; fi
   fi
@@ -318,11 +329,11 @@ cmd_status() {
   # the watcher's unit
   local unit="opsbot-$name-monitor-30-github-activity.service"
   if [ -e "$ROOT/opsbot.d/monitor.d/30-github-activity" ]; then
-    if ! command -v systemctl >/dev/null; then row missing watcher "$unit: no systemctl on this host" "opsbot-core infra install (on a systemd host)"
+    if ! command -v systemctl >/dev/null; then row missing watcher "$unit: no systemctl on this host" "$CORE_CMD infra install (on a systemd host)"
     else
       local stt; stt=$(systemctl --user is-active "$unit" 2>/dev/null | head -1); stt=${stt:-unknown}
       if [ "$stt" = active ]; then row ok watcher "$unit active"
-      else row missing watcher "$unit $stt" "opsbot-core infra install; journalctl --user -u $unit"; fi
+      else row missing watcher "$unit $stt" "$CORE_CMD infra install; journalctl --user -u $unit"; fi
     fi
   fi
 
@@ -345,7 +356,7 @@ cmd_status() {
     local rc=$? n=0
     case "$wl" in "(nothing"*) n=0 ;; *) n=$(printf '%s\n' "$wl" | grep -c .) ;; esac
     if [ $rc = 0 ]; then row ok watch-list "$n entries"
-    else row missing watch-list "$(printf '%s' "$wl" | head -1)" "opsbot-core log state get $(cfg streams.github.watch_state)"; fi
+    else row missing watch-list "$(printf '%s' "$wl" | head -1)" "$CORE_CMD log state get $(cfg streams.github.watch_state)"; fi
   fi
 
   echo
