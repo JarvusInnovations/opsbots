@@ -870,8 +870,8 @@ describe("the Chat source: a first DM, a refused space, and reactions", () => {
     expect(h.reactions).toEqual([]);
     expect(c.readState().problems.reaction.detail).toContain("lacks chat.messages.reactions.create");
     const s = await c.run("bash", [CLI, "status", "--source", "chat"]);
-    expect(s.out).toMatch(/^differs +chat reactions +receipt 👀, ack off configured, but the token lacks chat\.messages\.reactions\.create: no reaction lands\n +fix: opsbot-google login --source chat --client <client\.json>$/m);
-    expect(s.out).toMatch(/^differs +chat problem +reaction since .*\n +fix: opsbot-google login --source chat/m);
+    expect(s.out).toMatch(/^differs +chat reactions +receipt 👀, ack off configured, but the token lacks chat\.messages\.reactions\.create: no reaction lands\n +fix: \S*opsbot-google\/scripts\/opsbot-google login --source chat --client <client\.json>$/m);
+    expect(s.out).toMatch(/^differs +chat problem +reaction since .*\n +fix: \S*opsbot-google\/scripts\/opsbot-google login --source chat/m);
   });
 
   test("react_to: the default \"all\", \"addressed\", a bad value refused; which lines react", async () => {
