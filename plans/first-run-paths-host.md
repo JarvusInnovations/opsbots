@@ -1,7 +1,7 @@
 ---
 status: done
 done: 2026-12-12
-pr: 197
+pr: 200
 depends: []
 specs:
   - specs/architecture.md
