@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [opsbot-slack, slack-tagged-threads, live-wake]
 specs:
   - specs/skills/opsbot-discord.md
   - specs/architecture.md
+pr: 192
 ---
 
 # opsbot-discord: the bot in Discord
