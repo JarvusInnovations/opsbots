@@ -116,6 +116,11 @@ describe("init", () => {
     expect(r.out).toMatch(/\S+\/opsbot-slack\/scripts\/opsbot-slack install/);
     const g = run(emptyRepo("other"), ["init", "--surface", "google-chat"]);
     expect(g.code).toBe(0);
+    const dRoot = emptyRepo("third");
+    expect(run(dRoot, ["init", "--surface", "discord"]).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dRoot, ".claude/settings.json"), "utf8")).permissions.allow).toContain(
+      "Bash(.agents/skills/opsbot-discord/scripts/opsbot-discord post:*)",
+    );
   });
 
   test("every next step names a command by its path, never a bare kit command", () => {
@@ -134,7 +139,7 @@ describe("init", () => {
   test("bad --name, bad --surface, an unusable directory name and no git checkout are refused (exit 2)", () => {
     const root = emptyRepo();
     expect(run(root, ["init", "--name", "Bad Name"]).code).toBe(2);
-    expect(run(root, ["init", "--surface", "discord"]).code).toBe(2);
+    expect(run(root, ["init", "--surface", "teams"]).code).toBe(2);
     const odd = emptyRepo("123");
     const r = run(odd, ["init"]);
     expect(r.code).toBe(2);

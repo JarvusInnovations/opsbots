@@ -12,14 +12,14 @@ import { cliInvocation, collapseHome, skillDir } from "../invocation.js";
 import { findRoot } from "../repo.js";
 import { SETTINGS_FILE } from "../settings.js";
 
-export const INIT_USAGE = "init [--name <bot>] [--surface slack|whatsapp|google-chat|none] [--dry-run]";
+export const INIT_USAGE = "init [--name <bot>] [--surface slack|whatsapp|google-chat|discord|none] [--dry-run]";
 
 const NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const DEFAULT_RULE_CARD = "protocols/rule-card.md";
 const DEFAULT_GATE_WORD = "GOAHEAD";
 const DEFAULT_MARK = "🤖";
 
-export const SURFACES = ["slack", "whatsapp", "google-chat", "none"] as const;
+export const SURFACES = ["slack", "whatsapp", "google-chat", "discord", "none"] as const;
 export type Surface = (typeof SURFACES)[number];
 
 /** The skill each surface is set up with, the guarded post command it allows, and its guide. */
@@ -27,6 +27,7 @@ const SURFACE: Record<Exclude<Surface, "none">, { skill: string; post: string | 
   slack: { skill: "opsbot-slack", post: "post", guide: "docs/surfaces/slack.md" },
   whatsapp: { skill: "opsbot-whatsapp", post: "post", guide: "docs/surfaces/whatsapp.md" },
   "google-chat": { skill: "opsbot-google", post: null, guide: "docs/surfaces/google-chat.md" },
+  discord: { skill: "opsbot-discord", post: "post", guide: "docs/surfaces/discord.md" },
 };
 const GUIDES = "https://github.com/JarvusInnovations/opsbots/blob/main/";
 
@@ -181,7 +182,7 @@ export function initCommand(args: string[]): Record<string, unknown> {
     }
     next.push(`Set up ${surface} by its guide, ${GUIDES}${s.guide}; its install step is ${skillCmd} install`);
   } else {
-    next.push(`Choose a control surface: ${GUIDES}docs/surfaces/ (or rerun with --surface slack|whatsapp|google-chat)`);
+    next.push(`Choose a control surface: ${GUIDES}docs/surfaces/ (or rerun with --surface slack|whatsapp|google-chat|discord)`);
   }
   next.push(`Start the session in herdr: ${collapseHome(join(root, "bin", "start"))}`);
 
