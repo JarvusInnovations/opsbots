@@ -21,6 +21,8 @@ $core hook status                                      # the session's hooks
 | What you see | Why | Fix |
 | --- | --- | --- |
 | `cycle begin` exits 20: `no heartbeat scripts are installed, so no stream can be read` | The bot has no input yet | Install a channel (`opsbot-slack install`) or add a script to `opsbot.d/heartbeat.d/` |
+| `infra status` prints `escalate: no script in opsbot.d/escalate.d/` | No channel that can reach you is installed (GitHub and Google have no escalation script), so the watchdog cannot tell anyone the loop stopped | Install Slack or WhatsApp (each adds one), or add your own executable to `opsbot.d/escalate.d/`: it gets the message on stdin |
+| `infra status` shows a unit as `path-differs` | The unit was written with another `PATH`: by an older kit, which copied the shell's, or before the bot user's login files changed | `$core infra install` |
 | `cycle begin` exits 30: `wait · <who> · next <s>` | Another cycle, a rebase or merge, or `index.lock` holds the checkout | Wait. If it persists: `$core lock status`; finish or abort the git operation; `$core lock release --abandon` once the holder is gone |
 | `cycle begin` exits 2, naming `log migrate` | A bot from before v0.17.0 still keeps its log in files | `$core log migrate --dry-run`, then follow the core's SKILL.md, *Moving a bot to the log branch*. A bot more than one release behind updates to the release it names first |
 | No cycle for an hour; the watchdog DMs you | The session ended, waits on a prompt, hit a usage limit, or herdr restarted | In its herdr pane: `$core start --continue`. `$core nudge --dry-run` says why the nudge did not wake it |

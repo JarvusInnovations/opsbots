@@ -63,7 +63,7 @@ Commit `opsbot.json`.
 ## 4. Start the watcher
 
 ```bash
-opsbot-core infra install
+.agents/skills/opsbot-core/scripts/opsbot-core infra install
 .agents/skills/opsbot-github/scripts/opsbot-github status
 ```
 
@@ -78,9 +78,9 @@ says `1 by people woke the loop`, and the bot's next cycle shows the comment.
 Set `"watch_state": "github-watch"` in `streams.github`. Then the bot, or you, can run:
 
 ```bash
-opsbot-github watch add example-org/other-repo#42 "the fix we are waiting on"
-opsbot-github watch list
-opsbot-github watch remove example-org/other-repo#42
+.agents/skills/opsbot-github/scripts/opsbot-github watch add example-org/other-repo#42 "the fix we are waiting on"
+.agents/skills/opsbot-github/scripts/opsbot-github watch list
+.agents/skills/opsbot-github/scripts/opsbot-github watch remove example-org/other-repo#42
 ```
 
 The list lives on the bot's log branch, so changing it needs no pull request.
