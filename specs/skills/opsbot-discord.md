@@ -366,6 +366,7 @@ output says which ids went out) · 2 bad usage, a bad setting, or a channel outs
 - Mentions are allowed by the draft's own ids, never by `parse` for users or roles. Why: the
   text a model writes must not be able to ping a server.
 - No override flag on any refusal.
+- Every command the skill prints (`install`'s next steps, a `status` fix, a usage line, a reader's or listener's hint) and every command in its README names the kit's commands by their real path, computed from the bundle's own location, never the bare name ([architecture](../architecture.md#the-composition)).
 
 ## Principles
 
