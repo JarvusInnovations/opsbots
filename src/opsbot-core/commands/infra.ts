@@ -247,7 +247,7 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     }
     // the watchdog and the sleep timer reach the operator only through escalate.d/
     if (discover(root, "escalate").scripts.length === 0) {
-      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp), or add your own";
+      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
     }
     if (settings.sleep) {
       const st = readSleep(root);
