@@ -66,8 +66,7 @@ Out:
 4. `SKILL.md` prose and the generated help; rebuilt bundle and `SKILL.md` as their own commit.
 5. Docs: `capabilities.md`, `getting-started.md`, `governance.md`.
 6. Tests: `init` writes and names the new section; the templates have the parts the spec
-   lists; the routine template names a skill and holds no step list; the pack sections stay
-   within their size.
+   lists; the routine template names a skill and holds no step list.
 
 ## Validation
 
@@ -78,7 +77,9 @@ Out:
       load its reference, a *Gates* section and a *Not defined* section; the spec template links
       to the skill and has no steps section.
 - [ ] The routine template validates, is not due on arrival, names a skill and lists no steps.
-- [ ] The kit's pack sections together stay under the size they had plus the new bullet.
+- [ ] The kit's pack sections grow by the new bullet and a few words only; the byte counts
+      before and after are in the PR. (No ceiling test: the spec sets no budget for kit
+      sections, and a number in a test that the spec does not hold would be drift.)
 - [ ] `bun run check`, `bun run type-check`, `bun test` pass.
 
 ## Risks / unknowns
