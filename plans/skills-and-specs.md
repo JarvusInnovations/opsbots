@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-15
+pr: 207
 depends: []
 specs:
   - specs/architecture.md
@@ -70,20 +72,36 @@ Out:
 
 ## Validation
 
-- [ ] `24-changing-yourself.md` matches the spec's quoted block (existing verbatim test).
-- [ ] `init` writes `## Skills and specs` into a new `CLAUDE.md`; an existing one without it is
+- [x] `24-changing-yourself.md` matches the spec's quoted block (existing verbatim test).
+- [x] `init` writes `## Skills and specs` into a new `CLAUDE.md`; an existing one without it is
       named with the template's path.
-- [ ] The skill template has frontmatter with `name` and `description`, a step that says when to
+- [x] The skill template has frontmatter with `name` and `description`, a step that says when to
       load its reference, a *Gates* section and a *Not defined* section; the spec template links
       to the skill and has no steps section.
-- [ ] The routine template validates, is not due on arrival, names a skill and lists no steps.
-- [ ] The kit's pack sections grow by the new bullet and a few words only; the byte counts
+- [x] The routine template validates, is not due on arrival, names a skill and lists no steps.
+- [x] The kit's pack sections grow by the new bullet and a few words only; the byte counts
       before and after are in the PR. (No ceiling test: the spec sets no budget for kit
       sections, and a number in a test that the spec does not hold would be drift.)
-- [ ] `bun run check`, `bun run type-check`, `bun test` pass.
+- [x] `bun run check`, `bun run type-check`, `bun test` pass.
 
 ## Risks / unknowns
 
 - **Pack size.** Every kit section is whole and outside the wake budget, so each byte rides
   every start. The bullet extends an existing section rather than adding one, and the routines
   and memory sections change by a few words.
+
+## Notes
+
+- 2026-12-15: the kit sections went from 31 488 to 32 313 bytes (+825, almost all the new
+  bullet).
+- The rebuilt host, discord and github merge bundles changed only in their version stamp and
+  were left out, as in earlier build commits.
+- The kit's own specs were audited against its skills; the findings and cleanup order are in
+  the PR body, not fixed here.
+
+## Follow-ups
+
+- Clean the kit's own `specs/skills/*.md` in the order the PR gives: first the stale wake
+  lines, then the two core examples that contradict code, then the github and host
+  duplicates. Last, the SKILL restatements of contract.
+- A `mothership` spec.
