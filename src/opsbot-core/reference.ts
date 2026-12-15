@@ -133,7 +133,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
         summary:
           "The routines due now (definitions in `routines.dir` at HEAD, plus the built-in `memory-review` while memory is on): id, title, schedule, since when, last run. `--all` lists every routine with its state, last run, next due time and source. Exit 1 when a definition or run record is invalid (named).",
       },
-      { usage: "routines view <id>", summary: "One routine: schedule, source (a file at HEAD, or built in), state, last run, and its instructions, the definition's body." },
+      { usage: "routines view <id>", summary: "One routine: schedule, source (a file at HEAD, or built in), state, last run, and its instructions (the definition's body, which names the skill to load)." },
       { usage: "routines history <id>", summary: "The routine's runs in order with outcome, days since the one before and any missed stretch or slots; then the time since the last and whether it is due." },
       {
         usage: "routines done <id> --notes TEXT [--outcome done|partial|skipped|blocked] [--checked ITEM]... [--handed-to WHO] [--at ISO]",

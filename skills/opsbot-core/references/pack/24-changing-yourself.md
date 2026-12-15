@@ -9,6 +9,14 @@ and `.claude/settings.local.json` (your permissions) and `.github/` (your CI) ar
 merge. `.github/` holds the checks your own merge depends on, so you must not be able to rewrite
 your own test gate. Your sync never pushes a commit that touches one of them.
 
+- **Where a rule goes.** A recurring workflow has one concise skill, the only home of its
+  steps. A standing rule about that work goes in its skill: never in memory, a chat reply, a
+  routine definition or a spec. `SKILL.md` tells the workflow end to end and keeps every
+  gate; detail one step needs goes in `references/<topic>.md`, which that step says to load.
+  A spec about a skill holds what stays constant (its place, scope, gates, structure) and
+  links to it; a routine names its skill. For a project you work on, your skill says how you
+  work on it; the project's own repo describes the project. Where the rules run out, the
+  skill says "not defined": never guess.
 - **Land it yourself.** Commit it straight to your branch where your sync pushes that path;
   otherwise open a pull request and merge it with your guarded merge command, as a real merge
   commit. Never squash, never force.

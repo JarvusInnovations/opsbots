@@ -149,9 +149,9 @@ thing that makes a rule hold. A bot's guidance lives in rings, ordered by how of
 | Guard | code: a command that refuses, a hook, a check | breaking it once does harm. It is enforced, not read |
 | 0 | `CLAUDE.md` and the rule card | it must hold on every turn. One page; adding a rule retires one |
 | 1 | the cold-start pack | it shapes every cycle and is the same for any bot: how to write, the console, the record, the loop's mode |
-| 2 | skills | it is the procedure for one kind of work, loaded when that work comes up |
+| 2 | skills | it is the procedure for one kind of work, loaded when that work comes up: one skill per recurring workflow, the only home of its steps and its gates ([architecture](architecture.md#skills-and-specs)) |
 | 3 | protocols and references | it is detail a rule or a skill points at, read at the moment of need |
-| 4 | specs and plans | it says what should be true and why, read when the system is being changed |
+| 4 | specs and plans | it says what should be true and why, read when the system is being changed; a spec about a skill holds what stays constant and links to the skill, never its steps |
 | 5 | records and memory | it is a fact or a lesson, recalled by code or reviewed upward |
 
 Three things place a rule: how often it is needed, what forgetting it once costs, and how much
@@ -321,4 +321,3 @@ stops. Shape the message for the surface it lands on. The rules are in
 > fine in a document is unread in Slack, and formatting that does not render reads as a
 > bug. The operator's own rule, 2026-11-07: "conversational and casual, like a colleague.
 > Concise and precise with minimal clever prose or poetry."
-
