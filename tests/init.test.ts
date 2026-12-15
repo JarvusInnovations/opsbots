@@ -43,7 +43,12 @@ describe("init", () => {
     expect(s.runtime).toEqual({ adapter: "herdr", agent: "my-bot" });
     expect(s.rule_card).toBe("protocols/rule-card.md");
     expect(readFileSync(join(root, "protocols/rule-card.md"), "utf8")).toContain("# my-bot: rule card");
-    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toMatch(/^## Routine operations$/m);
+    const claude = readFileSync(join(root, "CLAUDE.md"), "utf8");
+    expect(claude).toMatch(/^## Routine operations$/m);
+    expect(claude).toMatch(/^## Skills and specs$/m);
+    expect(claude.indexOf("## Skills and specs")).toBeGreaterThan(claude.indexOf("## Routine operations"));
+    expect(claude).toContain("templates/skill/");
+    expect(claude).toContain("templates/specs/skill.md");
     const cs = JSON.parse(readFileSync(join(root, ".claude/settings.json"), "utf8"));
     expect(cs.autoCompactEnabled).toBe(true);
     expect(cs.permissions.allow).toEqual(["Bash(.agents/skills/opsbot-core/scripts/opsbot-core:*)"]);
@@ -96,6 +101,18 @@ describe("init", () => {
     expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe("# Notes\n");
     expect(r.out).toContain('without a \\"Routine operations\\" section; paste it from');
     expect(r.out).toContain("templates/claude/routine-operations.md");
+    expect(r.out).toContain('without a \\"Skills and specs\\" section; paste it from');
+    expect(r.out).toContain("templates/claude/skills-and-specs.md");
+  });
+
+  test("a CLAUDE.md with Routine operations but no Skills and specs section is named for that one only", () => {
+    const root = emptyRepo();
+    writeFileSync(join(root, "CLAUDE.md"), "# Bot\n\n## Routine operations\n\nTK\n");
+    const r = run(root, ["init"]);
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe("# Bot\n\n## Routine operations\n\nTK\n");
+    expect(r.out).toContain("templates/claude/skills-and-specs.md");
+    expect(r.out).not.toContain("templates/claude/routine-operations.md");
   });
 
   test("a rule card path outside the repo is never written", () => {

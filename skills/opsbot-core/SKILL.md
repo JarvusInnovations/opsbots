@@ -481,8 +481,9 @@ Recurring work the bot owes on a schedule. **Definitions are the bot's program; 
 record.** They live apart.
 
 - A definition is `routines/<id>.md`: TOML frontmatter between `+++` lines holds the
-  schedule, the body holds the instructions (what to check, what done looks like, who gets
-  what). Keys: `id` (the file's name), `title`, then one schedule, either an interval
+  schedule; the body names the skill that holds the procedure and says only when it runs
+  and who gets the result (the steps are the skill's, never the body's: see *Skills and
+  specs* below). Keys: `id` (the file's name), `title`, then one schedule, either an interval
   (`cadence = "daily"`, `"weekly"`, `"monthly"`, `"quarterly"`, `"yearly"`, or
   `every = "10d"`) or a preferred time (`at = "08:30"` with `days = [1, 2, 3, 4, 5]`, ISO
   weekdays, in `timezone`); optional `since` (a date or time counting starts from; without it,
@@ -498,19 +499,36 @@ record.** They live apart.
   once, not every cycle. `cycle end` lists due routines in a `routines` field, the pack
   names them, `check --peek` sees them, and the sleep decision wakes the bot for the next
   slot. A bot with no definitions reads exactly as before.
-- Do the work as the body says (`routines view <id>`), then record it:
+- Read the definition (`routines view <id>`), load the skill it names and follow it, then
+  record the run:
   `routines done <id> --notes "…" [--outcome partial|skipped|blocked] [--checked ITEM]...
   [--handed-to WHO]`. The run is a record of the log branch's `routines` sheet and rides the
   next log commit. `routines history <id>` shows the runs and the missed stretches.
 - **Definitions are working material.** The bot changes one when the operator asks, lands it
-  itself and says what changed (the pack's *Changing yourself* section); a run never edits its
-  own definition. The core reads definitions at `HEAD` and never writes to `routines/`.
+  itself and says what changed (the pack's *Changing yourself* section); a change to how the
+  work is done goes in the skill, not the definition; a run never edits its own definition. The core reads definitions at `HEAD` and never writes to `routines/`.
 - The definitions are gitsheets markdown records. `templates/gitsheets/routines.toml` is an
   optional sheet config to install under `.gitsheets/` for querying them with gitsheets; the
   runs are read with `opsbot-core log read routines`.
 - **Built in:** `memory-review` (every `memory.review_days`, instructions
   `references/memory-review.md`) exists while memory is on. A `routines/memory-review.md`
   overrides it.
+
+## Skills and specs
+
+A bot's own skills and specs divide its work by the kit's rules
+([architecture](../../specs/architecture.md#skills-and-specs)); the pack's *Changing yourself*
+section carries their short form. When a request changes how the bot works:
+
+1. Find the workflow it is about. If it is recurring and has no skill, write one: copy
+   `templates/skill/` to `.claude/skills/<name>/`.
+2. Put the rule in that skill's `SKILL.md` when it is a step or a gate (a gate never moves to
+   a reference); put detail only one step needs in `references/<topic>.md` and name it at that
+   step. Never in memory, a chat reply, a routine definition or a spec.
+3. When the skill's place, scope, gates or structure changed, update its spec
+   (`specs/skills/<name>.md`, from `templates/specs/skill.md`). The spec never gets steps.
+4. A routine for the workflow names the skill and holds no steps.
+5. Where the rules do not decide a case, the skill says "not defined".
 
 <!-- BEGIN GENERATED: command-reference -->
 
