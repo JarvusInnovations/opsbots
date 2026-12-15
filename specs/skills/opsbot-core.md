@@ -15,10 +15,13 @@ the protocol. Everything else (sheets, guards, channels, delivery) is another sk
   templates/rule-card.md   the rule-card stub `init` writes (TK where the operator fills in)
   templates/bin/start      the two-line `bin/start` shim `init` writes
   templates/claude/routine-operations.md  the "Routine operations" section of a bot's CLAUDE.md
+  templates/claude/skills-and-specs.md    the "Skills and specs" section of a bot's CLAUDE.md
   templates/claude/settings.json          the starter `.claude/settings.json`: allow rules and
                                           `autoCompactEnabled` (see specs/permissions.md)
   templates/*.service|timer  systemd user units for watchdog, nudge, monitors and the sleep timer
   templates/routines/*.md    an example routine definition to copy into `routines/`
+  templates/skill/           a skill to copy into `.claude/skills/<name>/`: SKILL.md and one reference
+  templates/specs/skill.md   the matching spec to copy to `specs/skills/<name>.md`
   templates/gitsheets/*.toml optional sheet configs for the `routines` definitions (see *Routines*)
   lib/opsbot-log.cjs       the log client library for the bot's own scripts (node ≥ 20, CommonJS,
                            importable from an ES module too; also a command for shell scripts)
@@ -47,7 +50,7 @@ The bot's own files the skill reads and writes:
 | `.git/opsbot-worktrees-looked` | the local date `cycle end` last looked for stale worktrees and stray processes; never committed |
 | `.git/opsbot-worktree-leases.json` | the worktrees this bot leased through `worktree get` or Claude Code's worktree hook: path, lease id, holder, label, repository, branch, when; a row is dropped when `worktree return` succeeds; read by `worktrees` to know which other repositories to look in; never committed |
 | `.git/opsbot-memory-review.json` | the snapshot `memory review --begin` takes (each memory file's name and content hash) for `--done` to diff against; removed by `--done`; never committed |
-| `routines/` (`routines.dir`) | the bot's routine definitions, one markdown file per routine: the schedule in TOML frontmatter, the instructions in the body; committed, the bot's working material (*Changing yourself*), read at `HEAD`; the core never writes here; see *Routines* below |
+| `routines/` (`routines.dir`) | the bot's routine definitions, one markdown file per routine: the schedule in TOML frontmatter, the body naming the skill the routine runs; committed, the bot's working material (*Changing yourself*), read at `HEAD`; the core never writes here; see *Routines* below |
 
 ## Settings (`opsbot.json`)
 
@@ -196,7 +199,7 @@ exists is listed under `skipped` with why, and is left as it is.
 | `opsbot.json` | `name`, `display_name` (the name), `mark` 🤖, `timezone` (the host's IANA zone, else `UTC`), `rule_card: "protocols/rule-card.md"`, `gate_word: "GOAHEAD"`, `loop: {mode: "dispatcher", schedule: "monitor"}` (a new bot starts as a dispatcher), `runtime: {adapter: "herdr", agent: <name>}`, `repo_sync: "sync"`. Nothing else: every other key has a working default |
 | the rule card | `templates/rule-card.md` at the path `opsbot.json`'s `rule_card` names (the existing file's, when `opsbot.json` was already there; nothing when it names none) |
 | `bin/start` | `templates/bin/start`, mode 755 |
-| `CLAUDE.md` | `templates/claude/routine-operations.md` under a `# <display name>` heading. An existing `CLAUDE.md` is never edited: when it has no "Routine operations" heading, the skip says so and names the template to paste |
+| `CLAUDE.md` | `templates/claude/routine-operations.md` then `templates/claude/skills-and-specs.md` under a `# <display name>` heading. An existing `CLAUDE.md` is never edited: for each of the two headings ("Routine operations", "Skills and specs") it lacks, the skip says so and names the template to paste |
 | `.claude/settings.json` | `templates/claude/settings.json`: `autoCompactEnabled: true` and `permissions.allow` with the core's command, plus, with `--surface slack`, `whatsapp` or `discord`, that skill's guarded `post` command; repo-relative, as the loop prompt names them. Google Chat adds none: it has no guarded post command. Each `bin/` script the bot gets later earns its own rule, in a change a person merges |
 
 No sheet config: the core needs none (the log branch holds the loop's own records), and a
@@ -217,6 +220,24 @@ and its guide; with none, the guides to choose from.
 
 The manual path (copy `templates/opsbot.json`, write the card, the shim and the two `.claude`
 files by hand) stays documented; `init` writes nothing a person could not.
+
+**A bot's own skills and specs.** `init` writes no skill: a bot's skills come from its work.
+The `CLAUDE.md` it writes carries *Skills and specs*: two or three lines naming the rules
+([architecture](../architecture.md#skills-and-specs)) and the two templates. The templates are
+short and are copied by hand:
+
+- `templates/skill/SKILL.md`: frontmatter (`name`, a `description` that says when to load
+  it); what the workflow is for and what it leaves out; the workflow as numbered steps or a
+  decision tree, each step that needs detail saying "load `references/<topic>.md`" at that
+  point; a *Gates* section holding every rule that decides whether or when something may be
+  done; and a *Not defined* section naming the cases the skill does not decide.
+  `templates/skill/references/criteria.md` is one reference, loaded by the step that names it.
+- `templates/specs/skill.md`: what stays constant about the skill: its place in the system,
+  scope in and out, constraints and gates, what it must cover, how it is written and
+  structured, how it is used and updated; a link to the skill, and no steps.
+
+Every `TK` in them is the bot's to fill; `{{…}}` placeholders are not used, since `init` does
+not write them.
 
 Every command prints TOON on stdout, errors on stdout with a `help` line, nothing on
 stdout that is not data. Two outputs are text by nature and print as text: `cold-start`
@@ -1230,8 +1251,8 @@ lost when a bot moves hosts. Bots keep the habit, but the folder lives in the bo
   `git status --porcelain -z --untracked-files=all --no-renames -- <dir>`, so a deletion is
   committed as a deletion and an ignored file is never taken.
 - **Reviewed on a routine.** Memory is a staging area, not the record. Every `review_days`
-  (7) the bot reviews it: each file is folded into the record or a governed document,
-  updated, kept, or pruned. The review is the kit's first built-in routine, `memory-review`
+  (7) the bot reviews it: each file is folded into the record or a governed document (a rule
+  about a workflow into that workflow's skill), updated, kept, or pruned. The review is the kit's first built-in routine, `memory-review`
   (see *Routines*). The protocol ships as a kit pack section
   (`references/pack/50-memory.md`) and as `references/memory-review.md`, which the worksheet
   points to and which is the routine's instructions.
@@ -1271,6 +1292,10 @@ to rewrite its own test gate. What a change makes the bot
 touches one ([The checkout and its remote](#the-checkout-and-its-remote)), and
 [permissions](../permissions.md) says why they are the ones.
 
+Deciding where a change goes is part of making it: the rules are *Skills and specs*
+([architecture](../architecture.md#skills-and-specs)), and their short form is the section's
+first bullet, so every bot reads them at every start.
+
 A kit section rides every cold-start pack, sorted right after the worktrees section.
 
 **`references/pack/24-changing-yourself.md`**, verbatim:
@@ -1285,6 +1310,14 @@ A kit section rides every cold-start pack, sorted right after the worktrees sect
 > merge. `.github/` holds the checks your own merge depends on, so you must not be able to rewrite
 > your own test gate. Your sync never pushes a commit that touches one of them.
 >
+> - **Where a rule goes.** A recurring workflow has one concise skill, the only home of its
+>   steps. A standing rule about that work goes in its skill: never in memory, a chat reply, a
+>   routine definition or a spec. `SKILL.md` tells the workflow end to end and keeps every
+>   gate; detail one step needs goes in `references/<topic>.md`, which that step says to load.
+>   A spec about a skill holds what stays constant (its place, scope, gates, structure) and
+>   links to it; a routine names its skill. For a project you work on, your skill says how you
+>   work on it; the project's own repo describes the project. Where the rules run out, the
+>   skill says "not defined": never guess.
 > - **Land it yourself.** Commit it straight to your branch where your sync pushes that path;
 >   otherwise open a pull request and merge it with your guarded merge command, as a real merge
 >   commit. Never squash, never force.
@@ -1312,10 +1345,14 @@ monthly access review. Definitions are the bot's program; runs are its record. T
 apart.
 
 - **Definitions.** `routines.dir` (`routines/`) holds one markdown file per routine, named
-  `<id>.md`. The frontmatter is TOML between `+++` lines and holds the schedule; the body is
-  the instructions for carrying the routine out: what to check, what done looks like, who
-  gets what. A routine reads as one reviewable unit, and its instructions survive a
-  compaction because they are a file, not a memory. `README.md` and dotfiles in the
+  `<id>.md`. The frontmatter is TOML between `+++` lines and holds the schedule; the body
+  names the skill that governs the workflow and says to load it, and holds only what this
+  schedule adds: which occurrence a run covers, who gets the result. The procedure is the
+  skill's and is never copied into the body ([architecture](../architecture.md#skills-and-specs)):
+  a routine says when, its skill says how, and both survive a compaction because they are
+  files, not a memory. A routine whose workflow has no skill yet gets one first. The built-in
+  `memory-review`'s skill is this one, its procedure `references/memory-review.md`.
+  `README.md` and dotfiles in the
   directory are ignored, as is any file not ending `.md`.
 
   | Key | Meaning |
@@ -1378,8 +1415,10 @@ apart.
   edits its own definition. What a changed routine would make the bot do is gated by the rule
   card, as any action is; being a routine needs no gate word and no person's merge. The core
   reads definitions as committed at `HEAD`, so an uncommitted edit changes nothing, and no
-  core command writes to `routines/`. A new routine starts as a copy of
-  `templates/routines/weekly-backup-check.md`, checked with `routines validate`. The template
+  core command writes to `routines/`. A change to how the work is done goes in the skill the
+  definition names, not in the definition. A new routine starts as a copy of
+  `templates/routines/weekly-backup-check.md`, which names a skill and holds no steps, checked
+  with `routines validate`. The template
   sets no `since`, so the copy counts from the commit that adds it: a template carrying a fixed
   past date would be due the moment it was copied, every time.
 - **Built-in routines.** The core provides routines that exist without a file. The first is

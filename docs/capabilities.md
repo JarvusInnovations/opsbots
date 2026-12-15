@@ -114,7 +114,7 @@ purpose.
 ### Routines (`opsbot-core`)
 
 - **What it gives you:** recurring work on a schedule. A definition is `routines/<id>.md`: the
-  schedule in TOML frontmatter, the instructions in the body. When one is due, it is one item in
+  schedule in TOML frontmatter, and a body naming the skill that holds the procedure. When one is due, it is one item in
   the check and a line in its cold-start pack. The bot records each run with
   `opsbot-core routines done`, with what it found and whether it finished. A routine is
   satisfied only by a run.
@@ -122,11 +122,39 @@ purpose.
   it changes a routine, lands the change itself and says what changed. A run never edits its own
   definition. (Through v0.27.0 the bot proposed a change and a person made it.)
 - **Add it when:** the bot owes something every day, week or month.
-- **Steps:** copy `.agents/skills/opsbot-core/templates/routines/weekly-backup-check.md` to
-  `routines/`, edit it, run `opsbot-core routines validate`, commit. It sets no `since`, so it is
+- **Steps:** write the workflow's skill first if it has none (below). Copy
+  `.agents/skills/opsbot-core/templates/routines/weekly-backup-check.md` to `routines/`, set the
+  schedule and the skill it names, run `opsbot-core routines validate`, commit. It sets no `since`, so it is
   first due one interval after the commit that adds it; set `since` an interval back to have it
   due at once.
 - **Check:** `opsbot-core routines due --all`. The built-in `memory-review` is listed too.
+
+### Skills and specs (`opsbot-core`)
+
+- **What it gives you:** one place for each workflow's procedure. The rules
+  ([architecture](../specs/architecture.md#skills-and-specs)):
+  1. A recurring workflow has one concise skill, the only source of truth for its steps. A
+     standing rule about it goes in that skill: not in memory, a chat reply, a routine or a
+     spec.
+  2. A spec about a skill holds what stays constant (its place, scope, gates, what it must
+     cover, how it is written and updated), links to the skill and never repeats its steps.
+  3. `SKILL.md` tells the workflow end to end. Detail one step needs goes in
+     `references/<topic>.md`, and the step says when to load it.
+  4. Gates stay in `SKILL.md`. A core workflow with real nuance may be long.
+  5. For a project the bot works on, the bot's skill says how the bot works on it; the
+     project's own repo describes the project.
+  6. Where the rules run out, the skill says "not defined".
+- **Who changes them:** the bot, when its operator asks, as for routines. Every bot reads the
+  short form in its cold-start pack (*Changing yourself*), and the `CLAUDE.md` that `init` writes
+  names it.
+- **Add it when:** a piece of work recurs, or an operator states a standing rule about one.
+- **Steps:** copy `.agents/skills/opsbot-core/templates/skill/` to `.claude/skills/<name>/`
+  (`SKILL.md` with frontmatter, the workflow as steps or a decision tree that loads
+  `references/criteria.md` where it applies, *Gates*, *Not defined*). Copy
+  `templates/specs/skill.md` to `specs/skills/<name>.md` and fill in what stays constant. Fill
+  every `TK`, delete the template comments, commit.
+- **Check:** load the skill alone and follow it: every step should be doable from `SKILL.md`
+  and the references it names at that step; the spec should have no steps.
 
 ### Memory and records (`opsbot-core`)
 

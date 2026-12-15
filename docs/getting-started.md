@@ -281,8 +281,9 @@ Everything `init` writes, you can write yourself; the files are the same:
 - The rule card: copy `templates/rule-card.md` to the path `rule_card` names. `settings
   validate` refuses a `rule_card` that is not committed.
 - `bin/start`: copy `templates/bin/start` and make it executable.
-- `CLAUDE.md`: paste `templates/claude/routine-operations.md` into it. In a repo that already has
-  a `CLAUDE.md`, this is the step `init` leaves to you.
+- `CLAUDE.md`: paste `templates/claude/routine-operations.md` and then
+  `templates/claude/skills-and-specs.md` into it. In a repo that already has a `CLAUDE.md`, this
+  is the step `init` leaves to you.
 - `.claude/settings.json`: copy `templates/claude/settings.json` and add a rule per command the
   bot runs every cycle.
 
@@ -529,10 +530,14 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
 
   Commit, then `$core settings validate --head` and `$core record status`. A recall on a sheet
   that is not committed yet is refused: commit the sheet first.
+- **Skills.** Each recurring workflow the bot runs gets one skill, the only home of its steps
+  and gates. Copy `.agents/skills/opsbot-core/templates/skill/` to `.claude/skills/<name>/`
+  and, for what stays constant about it, `templates/specs/skill.md` to
+  `specs/skills/<name>.md`. See [capabilities](capabilities.md#skills-and-specs-opsbot-core).
 - **Routines.** Copy `templates/routines/weekly-backup-check.md` to `routines/`. It is an
   example with no `since`, so it counts from the commit that adds it: first due one interval
-  after that commit, not the moment you copy it. Change the schedule and the instructions, then
-  `$core routines validate`.
+  after that commit, not the moment you copy it. Change the schedule and name the skill it
+  runs (the steps live in the skill, not the routine), then `$core routines validate`.
 - **Permissions.** `init` wrote `.claude/settings.json` with allow rules for the core and the
   Slack post command, each by its own path, so they need no approval:
 

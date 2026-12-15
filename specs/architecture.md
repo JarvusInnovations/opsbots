@@ -43,6 +43,55 @@ where it runs. Every other command keeps the real path.
 A mothership is a repo with the `mothership` skill: the fleet sheets and, later, the
 mechanic. Many motherships; each tracks its own fleet.
 
+## Skills and specs
+
+A bot's repo has two kinds of writing about its work: skills, which say how a piece of work
+is done, and specs, which say what must stay true of it. The operators settled how they
+divide the work, for every bot on the kit:
+
+1. **One workflow, one skill.** A recurring workflow is governed by one concise skill. The
+   skill is the only source of truth for its procedure (the SOP). A standing rule about a
+   workflow goes in that skill: not in a memory note, a chat reply, a routine definition or a
+   spec.
+2. **A spec about a skill holds what stays constant** while the skill changes day to day: its
+   place in the system, its scope (what is in, what is out), its constraints and gates, what
+   it must cover, how it is written and structured, and how it is used and updated. It links
+   to the skill and never repeats its steps.
+3. **`SKILL.md` tells the workflow end to end,** so an agent understands it by loading that
+   file alone. Detail needed only while a step runs (criteria, formats, checklists) lives in
+   `references/<topic>.md`. The workflow's steps or decision tree say explicitly when to load
+   each reference, at the point where it applies, never only in a closing list of links.
+4. **Gates stay in `SKILL.md`.** A rule that decides whether or when something may be done
+   stays in `SKILL.md`, never in a reference. A core workflow with real nuance may be long.
+5. **A project the bot works on has two homes.** The bot's own skill says how the bot works
+   on that project; the project repo's own specs and skills describe the project itself.
+   Neither copies the other.
+6. **Where the rules run out, the skill says "not defined"** rather than guessing.
+
+| What | Where, in a bot's repo |
+| --- | --- |
+| a workflow's procedure and its gates | `.claude/skills/<name>/SKILL.md` |
+| detail one step needs | `.claude/skills/<name>/references/<topic>.md`, loaded at that step |
+| what stays constant about a skill | `specs/skills/<name>.md`, linking to the skill |
+| when a recurring workflow runs | `routines/<id>.md`: the schedule, and the skill it runs |
+| a rule that holds on every turn, whatever the work | the rule card |
+
+A spec that is also a contract for code (a command's flags and exit codes, a file's format,
+a refusal a guard enforces, text a test reads verbatim) holds that contract in full: the code
+and its tests are built to it, and that is not repeating a skill's steps. What a person or the
+bot does with the command (when to run it, what to decide from its output) is procedure, and
+belongs in the skill.
+
+`opsbot-core` ships a skill template and a matching spec template, and the `CLAUDE.md` that
+`init` writes names these rules ([opsbot-core](skills/opsbot-core.md#scaffolding-a-bot-init)).
+The pack carries their short form to every bot at every start (*Changing yourself*,
+[opsbot-core](skills/opsbot-core.md#changing-yourself)).
+
+> Why: a procedure written in two places is two procedures within a week. Steps kept in a
+> skill, a routine body, a spec and a memory note at once are each edited when they happen to
+> be in front of the session, and the bot follows whichever it read last. One home for the
+> steps, and a spec that holds only what does not change, leave nothing to reconcile.
+
 ## The loop
 
 One long-lived agent session in the bot's repo, running a self-paced cycle. A **cycle**
@@ -160,7 +209,8 @@ committed with its cycles; a routine review folds each note into the record, upd
 keeps it or prunes it ([opsbot-core](skills/opsbot-core.md#auto-memory)).
 
 Recurring work is a routine: a definition in the bot's `routines/` (the schedule as
-frontmatter, the instructions as the body; the bot's working material, changed on the operator's request) and one run record per
+frontmatter, and a body that names the skill holding the procedure, as *Skills and specs*
+says; the bot's working material, changed on the operator's request) and one run record per
 execution in its record. Due is computed from the runs, never stored; a due routine is one
 item in the check ([opsbot-core](skills/opsbot-core.md#routines)). The memory review is the
 first built-in routine.

@@ -1,6 +1,6 @@
 /**
  * init — scaffold a bot in the checkout it runs in: opsbot.json, the rule-card stub, the
- * bin/start shim, CLAUDE.md with its "Routine operations" section, and the starter
+ * bin/start shim, CLAUDE.md with its "Routine operations" and "Skills and specs" sections, and the starter
  * .claude/settings.json. Never overwrites a file; --dry-run prints the plan. Prints the next
  * steps with every file by its absolute path and every command by the path it runs from.
  */
@@ -18,6 +18,12 @@ const NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const DEFAULT_RULE_CARD = "protocols/rule-card.md";
 const DEFAULT_GATE_WORD = "GOAHEAD";
 const DEFAULT_MARK = "🤖";
+
+/** The sections init writes into a new CLAUDE.md, in order, and names when an existing one lacks them. */
+const CLAUDE_SECTIONS = [
+  { title: "Routine operations", heading: /^#+\s*Routine operations\b/im, template: "claude/routine-operations.md" },
+  { title: "Skills and specs", heading: /^#+\s*Skills and specs\b/im, template: "claude/skills-and-specs.md" },
+];
 
 export const SURFACES = ["slack", "whatsapp", "google-chat", "discord", "none"] as const;
 export type Surface = (typeof SURFACES)[number];
@@ -133,7 +139,8 @@ export function initCommand(args: string[]): Record<string, unknown> {
   const outside = !!ruleCard && (isAbsolute(ruleCard) || !resolve(root, ruleCard).startsWith(`${root}/`));
   if (ruleCard && !outside) planned.push({ path: ruleCard, content: fill(template("rule-card.md"), vars) });
   planned.push({ path: "bin/start", content: template("bin/start"), mode: 0o755 });
-  planned.push({ path: "CLAUDE.md", content: `# ${displayName}\n\n${fill(template("claude/routine-operations.md"), vars)}` });
+  const claudeSections = CLAUDE_SECTIONS.map((c) => fill(template(c.template), vars)).join("\n");
+  planned.push({ path: "CLAUDE.md", content: `# ${displayName}\n\n${claudeSections}` });
   const cs = JSON.parse(template("claude/settings.json")) as { permissions: { allow: string[] } };
   if (surface !== "none") {
     const s = SURFACE[surface as Exclude<Surface, "none">];
@@ -147,8 +154,14 @@ export function initCommand(args: string[]): Record<string, unknown> {
     const abs = resolve(root, f.path);
     if (existsSync(abs)) {
       let why = "exists; left as it is";
-      if (f.path === "CLAUDE.md" && !/^#+\s*Routine operations\b/im.test(readFileSync(abs, "utf8"))) {
-        why = `exists without a "Routine operations" section; paste it from ${collapseHome(join(skillDir(), "templates", "claude", "routine-operations.md"))}`;
+      if (f.path === "CLAUDE.md") {
+        const text = readFileSync(abs, "utf8");
+        const missing = CLAUDE_SECTIONS.filter((c) => !c.heading.test(text));
+        if (missing.length) {
+          why = missing
+            .map((c) => `exists without a "${c.title}" section; paste it from ${collapseHome(join(skillDir(), "templates", ...c.template.split("/")))}`)
+            .join("; ");
+        }
       }
       skipped.push({ path: f.path, why });
       continue;

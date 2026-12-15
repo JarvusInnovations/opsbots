@@ -15,8 +15,8 @@ Small things learned the hard way that are not yet anywhere else:
 
 One fact per file, with a line in `MEMORY.md` that says what it is. Memory is a staging
 area, not the record. A fact that matters for longer than a few weeks belongs in the bot's
-record, a protocol, the rule card, a spec or a settings value, where it is reviewed and
-versioned with the rest. The review is how it gets there.
+record, the skill for the work it is about, the rule card, a spec or a settings value, where it
+is reviewed and versioned with the rest. The review is how it gets there.
 
 ## When
 
@@ -33,7 +33,7 @@ allows, not in the middle of answering someone.
    memory file with its `type`, size, age, and whether it changed since the last review.
 2. Open each file and do exactly one of these:
    - **Fold.** The fact belongs in structured data or a governed document: the bot's
-     record, a protocol, the rule card, a spec, a settings value. Move it there through the
+     record, the skill for the work it is about, the rule card, a spec, a settings value. Move it there through the
      normal path for that file, which is a pull request where the repo requires one. Then
      delete the memory file and its index line.
    - **Update.** It is still true and still only a memory. Tighten it, fix what changed,
@@ -60,7 +60,7 @@ A note leaves memory by being folded into the ring where it will be read when it
 | The note is | Fold it into |
 | --- | --- |
 | a fact about the state of the work, a person or a system | a record: a row in a sheet with a recall (ring 5, but structured) |
-| how to do one kind of work | that work's skill, or the protocol it points at (rings 2 and 3) |
+| how to do one kind of work, or a standing rule about it | that work's skill, the only home of its steps and gates; detail one step needs goes in a reference the step loads (rings 2 and 3) |
 | something that must hold on every turn, and has been broken more than once | a proposal for the rule card, retiring a line (ring 0) |
 | something every bot on the kit should do | a proposal to the kit, for its pack (ring 1) |
 | something that did harm when it was forgotten | a proposal for a guard in code |
@@ -80,8 +80,9 @@ accepted, the note stays.
   rotated.
 - **A standing instruction is folded at the first review.** A memory that records an
   operator's standing instruction ("always copy the operator on vendor mail") goes into the
-  rule card or a protocol. A rule must not depend on a memory surviving a move, a prune or
-  a fresh start.
+  skill for that work, or into the rule card when it must hold on every turn. A rule must not
+  depend on a memory surviving a move, a prune or a fresh start. When the work has no skill
+  yet, write one from the core's `templates/skill/` and fold the rule into it.
 - **Keep the index short.** One line per file. A long index costs context in every session.
 - **Say what was folded where** in the review's note, so the log shows where each fact
   went.

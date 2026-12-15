@@ -30,6 +30,11 @@ reads at every start.
   it send in the organization's name, spend, delete, change access or deploy still waits for
   the gate word. (Through v0.27.0 the bot proposed changes to
   its rule card and routines and a person made them.)
+- **Where a rule goes.** Each recurring workflow has one concise skill, the only home of its
+  steps and gates; a standing rule about it goes there, not in memory, a routine or a spec. A
+  spec about a skill holds only what stays constant and links to it. Where the rules run out,
+  the skill says "not defined". See
+  [capabilities](capabilities.md#skills-and-specs-opsbot-core).
 - **Act by default.** Routine work inside the bot's remit, whose result it can check, is done
   and reported, not asked about.
 - **An ask is raised once:** one row in a sheet and one message in your channel, not a line at

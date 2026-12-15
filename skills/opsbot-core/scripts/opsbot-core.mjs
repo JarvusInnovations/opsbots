@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-104-g51f8dc1" : "dev";
+    VERSION = true ? "v0.24.0-114-g2d7affc" : "dev";
   }
 });
 
@@ -2004,7 +2004,7 @@ var init_reference = __esm({
             usage: "routines [due [--all]]",
             summary: "The routines due now (definitions in `routines.dir` at HEAD, plus the built-in `memory-review` while memory is on): id, title, schedule, since when, last run. `--all` lists every routine with its state, last run, next due time and source. Exit 1 when a definition or run record is invalid (named)."
           },
-          { usage: "routines view <id>", summary: "One routine: schedule, source (a file at HEAD, or built in), state, last run, and its instructions, the definition's body." },
+          { usage: "routines view <id>", summary: "One routine: schedule, source (a file at HEAD, or built in), state, last run, and its instructions (the definition's body, which names the skill to load)." },
           { usage: "routines history <id>", summary: "The routine's runs in order with outcome, days since the one before and any missed stretch or slots; then the time since the last and whether it is due." },
           {
             usage: "routines done <id> --notes TEXT [--outcome done|partial|skipped|blocked] [--checked ITEM]... [--handed-to WHO] [--at ISO]",
@@ -14886,9 +14886,10 @@ function initCommand(args) {
   const outside = !!ruleCard && (isAbsolute4(ruleCard) || !resolve12(root, ruleCard).startsWith(`${root}/`));
   if (ruleCard && !outside) planned.push({ path: ruleCard, content: fill2(template2("rule-card.md"), vars) });
   planned.push({ path: "bin/start", content: template2("bin/start"), mode: 493 });
+  const claudeSections = CLAUDE_SECTIONS.map((c) => fill2(template2(c.template), vars)).join("\n");
   planned.push({ path: "CLAUDE.md", content: `# ${displayName}
 
-${fill2(template2("claude/routine-operations.md"), vars)}` });
+${claudeSections}` });
   const cs = JSON.parse(template2("claude/settings.json"));
   if (surface !== "none") {
     const s = SURFACE[surface];
@@ -14902,8 +14903,12 @@ ${fill2(template2("claude/routine-operations.md"), vars)}` });
     const abs = resolve12(root, f.path);
     if (existsSync24(abs)) {
       let why = "exists; left as it is";
-      if (f.path === "CLAUDE.md" && !/^#+\s*Routine operations\b/im.test(readFileSync24(abs, "utf8"))) {
-        why = `exists without a "Routine operations" section; paste it from ${collapseHome(join28(skillDir(), "templates", "claude", "routine-operations.md"))}`;
+      if (f.path === "CLAUDE.md") {
+        const text = readFileSync24(abs, "utf8");
+        const missing = CLAUDE_SECTIONS.filter((c) => !c.heading.test(text));
+        if (missing.length) {
+          why = missing.map((c) => `exists without a "${c.title}" section; paste it from ${collapseHome(join28(skillDir(), "templates", ...c.template.split("/")))}`).join("; ");
+        }
       }
       skipped.push({ path: f.path, why });
       continue;
@@ -14948,7 +14953,7 @@ ${fill2(template2("claude/routine-operations.md"), vars)}` });
     next: next3.map((l, i) => `${i + 1}. ${l}`)
   };
 }
-var INIT_USAGE, NAME_RE2, DEFAULT_RULE_CARD, DEFAULT_GATE_WORD, DEFAULT_MARK, SURFACES, SURFACE, GUIDES;
+var INIT_USAGE, NAME_RE2, DEFAULT_RULE_CARD, DEFAULT_GATE_WORD, DEFAULT_MARK, CLAUDE_SECTIONS, SURFACES, SURFACE, GUIDES;
 var init_init = __esm({
   "src/opsbot-core/commands/init.ts"() {
     "use strict";
@@ -14962,6 +14967,10 @@ var init_init = __esm({
     DEFAULT_RULE_CARD = "protocols/rule-card.md";
     DEFAULT_GATE_WORD = "GOAHEAD";
     DEFAULT_MARK = "\u{1F916}";
+    CLAUDE_SECTIONS = [
+      { title: "Routine operations", heading: /^#+\s*Routine operations\b/im, template: "claude/routine-operations.md" },
+      { title: "Skills and specs", heading: /^#+\s*Skills and specs\b/im, template: "claude/skills-and-specs.md" }
+    ];
     SURFACES = ["slack", "whatsapp", "google-chat", "discord", "none"];
     SURFACE = {
       slack: { skill: "opsbot-slack", post: "post", guide: "docs/surfaces/slack.md" },

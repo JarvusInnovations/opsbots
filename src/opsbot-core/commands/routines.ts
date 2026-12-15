@@ -3,7 +3,7 @@
  * Routines).
  *
  *   routines | routines due [--all]     what is due now; --all every routine with its state
- *   routines view <id>                  the schedule, the state and the instructions
+ *   routines view <id>                  the schedule, the state and the instructions (the skill to load)
  *   routines history <id>               the runs, with the stretches longer than the schedule
  *   routines done <id> --notes TEXT [--outcome done|partial|skipped|blocked] [--checked ITEM]...
  *                 [--handed-to WHO] [--at ISO]
