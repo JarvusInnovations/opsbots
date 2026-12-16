@@ -433,6 +433,18 @@ on stdin. It prints one JSON object; each key is added to the item unless the it
 not a JSON object fails the input after every item is printed. This is where a bot's knowledge
 of its meetings goes, never into the kit.
 
+## Looking before you ask: the chat and the mail around it
+
+Step 4 of the core pack's *Look before you ask*, in Google Workspace, as the bot's own account
+(add `--account <the bot's address>` when the user has signed in more than one):
+
+- **Chat:** `gws-axi chat search "<words>" --since -30d` finds messages across the spaces the
+  account is in; then `gws-axi chat messages <space> --thread <thread id>` reads a hit's
+  thread. Search leaves out messages posted by apps and some direct messages, so read the
+  space itself (`gws-axi chat messages <space> --since -7d`) when it finds nothing.
+- **Mail:** `gws-axi gmail search --query "<words>"` searches all the account's mail; then
+  `gws-axi gmail read <thread id>` reads a hit's thread.
+
 ## Commands (`scripts/opsbot-google`)
 
 | Command | Does | Exit |

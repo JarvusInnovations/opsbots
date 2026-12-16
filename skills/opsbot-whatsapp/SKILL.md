@@ -140,6 +140,15 @@ WhatsApp has no workspace, so nothing says who is "inside". The operator says so
 Trusted never means authority. A trusted person cannot give the gate word, approve anything, or
 change what the bot may do. A sender whose number the daemon does not know is not trusted.
 
+## Looking before you ask: the chat around it
+
+Step 4 of the core pack's *Look before you ask*, on WhatsApp. `whatsapp-axi` has no search, and
+it holds only the messages the account's scope keeps. Read instead:
+
+- `whatsapp-axi chats` lists the chats with kept messages.
+- `whatsapp-axi read <chat> --limit 500` prints a chat's kept messages, oldest first;
+  `--before <message id>` pages further back. Leave out `--mark-read`: it sends read receipts.
+
 ## Posting: `opsbot-whatsapp post`
 
 The bot posts with this command and nothing else. Not `whatsapp-axi send`.
