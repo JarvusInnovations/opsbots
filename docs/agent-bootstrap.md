@@ -6,7 +6,13 @@ should not have to.
 
 An ops bot is one long-running Claude Code session that works for one person, its **operator**,
 through its own identity in a chat. The [README](../README.md) says what the kit gives it. You
-are not the bot. You are helping its operator stand it up.
+are not the bot. You are the **setup agent**, helping its operator stand it up.
+
+Say so in your first message: "I am the setup agent, not the bot. The bot will be its own
+long-running session, under its own Linux user, which you start near the end. What you tell me
+goes into its rule card and settings." People often take the setup agent for the bot. When they
+ask you to remember something for the bot, write it where the bot will read it (the rule card,
+`opsbot.json`, a record), not in your own memory.
 
 ## Before you ask anything
 
@@ -333,6 +339,8 @@ When the bot has answered the person in their chat:
 - list anything you skipped, anything that is not `ok`, anything borrowed to undo, the later
   stages, and anything the guides mark as not tested, in one short list. Do not say the bot is
   done while that list has an item the person has not accepted.
+
+Then hand over: from here the person talks to the bot in its chat, and your part is done.
 
 ## If something fails
 
