@@ -49,6 +49,9 @@ slack-axi auth login --token xoxb-...
 slack-axi doctor          # the token works and has its scopes
 ```
 
+`doctor` warns that `search:read` is missing. A bot token cannot have that scope, and the bot
+does not need it.
+
 slack-axi keeps it in its own store, which only the bot's user can read. A bot token puts
 slack-axi in bot mode, so every message goes out as the bot.
 
@@ -140,6 +143,11 @@ the message, and the answer follows in a thread.
 To bring it into a channel, `/invite @<bot>` there and @mention it. Once a person tags it in a
 thread, it hears everyone in that thread for 90 days. It does not hear a channel thread nobody
 tagged it in, unless you list the channel in `streams.slack.watch`.
+
+The bot is not told when it is added to a channel. After you invite it to a channel it should
+follow, @mention it there and ask, or add the channel's id to `watch` yourself. Messages posted
+before the channel is on the list are not recorded; the bot can read them back with
+`slack-axi read <channel>`.
 
 The bot posts through one command, `opsbot-slack post`. It refuses to post as anyone but the
 bot, refuses a mention that would notify nobody, and stops two bots answering each other
