@@ -49,6 +49,7 @@ reboot), so `status` tells the group database from the groups the current sessio
 | `browser.prune_extra` | more regenerable cache paths for `prune`, relative to the profile | none |
 | `worktrees.root` | the treehouse root for every worktree the bot uses: an absolute path, `~/` allowed; the pool directory is `<root>/.treehouse/`, and each pool `<root>/.treehouse/<repo>-<hash>/<n>/<repo>` (treehouse's own layout) | `~` (so the pools are in `~/.treehouse/`, treehouse's default) |
 | `docker` | `false` turns off the docker-group step and its `status` rows | `true` |
+| `path_prepend` | directories put first on the `PATH` of every unit `opsbot-core infra install` writes, for a host whose shell files cannot carry them above `.bashrc`'s interactive guard; read and checked by the core ([The units' PATH](opsbot-core.md#the-units-path)) | none |
 
 Derived from the uid so two bots on one host differ without configuration; a bot set up
 before this skill pins its existing numbers here. `opsbot-core settings validate` accepts
@@ -56,7 +57,8 @@ before this skill pins its existing numbers here. `opsbot-core settings validate
 which the core reads too (`worktree get`, `start`): it refuses a root that is not absolute
 after `~` is expanded, uses `$` variables, is the bot's checkout or inside it, or is inside a
 volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, or the system temp
-directory). The `browser` keys are checked by `browser session` itself: a bad one stops that
+directory). It also checks `host.path_prepend`, which the core reads for the units' `PATH`: a list of
+strings, each absolute or under `~/`, with no `:`, whitespace, `%`, `$`, quote or backslash. The `browser` keys are checked by `browser session` itself: a bad one stops that
 command with exit 2 and leaves the rest of the CLI working.
 
 ## Commands
