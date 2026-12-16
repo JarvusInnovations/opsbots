@@ -112,7 +112,7 @@ one page, numbered rules, plain sentences. From the interview, write:
 - what it drafts for a person to send, and never sends itself;
 - what waits for the gate word, in the person's own terms;
 - what it never posts (private details the person named);
-- what it does when a check is degraded (says what it could not read).
+- what it does when a check is degraded (says what it could not read once the check marks it `tell: yes`).
 
 Keep rules about one-off tasks out of it. Leave every unknown as `TK` and ask; do not guess.
 [getting-started.md](getting-started.md#4-scaffold-the-bot-and-write-the-rule-card) has an

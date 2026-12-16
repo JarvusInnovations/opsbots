@@ -27,12 +27,45 @@ import { loadSettings, type Settings } from "../settings.js";
 import { cappedRows, queryRecall, recallCommand, recallFields, rowMatches } from "../record.js";
 import { changedMemoryFiles } from "../memory.js";
 import { loadRoutines, routineItems } from "../routines.js";
-import { readSeen, readWatermark, validWatermark } from "../state.js";
+import { CHECK_OUTCOMES, readCycleLog, readSeen, readWatermark, validWatermark, type LogLine } from "../state.js";
 
 export const MARGIN_MINUTES = 30;
 export const FIRST_RUN_HOURS = 24;
 
 export const CHECK_USAGE = "check [--no-commit] | check --peek";
+
+/** The core's own failure entries: the log cannot be read or written, or no stream is installed.
+ * They do not fix themselves, so they are told at once (A failed input). */
+export const CORE_FAILURES = ["watermark", "commit", "heartbeat.d"];
+
+/**
+ * How many checks in a row have failed `input`, counting this one (specs/skills/opsbot-core.md,
+ * A failed input). `lines` is the cycle log before this check. Walking back: a check that ran the
+ * input (it is in the check's `inputs`) and failed it adds one; one that ran it cleanly, or a quiet
+ * full check, ends the run; a check that did not run it (a fast check for other inputs, a begin
+ * hook that failed before the check) is passed over.
+ */
+export function failureRun(lines: LogLine[], input: string): number {
+  let n = 1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (!CHECK_OUTCOMES.includes(l.outcome)) continue;
+    const fast = l.fast === true || l.check === "fast";
+    if (l.outcome === "nothing-new" && !fast) break;
+    const ran = !!l.inputs && typeof l.inputs === "object" && input in (l.inputs as Record<string, unknown>);
+    if (!ran) continue;
+    const failed = Array.isArray(l.failed) && (l.failed as Array<{ input?: unknown }>).some((f) => f?.input === input);
+    if (!failed) break;
+    n++;
+  }
+  return n;
+}
+
+/** The `tell` field of one failed input: whether the session tells the operator yet. */
+export function tellLine(input: string, run: number, after: number): string {
+  if (CORE_FAILURES.includes(input) || run >= after) return `yes · failed ${run} check${run === 1 ? "" : "s"} in a row`;
+  return `not yet · failed ${run} of ${after} checks in a row; logged, and read again at the next check`;
+}
 
 export interface Item {
   input: string;
@@ -324,17 +357,24 @@ function sweep(
 
   const failedList = () => inputs.filter((i) => !i.ok).map((i) => ({ input: i.input, error: i.error ?? "" }));
   let outcome: CheckResult["outcome"] = failedList().length ? "degraded" : NEW > 0 ? "new" : "nothing-new";
+  // each failed input's run, from the log before this check's own line is written
+  const runs = new Map<string, number>();
+  if (outcome === "degraded") {
+    let before: LogLine[] = [];
+    try { before = readCycleLog(root); } catch { /* unreadable: every failure counts as the first */ }
+    for (const f of failedList()) if (!CORE_FAILURES.includes(f.input)) runs.set(f.input, failureRun(before, f.input));
+  }
 
-  return { check: branchState(root, branch, settings, { opts, fast, outcome, inputs, items, recorded, NOW, SINCE, startMs, blocked, failed, failedList, realInputs }) };
+  return { check: branchState(root, branch, settings, { opts, fast, outcome, inputs, items, recorded, NOW, SINCE, startMs, blocked, failed, failedList, realInputs, runs }) };
 }
 
 /** The check's output once its state is written: the one line, the failures and the items. */
 function finishCheck(
   root: string,
   settings: Settings,
-  o: { outcome: CheckResult["outcome"]; fast: FastCheck | null; items: Item[]; NEW: number; startMs: number; realInputs: () => InputResult[]; failedList: () => Array<{ input: string; error: string }> },
+  o: { outcome: CheckResult["outcome"]; fast: FastCheck | null; items: Item[]; NEW: number; startMs: number; realInputs: () => InputResult[]; failedList: () => Array<{ input: string; error: string }>; runs: Map<string, number> },
 ): CheckResult {
-  const { outcome, fast, items, NEW, startMs, realInputs, failedList } = o;
+  const { outcome, fast, items, NEW, startMs, realInputs, failedList, runs } = o;
   const cur = readWatermark(root);
   const n = realInputs().length;
   const code: CheckResult["code"] = outcome === "nothing-new" ? 0 : outcome === "new" ? 10 : 20;
@@ -348,7 +388,7 @@ function finishCheck(
       ? `degraded · ${fl.length} failed · ${NEW} new · ${n} inputs · watermark ${cur ?? "none"} (not advanced)`
       : `new · ${NEW} new · ${n} inputs · watermark ${cur ?? "none"} (not advanced)`;
   const output: Record<string, unknown> = { check: line };
-  if (fl.length) output.failed = fl;
+  if (fl.length) output.failed = fl.map((f) => ({ ...f, tell: tellLine(f.input, runs.get(f.input) ?? 1, settings.check.tell_after) }));
   if (NEW > 0) {
     const deco = itemRecall(root, settings, startMs, items);
     output.items = items.map((it, i) => renderItem(it, i + 1, NEW, settings.gate_word, deco.byItem[i]));
@@ -381,6 +421,7 @@ function branchState(
     failed: (input: string, error: string) => void;
     failedList: () => Array<{ input: string; error: string }>;
     realInputs: () => InputResult[];
+    runs: Map<string, number>;
   },
 ): CheckResult {
   const { opts, fast, recorded, NOW, SINCE, startMs, failed, failedList, realInputs, items } = c;
@@ -442,7 +483,7 @@ function branchState(
       }
     }
   }
-  return { ...finishCheck(root, settings, { outcome, fast, items, NEW, startMs, realInputs, failedList }), program };
+  return { ...finishCheck(root, settings, { outcome, fast, items, NEW, startMs, realInputs, failedList, runs: c.runs }), program };
 }
 
 export function checkCommand(args: string[]): Record<string, unknown> {

@@ -111,8 +111,13 @@ silence: after a wake, from the wake.
 
 ## When a check is degraded
 
-`cycle begin` exits 20 and names each failed input with its reason. The bot is told to say so
-in your channel; it never reports "nothing new" over an input it could not read.
+`cycle begin` exits 20 and names each failed input with its reason. It never reports "nothing
+new" over an input it could not read. Each failed input carries `tell`: the bot says so in your
+channel only on `yes`, once the input has failed `check.tell_after` checks in a row (2 by
+default). A single failed read, usually a timeout, is logged and read again at the next check,
+which is soon, since a degraded check never sleeps. Failures of the core's own (the log cannot
+be written, no stream is installed) are told at once. Set `"check": {"tell_after": 1}` in
+`opsbot.json` to hear about every failure.
 
 1. Read the reason. A channel's reason usually names its fix (`is the listener running?`).
 2. Run that skill's `status` (`opsbot-slack status`, `opsbot-google status --source gmail`, …)

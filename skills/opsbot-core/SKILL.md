@@ -41,7 +41,11 @@ the CLI is not on PATH.
      judged here. `present, does not count: <why>` means the adapter said the item's author
      cannot give it (another bot's message): it approves nothing.
    - **Exit 20, degraded.** The failed inputs by name, then what could be read. Never treat
-     it as nothing new: tell the operator, in their channel, what could not be read.
+     it as nothing new. Each failed input carries `tell`: on `yes` (it failed
+     `check.tell_after` checks in a row, 2 by default, or the failure is the core's own) tell
+     the operator, in their channel, what could not be read; on `not yet` (a first failure,
+     usually one timeout) the check has logged it and the next check reads it again, so say
+     nothing yet.
 2. **Act.** Do the work the items ask for, through the bot's own tools. Anything longer than
    a cycle is acknowledged first.
 3. **`scripts/opsbot-core cycle end --records <n>`** (add `--degraded` when an input failed).
