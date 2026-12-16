@@ -94,7 +94,9 @@ describe("infra", () => {
     const sh = join(bot.home, "login-shell");
     makeExecutable(sh, `#!/bin/sh\necho "welcome to the host"\nprintf '\\n__OPSBOT_LOGIN_PATH__=%s\\n' "/home/bot/.local/bin:/usr/bin:/home/bot/.local/bin:/bin"\n`);
     bot.env.OPSBOT_LOGIN_SHELL = sh;
-    const r = cli(bot, ["infra", "install"], { env: { PATH: `/home/someone-else/bin:${process.env.PATH}` } });
+    // a person's shell, with a directory of their own; nothing the units need is only there
+    bot.env.PATH = "/home/someone-else/bin:/usr/bin:/bin";
+    const r = cli(bot, ["infra", "install"]);
     expect(r.code).toBe(0);
     const svc = readFileSync(join(unitDir(bot), "opsbot-testbot-watchdog.service"), "utf8");
     expect(svc).toContain("Environment=PATH=/home/bot/.local/bin:/usr/bin:/bin\n");
@@ -105,7 +107,8 @@ describe("infra", () => {
     writeFileSync(join(unitDir(bot), "opsbot-testbot-watchdog.service"), svc.replace(/^Environment=PATH=.*$/m, "Environment=PATH=/home/someone-else/bin:/usr/bin"));
     const st = cli(bot, ["infra", "status"]);
     expect(st.out).toContain("opsbot-testbot-watchdog.service,path-differs");
-    expect(st.out).toContain("not the bot user's login PATH (/home/bot/.local/bin:/usr/bin:/bin)");
+    expect(st.out).toContain("not the rendered one (host.path_prepend, then the bot user's login PATH): /home/bot/.local/bin:/usr/bin:/bin");
+    expect(st.out).toContain('opsbot-testbot-watchdog.service,path-differs,"-",+/home/bot/.local/bin +/bin -/home/someone-else/bin');
     expect(st.out).toContain("1 of 4 units need `infra install`");
     expect(cli(bot, ["infra", "install"]).code).toBe(0);
     expect(cli(bot, ["infra", "status"]).out).toContain("all 4 units current");
