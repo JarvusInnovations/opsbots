@@ -28,7 +28,7 @@ import { readSleep, sleepStatusLine } from "../sleep.js";
 import { runtimeFor } from "../runtime.js";
 import { WRITER_KEY, markWriter } from "./logbranch.js";
 import {
-  addNeeds, deltaText, judgeNeeds, lossFixes, pathDelta, scriptNeeds, tilde, verdictLine, type Reference, type Verdict,
+  addNeeds, deltaText, judgeNeeds, lossFixes, pathDelta, prependWarnings, scriptNeeds, tilde, verdictLine, type Reference, type Verdict,
 } from "../unitpath.js";
 
 export const INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
@@ -335,6 +335,8 @@ export function infraCommand(args: string[]): Record<string, unknown> {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
     }
+    const stale = prependWarnings(settings.unitPath.prepend, home);
+    if (stale.length) out.warnings = stale;
     if (blocked) out.help = lossFixes(check.lost, home);
     else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
     return out;

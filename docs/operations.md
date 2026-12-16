@@ -46,7 +46,11 @@ A bot runs a released kit and moves to the next release on purpose.
    pushes that commit straight to the default branch. A pull request that also touches `bin/`,
    `.github/` or `.claude/settings.json` waits for a person.
 6. **Re-render the units** (`$core infra install`) and restart the session in its herdr pane
-   with `$core start --continue`, so it carries the new hooks and settings.
+   with `$core start --continue`, so it carries the new hooks and settings. If `infra status`
+   prints a `warnings` line about a versioned directory in `host.path_prepend` (such as
+   `~/.asdf/installs/nodejs/<version>/bin`, which older kits' refusals suggested), replace it
+   with the shims directory the warning names, or remove it on a bootstrapped host, before you
+   install: the next Node upgrade deletes the versioned one.
 7. Watch the next few cycles: `$core log tail`.
 
 To try an unreleased fix, use `#develop` in place of the tag, and go back to a tag once it is
@@ -187,7 +191,8 @@ the sign-ins.
    each channel's tokens and sign-ins; the token files in `~/.config/<bot>/` do not travel in
    the repo). If the bot's repo has a file listing what lives outside it (the agent-led setup
    suggests `protocols/host.md`), work down that list.
-3. Clone the repo, run `$core settings validate --head`, `$core infra install`, and start the
+3. Clone the repo, run `$core settings validate --head`, `$core infra install` (a host the
+   bootstrap set up needs no `host.path_prepend`), and start the
    session with `$core start`. A new host has no session to resume, so the bot starts cold and
    regrounds from its pack.
 

@@ -425,7 +425,10 @@ version manager's installer (asdf, nvm, pyenv) usually appends its `PATH` line a
 `~/.bashrc`, so the units would not find the `node` and CLIs it provides. `infra install`
 checks every command the units need before it writes and refuses, naming the directory, when
 one you can run now would be lost: move that line above the guard, or list the directory in
-`host.path_prepend` in `opsbot.json`. `$core infra status` marks a unit with any other `PATH`
+`host.path_prepend` in `opsbot.json`. A host the bootstrap set up needs neither. For asdf the
+directory is `~/.asdf/shims`, which is what the refusal names; never put a versioned directory
+such as `~/.asdf/installs/nodejs/<version>/bin` there, since the next Node upgrade removes it
+(`settings validate` and `infra status` warn if you do). `$core infra status` marks a unit with any other `PATH`
 `path-differs`, with what an install would add and drop, and warns when
 `opsbot.d/escalate.d/` holds no script, since the watchdog then cannot reach you.
 

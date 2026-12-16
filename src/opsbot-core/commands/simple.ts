@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { userInfo } from "node:os";
 import { AxiError } from "axi-sdk-js";
 import { intFlag, parseArgs, setExit, usageError } from "../args.js";
 import { delayLine, nextDelay } from "../cadence.js";
@@ -14,13 +15,13 @@ import { autoMemoryDirectoryProblem } from "../memory.js";
 import { DEFAULT_LOG_BRANCH, MIN_GITSHEETS, gitsheetsVersion, versionAtLeast } from "../log.js";
 import { logAppend, logRead, logSeen, logState, logUsageHelp, logWriter } from "./logbranch.js";
 import { logMigrate } from "./migrate.js";
-import { SETTINGS_FILE, buildLoopPrompt, loadSettings, parseSettingsText, withDefaults } from "../settings.js";
+import { SETTINGS_FILE, buildLoopPrompt, loadSettings, parseSettingsText, pathPrependEntries, withDefaults } from "../settings.js";
 import { routineProblems } from "./routines.js";
 import { queryRecall, recallSheetProblems } from "../record.js";
 import { judgeLock, pidAlive, readCycleLog, readLock, releaseLock, type LogLine } from "../state.js";
 import { hostWorktreesProblems } from "../treehouse.js";
 import { RECALL, RECALL_INSTALL } from "./start.js";
-import { resolveOn } from "../unitpath.js";
+import { prependWarnings, resolveOn } from "../unitpath.js";
 
 // ------------------------------------------------------------ next-delay
 
@@ -269,9 +270,12 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
   }
+  // a versioned install directory in host.path_prepend works today and breaks on the next upgrade:
+  // a warning, never a refusal
+  const warnings = raw ? prependWarnings(pathPrependEntries(raw.host), userInfo().homedir) : [];
   if (problems.length) {
     setExit(1);
-    return { settings: `invalid · ${where} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems };
+    return { settings: `invalid · ${where} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems, ...(warnings.length ? { warnings } : {}) };
   }
   // an explicit loop.prompt wins; say so when it is not what the kit would build (a note only)
   if (raw) {
@@ -281,7 +285,7 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
       if (st.loop.prompt.trim() !== built) notes.push(`loop.prompt differs from the standard prompt the kit would build: ${JSON.stringify(built)}. Remove loop.prompt to use it (set display_name or loop.prompt_suffix for the parts that vary), or keep yours`);
     }
   }
-  return { settings: `valid · ${where}`, ...(notes.length ? { notes } : {}) };
+  return { settings: `valid · ${where}`, ...(notes.length ? { notes } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
 function isLogObj(v: unknown): v is { branch?: unknown } {

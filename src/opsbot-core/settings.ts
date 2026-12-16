@@ -263,6 +263,11 @@ export function pathPrependProblems(host: unknown): string[] {
     .map((d) => `host.path_prepend: ${JSON.stringify(d)} must be an absolute directory or one under ~/, with no ':', whitespace, '%', '$', quote or backslash`);
 }
 
+/** The usable entries of `host.path_prepend` as written (`~/` kept). */
+export function pathPrependEntries(host: unknown): string[] {
+  return pathPrepend(host);
+}
+
 function pathPrepend(host: unknown): string[] {
   if (!isObj(host) || !Array.isArray(host.path_prepend)) return [];
   return host.path_prepend.filter((d): d is string => typeof d === "string" && PATH_ENTRY_RE.test(d));
