@@ -1,5 +1,9 @@
 # Skill: opsbot-google
 
+> The skill is [`SKILL.md`](../../skills/opsbot-google/SKILL.md), with its
+> [README](../../skills/opsbot-google/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 Push from Google into the loop: a listener that hears, within seconds, that mail reached a
 mailbox's inbox, one that hears that a Meet transcript was written, and one that hears a Google
 Chat direct message to the account or a mention of it. Each appends a line

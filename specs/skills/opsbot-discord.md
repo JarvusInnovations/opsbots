@@ -1,5 +1,9 @@
 # Skill: opsbot-discord
 
+> The skill is [`SKILL.md`](../../skills/opsbot-discord/SKILL.md), with its
+> [README](../../skills/opsbot-discord/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The bot in Discord, as its own bot user: a listener on the Discord Gateway that hears events the
 moment they land, a heartbeat reader that turns them into check items, an escalation sink, one
 command that installs and checks them, and the one command a bot posts with. It is the fifth

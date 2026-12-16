@@ -1,5 +1,9 @@
 # Skill: opsbot-github
 
+> The skill is [`SKILL.md`](../../skills/opsbot-github/SKILL.md), with its
+> [README](../../skills/opsbot-github/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 GitHub as a stream: what a person writes on an issue or pull request reaches the bot within a
 minute or two, whole, and is recorded and routed in that cycle, like a chat message. Failed
 Actions runs and a person's GitHub notifications are inputs too. A guarded merge command lets a

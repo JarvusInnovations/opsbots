@@ -1,5 +1,9 @@
 # Skill: opsbot-core
 
+> The skill is [`SKILL.md`](../../skills/opsbot-core/SKILL.md), with its
+> [README](../../skills/opsbot-core/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The loop. Installing this skill into a bot's repo gives it the cycle, the check
 framework, the cycle log, the lock, outage accounting, the cadence, cold start with the
 read-gate, and the liveness units, as one bundled AXI CLI plus the prose that explains

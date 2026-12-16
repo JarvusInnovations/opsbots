@@ -1,5 +1,9 @@
 # Skill: opsbot-whatsapp
 
+> The skill is [`SKILL.md`](../../skills/opsbot-whatsapp/SKILL.md), with its
+> [README](../../skills/opsbot-whatsapp/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The bot in WhatsApp, as its own account: a waker that wakes the session (through the core's
 `wake backstop`) when a message is kept, a heartbeat reader that turns kept events into check items, an escalation sink, one
 command that installs and checks them, and the one command a bot posts with. It is the second

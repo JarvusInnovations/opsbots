@@ -1,5 +1,9 @@
 # Skill: opsbot-host
 
+> The skill is [`SKILL.md`](../../skills/opsbot-host/SKILL.md), with its
+> [README](../../skills/opsbot-host/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The floor the loop stands on: everything a bot's Linux user needs before `opsbot-core start`
 can run, as one CLI the operator runs as that user. Core is the loop; this is the host. It
 never needs root and never logs into an account.
