@@ -148,8 +148,10 @@ export function judgeNeeds(needs: Need[], rendered: string, refs: Reference[]): 
       const was = resolveOn(n.command, ref.path);
       if (!was) continue;
       found = true;
-      if (!dirs.has(dirname(was))) return { ...base, state: "lost", now: was, ref: ref.label };
-      if (!changed && (!r || real(r) !== real(was))) changed = { ...base, state: "changed", now: was, ref: ref.label };
+      // the same file by another directory (/bin and /usr/bin on a merged /usr) is not a loss
+      const same = r !== null && real(r) === real(was);
+      if (!dirs.has(dirname(was)) && !same) return { ...base, state: "lost", now: was, ref: ref.label };
+      if (!changed && !same) changed = { ...base, state: "changed", now: was, ref: ref.label };
     }
     if (changed) return changed;
     return { ...base, state: r ? "ok" : found ? "lost" : "missing" } as Verdict;
