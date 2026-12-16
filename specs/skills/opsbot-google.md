@@ -407,8 +407,9 @@ parse to plain addresses.
   control character other than LF and tab, U+2028/2029, a bidi control or U+FEFF, a line that
   reads as Gmail's forwarded-message separator, or a line that reads as the attribution line
   (compared after NFKC, without variation selectors and zero-width characters, whitespace folded,
-  lowercased: it contains the attribution line, starts with it once its leading symbols are
-  dropped, or carries the bot's `mark`). The attribution line follows the text: a note's body, a
+  lowercased: it contains the attribution line, starts with the line's first words (up to a
+  bracket, comma or colon, such as `written by mybot`) once its leading symbols are dropped, or
+  carries the bot's `mark`). The attribution line follows the text: a note's body, a
   blank line, the line; a forward's note, a blank line, the line, a blank line, the forwarded
   block (in HTML the same three as Gmail's typed-text divs, the note escaped, never markup). A
   forward without a note and a copy-in carry no text of the bot's and no attribution: the
@@ -462,7 +463,7 @@ temporary directory is removed whatever happens.
 
 Every run that gets past usage appends one record to the `mail-sends` ledger on the log branch
 through the kit's log client library: `{at, kind, mode: "check" | "apply", outcome: "checked" |
-"refused" | "sent" | "failed", account, source?, thread?, to, cc, added, subject_sha256?,
+"refused" | "sent" | "failed" | "unknown", account, source?, thread?, to, cc, added, subject_sha256?,
 text_chars?, text_sha256?, attachments, attachment_bytes, bytes?, unasked?, gate_word, screen,
 refused?, error?, sent_id?, sent_thread?}`. Ids, addresses, counts, sizes and SHA-256 of the
 text, never the text, the subject or a file name. `sent_id` is the field the sent reader's
@@ -471,7 +472,10 @@ text, never the text, the subject or a file name. `sent_id` is the field the sen
 command refuses when the ledger is not declared or the checkout does not write the log. A record
 of a dry run or a refusal that cannot be written is a warning on stderr. A record of a send that
 cannot be written is exit 3: the command says loudly that the mail **was sent**, prints the
-record to append by hand, and never sends it again.
+record to append by hand, and never sends it again. `failed` is a send Gmail refused (nothing
+went out); `unknown` is a connection that failed during the upload, or an answer with no message
+id: the command says Gmail may or may not have taken it, to look in the mailbox's Sent mail
+before trying again, and never says nothing was sent.
 
 ### The login (`mail-login`)
 
@@ -581,7 +585,7 @@ run it the same way.
 | `ensure [--source …] [--dry-run]` | creates or renews the watch and the subscriptions now (for Chat, one line per space, a refused one as polled, and one for the new-space subscription; 1 when a space is neither subscribed nor polled, or the new-space subscription failed) | 0 · 1 |
 | `mail-send forward\|copy-in\|note …` | [Sending mail](#sending-mail-mail-send) | 0 · 1 · 2 · 3 |
 | `mail-login --client <file> [--paste]` | [The login](#the-login-mail-login) | 0 · 1 · 2 |
-| `status` | one row each, `ok`, `missing` or `differs` with the fix: settings complete; token file present, 0600, with the scopes; the Pub/Sub objects reachable; the watch or subscription and its expiry; last pull; standing problems; each script matching its template; the units active; each wake file in `wake.files` with inputs. For the readers (under `gmail-read`, or under `gmail` when `streams.gmail` is set or a reader is installed): the settings; each account readable (one `gws-axi gmail search --limit 1`); each reader, and each installed admin script, matching its template. For Chat, one row per space: its type and whether its subscription is `ACTIVE` and not lapsed, `ok` and polled (naming Google's refusal), or the error that kept it from either; `chat new spaces` (with `new_space_events`: the subscription, or a token without `chat.memberships.readonly`, `differs` with the `login` command); `chat reactions` (when a reaction is set: `differs` with the `login` command while the token lacks `chat.messages.reactions.create`) | 0 · 1 |
+| `status` | one row each, `ok`, `missing` or `differs` with the fix: settings complete; token file present, 0600, with the scopes; the Pub/Sub objects reachable; the watch or subscription and its expiry; last pull; standing problems; each script matching its template; the units active; each wake file in `wake.files` with inputs. For the readers (under `gmail-read`, or under `gmail` when `streams.gmail.accounts` is set or a reader is installed): the settings; each account readable (one `gws-axi gmail search --limit 1`); each reader, and each installed admin script, matching its template. For Chat, one row per space: its type and whether its subscription is `ACTIVE` and not lapsed, `ok` and polled (naming Google's refusal), or the error that kept it from either; `chat new spaces` (with `new_space_events`: the subscription, or a token without `chat.memberships.readonly`, `differs` with the `login` command); `chat reactions` (when a reaction is set: `differs` with the `login` command while the token lacks `chat.messages.reactions.create`) | 0 · 1 |
 
 ## Rules
 
