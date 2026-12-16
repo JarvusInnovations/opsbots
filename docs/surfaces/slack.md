@@ -148,7 +148,9 @@ the message, and the answer follows in a thread.
 
 To bring it into a channel, `/invite @<bot>` there and @mention it. Once a person tags it in a
 thread, it hears everyone in that thread for 90 days. It does not hear a channel thread nobody
-tagged it in, unless you list the channel in `streams.slack.watch`.
+tagged it in, unless you list the channel in `streams.slack.watch`, or it has replied in that
+thread itself: then the people who write there after its reply get 👀 and ⚙️ as in a tagged
+thread (within `listen_to`; `"joined_threads": false` turns this off).
 
 The bot is not told when it is added to a channel. After you invite it to a channel it should
 follow, @mention it there and ask, or add the channel's id to `watch` yourself. Messages posted
@@ -168,6 +170,8 @@ Each is a key under `streams.slack`, described in the skill's
 - **Only you, or you and a few trusted people,** may DM it: `listen_to` with `operators` or
   `trusted`.
 - **Channels it follows** without being tagged: `watch`.
+- **A silent watcher**, one that does not hear the people in a thread it has replied in:
+  `"joined_threads": false`.
 - **Another of your bots** in the same channel: `peers`.
 - **Screening** each draft against a written policy before it goes to an internal or external
   channel: `screen`, with an Anthropic API key of the bot's own.

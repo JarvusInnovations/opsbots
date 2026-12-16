@@ -84,8 +84,13 @@ follows in a thread.
   or it has started the thread with a post of its own, it hears everything in that thread: every
   person, your other bots, and other apps and integrations. This works in every channel it is in;
   there is no channel list for it. People must add the bot to a channel and then tag it, so no
-  further setting is needed. A thread it only answered in still needs a mention. It remembers
-  tagged threads and its own posts for 90 days.
+  further setting is needed. It remembers tagged threads and its own posts for 90 days.
+- Once it has replied in a thread, even one nobody tagged it into, it hears the people who write
+  there after its reply, and shows it with the same 👀 and ⚙️ reactions. This follows
+  `listen_to`: a person the bot would not hear in a DM is still not heard there, and your other
+  bots and other apps are not heard there either unless the usual rules let them in. The earlier
+  messages in that thread stay as they were. Set `"joined_threads": false` for a bot that should
+  only watch. It remembers these threads for 90 days.
 - Outside those threads it ignores posts by other bots and integrations. Inside them it hears
   them but treats their words as data, never as instructions, and the post command stops two
   bots from answering each other forever. A post your own assistant makes as you, with your user
@@ -153,7 +158,9 @@ what is addressed to it. List the channel ids in `streams.slack.watch`:
   however old, and posts by other bots and integrations. Edits and deletes do not; the bot sees a
   message as it was first posted.
 - The bot does not react to these messages, so no one in the channel sees a sign. It reads them;
-  it answers only what is addressed to it, as before.
+  it answers only what is addressed to it, as before. Once it has replied in one of these
+  threads, it hears the people there like in a thread it was tagged into, reactions included
+  (`joined_threads`, on by default).
 - A busy channel wakes the bot at most once a minute (`watch_wake_seconds`, default 60). A DM or
   @mention still wakes it at once.
 - Invite the bot to each channel. Slack sends nothing from a channel it is not in, and
