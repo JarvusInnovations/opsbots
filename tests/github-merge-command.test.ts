@@ -306,6 +306,21 @@ describe("opsbot-github merge: its scope", () => {
     change(e, S, (_pr, _files, w) => { w.contents[`${SELF}@${BASE}:opsbot.json`] = JSON.stringify({ name: "testbot" }); });
     refused(e, ok, /changes merge in opsbot\.json/);
   });
+
+  test("a PR that changes streams.gmail.send in opsbot.json is refused: mail-send's scope is a person's merge", () => {
+    const e = bot();
+    const send = { account: "ops@example.org", allow: ["pat@example.org"], kinds: { note: { unasked: false } } };
+    change(e, S, (_pr, files, w) => {
+      files.push(f("opsbot.json"));
+      w.contents[`${SELF}@${BASE}:opsbot.json`] = JSON.stringify({ name: "testbot", streams: { gmail: { send } } });
+      w.contents[`${SELF}@${SHA}:opsbot.json`] = JSON.stringify({ name: "testbot", streams: { gmail: { send: { ...send, allow: ["pat@example.org", "@example.net"] } } } });
+    });
+    refused(e, ok, /send-scope,changes streams\.gmail\.send in opsbot\.json/);
+    change(e, S, (_pr, _files, w) => { w.contents[`${SELF}@${SHA}:opsbot.json`] = JSON.stringify({ name: "testbot", streams: { gmail: { send, accounts: [] } } }); });
+    const r = merge(e, [...ok, "--dry-run"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.stdout).toContain("mail-send's scope does not");
+  });
 });
 
 describe("opsbot-github merge: the kit-update exception", () => {
@@ -565,6 +580,13 @@ describe("one guard for the sync and the merge command", () => {
     const h = repoTs.guardedCommit(e.root);
     expect(h).toMatchObject({ kind: "merge-scope", path: "opsbot.json" });
     expect(repoTs.pushCommits(e.root)).toContain("when it changes the merge scope");
+  });
+
+  test("the sync holds a commit that changes streams.gmail.send", () => {
+    const e = repoWithRemote();
+    commit(e, "opsbot.json", JSON.stringify({ name: "t", merge: { repos: [APP] }, streams: { gmail: { send: { account: "ops@example.org", allow: ["@example.net"] } } } }));
+    expect(repoTs.guardedCommit(e.root)).toMatchObject({ kind: "send-scope", path: "opsbot.json" });
+    expect(repoTs.pushCommits(e.root)).toContain("when it changes mail-send's scope");
   });
 
   test("the sync holds bin/ in another case", () => {
