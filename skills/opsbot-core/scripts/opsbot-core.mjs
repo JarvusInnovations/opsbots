@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-145-gad8e865" : "dev";
+    VERSION = true ? "v0.24.0-152-ge8cfc00" : "dev";
   }
 });
 
@@ -2040,7 +2040,7 @@ var init_reference = __esm({
       {
         group: "Liveness (run by system timers)",
         commands: [
-          { usage: "watchdog [--dry-run]", summary: "When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps." },
+          { usage: "watchdog [--dry-run]", summary: "Silence counts from the later of the last cycle and the last wake from sleep. Past `watchdog_minutes`: a cycle holding the checkout is alive; a session mid-turn is alive up to `working_minutes`, then noted to the operator once (level `note`, no outage); otherwise tell the operator once per outage through `escalate.d/` (level `urgent`) and record a `stopped` outage from the start of the silence. Stands down while the bot sleeps." },
           {
             usage: "nudge [--now [--reason TEXT]] [--dry-run]",
             summary: "Re-issue `loop.prompt` to the named agent when the loop is quiet, unlocked, past cooldown and idle. `--now` (for listeners) skips the quiet test. A `working` agent whose own session log shows its turn ended (background work only) is prompted anyway, with a note. While the bot sleeps only `--now` acts, and it wakes it. Every reply ends with `outcome:`, the word to test (the prose is for people): `woke` or `nudged` when the prompt was typed, `cooldown` when another nudge typed it moments ago or is typing it now (one nudge at a time holds the marker), `refused` for any other reason not to (lock, mid-turn, blocked, asleep, quiet), `cannot` (exit 1) when the runtime failed, `dry-run`."
@@ -4271,6 +4271,9 @@ function validateSettings(raw) {
     for (const k of LIVENESS_KEYS) posInt(liveness, k, "liveness.");
     const iv = liveness.interval_minutes;
     if (typeof iv === "number" && iv > 60) problems.push("liveness.interval_minutes must be 60 or less");
+    const wm = typeof liveness.watchdog_minutes === "number" ? liveness.watchdog_minutes : DEFAULT_LIVENESS.watchdog_minutes;
+    const wk = liveness.working_minutes;
+    if (typeof wk === "number" && wk < wm) problems.push(`liveness.working_minutes (${wk}) must be at least liveness.watchdog_minutes (${wm})`);
   }
   const runtime = obj(raw, "runtime", "", true);
   if (runtime) {
@@ -4313,7 +4316,11 @@ function validateSettings(raw) {
   }
   const check = obj(raw, "check", "", false);
   if (check) {
-    allow(check, "check.", ["full_minutes"]);
+    allow(check, "check.", ["full_minutes", "tell_after"]);
+    const ta = check.tell_after;
+    if (ta !== void 0 && (typeof ta !== "number" || !Number.isInteger(ta) || ta < 1)) {
+      problems.push("check.tell_after must be a whole number of checks, 1 or more (1 tells the operator at the first failure)");
+    }
     const fm = check.full_minutes;
     if (fm !== void 0 && (typeof fm !== "number" || !Number.isInteger(fm) || fm < 0)) {
       problems.push("check.full_minutes must be a whole number of minutes, 0 or more (0 turns fast checks off)");
@@ -4473,6 +4480,7 @@ function withDefaults(raw, root) {
   const liveness = Object.fromEntries(
     LIVENESS_KEYS.map((k) => [k, pick(lv[k], DEFAULT_LIVENESS[k])])
   );
+  if (lv.working_minutes === void 0) liveness.working_minutes = Math.max(liveness.working_minutes, liveness.watchdog_minutes);
   if (schedule === "monitor") {
     if (lv.nudge_minutes === void 0) liveness.nudge_minutes = MONITOR_NUDGE_MINUTES;
     if (lv.nudge_cooldown_minutes === void 0) liveness.nudge_cooldown_minutes = MONITOR_NUDGE_MINUTES;
@@ -4507,7 +4515,10 @@ function withDefaults(raw, root) {
     repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
-    check: { full_minutes: isObj4(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
+    check: {
+      full_minutes: isObj4(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes,
+      tell_after: isObj4(raw.check) && typeof raw.check.tell_after === "number" ? raw.check.tell_after : DEFAULT_CHECK.tell_after
+    },
     sleep: isObj4(raw.sleep) ? {
       after_minutes: pick(raw.sleep.after_minutes, DEFAULT_SLEEP.after_minutes),
       probe_minutes: pick(raw.sleep.probe_minutes, DEFAULT_SLEEP.probe_minutes),
@@ -4677,7 +4688,7 @@ var init_settings = __esm({
     MODE_MODEL = { strategist: "fable", dispatcher: "opus" };
     DEFAULT_MEMORY = { dir: "memory", review_days: 7 };
     DEFAULT_ROUTINES = { dir: "routines" };
-    DEFAULT_CHECK = { full_minutes: 10 };
+    DEFAULT_CHECK = { full_minutes: 10, tell_after: 2 };
     DEFAULT_SLEEP = { after_minutes: 60, probe_minutes: 10, max_minutes: 480, compact: true };
     LOG_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
     LEDGER_RESERVED = ["ledger", "hash"];
@@ -4693,6 +4704,7 @@ var init_settings = __esm({
     };
     DEFAULT_LIVENESS = {
       watchdog_minutes: 60,
+      working_minutes: 180,
       nudge_minutes: 50,
       nudge_cooldown_minutes: 50,
       wake_cooldown_minutes: 10,
@@ -11360,7 +11372,27 @@ function sleepStatusLine(s, st) {
   const next3 = iso((parseIso(lastLook) ?? 0) + (s.sleep?.probe_minutes ?? 10) * 6e4);
   return `asleep since ${hhmm3(st.began)}, next look ${hhmm3(next3)}, wake by ${hhmm3(wakeBy(s, st).at)}`;
 }
-var SLEEP_STATE, hhmm3, SLASH_COMMAND;
+function writeWoke(root, st, now) {
+  const w = { at: iso(now), woken_at: st.woken?.at ?? null, reason: st.woken?.reason ?? "a cycle began with no wake recorded" };
+  writeFileSync8(gitPath(root, WOKE_STATE), `${JSON.stringify(w)}
+`);
+}
+function readWoke(root) {
+  try {
+    const v = JSON.parse(readFileSync13(gitPath(root, WOKE_STATE), "utf8"));
+    return v && typeof v === "object" && typeof v.at === "string" && parseIso(v.at) !== null ? v : null;
+  } catch {
+    return null;
+  }
+}
+function lastWakeLine(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (l.outcome === "wake" && typeof l.at === "string") return l.at;
+  }
+  return null;
+}
+var SLEEP_STATE, hhmm3, SLASH_COMMAND, WOKE_STATE;
 var init_sleep = __esm({
   "src/opsbot-core/sleep.ts"() {
     "use strict";
@@ -11375,6 +11407,7 @@ var init_sleep = __esm({
     SLEEP_STATE = "opsbot-sleep";
     hhmm3 = (t) => `${t.slice(11, 16)}Z`;
     SLASH_COMMAND = /^\/[A-Za-z][\w:.-]*(?:\s|$)/;
+    WOKE_STATE = "opsbot-woke";
   }
 });
 
@@ -11560,6 +11593,25 @@ var init_args = __esm({
 });
 
 // src/opsbot-core/commands/check.ts
+function failureRun(lines, input) {
+  let n = 1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!CHECK_OUTCOMES.includes(l.outcome)) continue;
+    const fast = l.fast === true || l.check === "fast";
+    if (l.outcome === "nothing-new" && !fast) break;
+    const ran = !!l.inputs && typeof l.inputs === "object" && input in l.inputs;
+    if (!ran) continue;
+    const failed = Array.isArray(l.failed) && l.failed.some((f) => f?.input === input);
+    if (!failed) break;
+    n++;
+  }
+  return n;
+}
+function tellLine(input, run3, after) {
+  if (CORE_FAILURES.includes(input) || run3 >= after) return `yes \xB7 failed ${run3} check${run3 === 1 ? "" : "s"} in a row`;
+  return `not yet \xB7 failed ${run3} of ${after} checks in a row; logged, and read again at the next check`;
+}
 function gateWordIn(text, word) {
   if (!/^[A-Z]{3,}$/.test(word)) return false;
   return new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "u").test(text ?? "");
@@ -11738,10 +11790,19 @@ function sweep(root, opts) {
   if (blocked) failed("commit", `cannot commit: ${blocked}`);
   const failedList = () => inputs.filter((i) => !i.ok).map((i) => ({ input: i.input, error: i.error ?? "" }));
   let outcome = failedList().length ? "degraded" : NEW > 0 ? "new" : "nothing-new";
-  return { check: branchState(root, branch, settings, { opts, fast, outcome, inputs, items, recorded, NOW, SINCE, startMs: startMs2, blocked, failed, failedList, realInputs }) };
+  const runs = /* @__PURE__ */ new Map();
+  if (outcome === "degraded") {
+    let before = [];
+    try {
+      before = readCycleLog(root);
+    } catch {
+    }
+    for (const f of failedList()) if (!CORE_FAILURES.includes(f.input)) runs.set(f.input, failureRun(before, f.input));
+  }
+  return { check: branchState(root, branch, settings, { opts, fast, outcome, inputs, items, recorded, NOW, SINCE, startMs: startMs2, blocked, failed, failedList, realInputs, runs }) };
 }
 function finishCheck(root, settings, o) {
-  const { outcome, fast, items, NEW, startMs: startMs2, realInputs, failedList } = o;
+  const { outcome, fast, items, NEW, startMs: startMs2, realInputs, failedList, runs } = o;
   const cur = readWatermark(root);
   const n = realInputs().length;
   const code = outcome === "nothing-new" ? 0 : outcome === "new" ? 10 : 20;
@@ -11752,7 +11813,7 @@ function finishCheck(root, settings, o) {
   const fl = failedList();
   const line = outcome === "degraded" ? `degraded \xB7 ${fl.length} failed \xB7 ${NEW} new \xB7 ${n} inputs \xB7 watermark ${cur ?? "none"} (not advanced)` : `new \xB7 ${NEW} new \xB7 ${n} inputs \xB7 watermark ${cur ?? "none"} (not advanced)`;
   const output = { check: line };
-  if (fl.length) output.failed = fl;
+  if (fl.length) output.failed = fl.map((f) => ({ ...f, tell: tellLine(f.input, runs.get(f.input) ?? 1, settings.check.tell_after) }));
   if (NEW > 0) {
     const deco = itemRecall(root, settings, startMs2, items);
     output.items = items.map((it, i) => renderItem(it, i + 1, NEW, settings.gate_word, deco.byItem[i]));
@@ -11816,7 +11877,7 @@ function branchState(root, branch, settings, c) {
       }
     }
   }
-  return { ...finishCheck(root, settings, { outcome, fast, items, NEW, startMs: startMs2, realInputs, failedList }), program };
+  return { ...finishCheck(root, settings, { outcome, fast, items, NEW, startMs: startMs2, realInputs, failedList, runs: c.runs }), program };
 }
 function checkCommand(args) {
   const { flags } = parseArgs(args, { bool: ["no-commit", "peek"] }, CHECK_USAGE);
@@ -11840,7 +11901,7 @@ function checkCommand(args) {
   }
   return r.output;
 }
-var MARGIN_MINUTES, FIRST_RUN_HOURS, CHECK_USAGE, CORE_FIELDS;
+var MARGIN_MINUTES, FIRST_RUN_HOURS, CHECK_USAGE, CORE_FAILURES, CORE_FIELDS;
 var init_check = __esm({
   "src/opsbot-core/commands/check.ts"() {
     "use strict";
@@ -11859,6 +11920,7 @@ var init_check = __esm({
     MARGIN_MINUTES = 30;
     FIRST_RUN_HOURS = 24;
     CHECK_USAGE = "check [--no-commit] | check --peek";
+    CORE_FAILURES = ["watermark", "commit", "heartbeat.d"];
     CORE_FIELDS = ["key", "at", "conv", "kind", "from"];
   }
 });
@@ -14501,6 +14563,11 @@ function cycleBegin(forceFull, skip = []) {
     }
   }
   if (slept) {
+    const endedAt = nowMs();
+    try {
+      writeWoke(root, slept, endedAt);
+    } catch {
+    }
     clearSleep(root);
     appendCycleLine(root, wakeLogLine(slept, nowMs()));
   }
@@ -15019,34 +15086,84 @@ function watchdogCommand(args) {
   const { settings, text } = loadSettings(root);
   const now = nowMs();
   const watch = settings.liveness.watchdog_minutes;
+  const working = settings.liveness.working_minutes;
   const told = gitPath(root, "opsbot-watchdog");
+  const toldWorking = gitPath(root, "opsbot-watchdog-working");
   const blocked = blockedBy(root);
   const last = lastCycleTime(root);
   let linesRead = null;
   const lines = () => linesRead ??= readCycleLog(root);
   const open5 = openOutage(root);
+  const resumedAt = () => lines().find((l) => CYCLE_OUTCOMES.includes(l.outcome) && l.at > open5)?.at ?? last;
   const asleep = activeSleep(root, settings);
   if (asleep) {
     const said = `asleep \xB7 ${sleepStatusLine(settings, asleep)}; the sleep timer watches`;
     if (open5 && last && last > open5 && !blocked && !dry) {
-      const resumed = lines().find((l) => CYCLE_OUTCOMES.includes(l.outcome) && l.at > open5)?.at ?? last;
+      const resumed = resumedAt();
       recordOutageEnd(root, open5, resumed);
       return { watchdog: `${said} \xB7 outage from ${open5} ended ${resumed}` };
     }
     return { watchdog: said };
   }
-  const gap = last ? now - (parseIso(last) ?? now) : null;
-  if (gap !== null && gap < watch * 6e4) {
-    if (open5 && last > open5) {
-      const resumed = lines().find((l) => CYCLE_OUTCOMES.includes(l.outcome) && l.at > open5)?.at ?? last;
-      if (blocked) return { watchdog: `alive \xB7 last cycle ${last} \xB7 the outage from ${open5} ended at ${resumed}; not recorded while ${blocked}` };
-      if (dry) return { watchdog: `alive \xB7 would record the end of the outage from ${open5} at ${resumed}` };
-      recordOutageEnd(root, open5, resumed);
-      return { watchdog: `alive \xB7 last cycle ${last} \xB7 outage from ${open5} ended ${resumed}` };
-    }
-    return { watchdog: `alive \xB7 last cycle ${last}, ${Math.floor(gap / 6e4)} min ago` };
+  const sinceMs2 = (t) => t ? now - (parseIso(t) ?? now) : null;
+  let woke = readWoke(root)?.at ?? null;
+  let from = later(last, woke);
+  let gap = sinceMs2(from);
+  if (gap !== null && gap >= watch * 6e4 && !woke) {
+    woke = lastWakeLine(lines());
+    from = later(last, woke);
+    gap = sinceMs2(from);
   }
-  const started = last ?? "never";
+  const fromWake = !!woke && from === woke && woke !== last;
+  const quietFor = gap !== null ? Math.floor(gap / 6e4) : 0;
+  const closeOutage = (said) => {
+    if (!(open5 && last && last > open5)) return null;
+    const resumed = resumedAt();
+    if (blocked) return { watchdog: `${said} \xB7 the outage from ${open5} ended at ${resumed}; not recorded while ${blocked}` };
+    if (dry) return { watchdog: `${said} \xB7 would record the end of the outage from ${open5} at ${resumed}` };
+    recordOutageEnd(root, open5, resumed);
+    return { watchdog: `${said} \xB7 outage from ${open5} ended ${resumed}` };
+  };
+  if (gap !== null && gap < watch * 6e4) {
+    const said = fromWake && (!last || woke > last) ? `alive \xB7 woke from sleep ${woke}, ${quietFor} min ago; no cycle logged since yet` : `alive \xB7 last cycle ${last}`;
+    return closeOutage(said) ?? { watchdog: fromWake ? said : `${said}, ${quietFor} min ago` };
+  }
+  const v = judgeLock(root, settings.lock_max_minutes);
+  if (v.state === "held") {
+    return closeOutage(`alive \xB7 a cycle holds the checkout since ${v.hold.started}`) ?? { watchdog: `alive \xB7 a cycle holds the checkout since ${v.hold.started}` };
+  }
+  const started = from ?? "never";
+  const found2 = runtimeFor(settings).get(settings.runtime.agent);
+  const turn = found2.ok && found2.status === "working" ? sessionIdle(root, settings.runtime.agent, found2) : null;
+  const midTurn = turn && !turn.idle && turn.since ? turn.since : null;
+  if (midTurn) {
+    const since2 = `mid-turn since ${midTurn.slice(11, 16)}Z`;
+    if (gap !== null && gap < working * 6e4) {
+      return { watchdog: `alive \xB7 ${since2}; no cycle for ${quietFor} min (working limit ${working})` };
+    }
+    const said = `working \xB7 working for ${quietFor} minutes without a cycle (${since2})`;
+    if (existsSync23(toldWorking) && readFileSync23(toldWorking, "utf8").split("\n")[0] === started) {
+      return { watchdog: `${said} \xB7 the operator already told` };
+    }
+    const message2 = [
+      `${settings.mark} ${settings.name} has been working for ${quietFor} minutes without logging a cycle (last ${fromWake ? "woke from sleep" : "cycle"} ${humanTime(parseIso(started) ?? now, settings.timezone)}).`,
+      `The session is busy, not stopped: it is mid-turn, most likely on a long request. Nothing new is read or answered until the turn ends.`,
+      "This is a note, not an outage. The watchdog will not repeat it for the same stretch, and pages if the turn ends with no cycle."
+    ].join("\n");
+    if (dry) return { watchdog: `${said} \xB7 would note it to the operator`, message: message2.split("\n") };
+    const results2 = escalate(root, settings, text, message2, "note");
+    if (results2 === null) {
+      setExit(1);
+      return { watchdog: `${said} \xB7 cannot tell the operator: no script in opsbot.d/escalate.d/` };
+    }
+    if (!results2.some((r) => r.ok)) {
+      setExit(1);
+      return { watchdog: `${said} \xB7 cannot tell the operator: every escalation script failed`, escalations: results2 };
+    }
+    writeFileSync16(toldWorking, `${started}
+`);
+    return { watchdog: `${said} \xB7 the operator noted`, escalations: results2 };
+  }
   if (existsSync23(told) && readFileSync23(told, "utf8").split("\n")[0] === started) {
     return { watchdog: `stopped since ${started} \xB7 the operator already told` };
   }
@@ -15057,7 +15174,6 @@ function watchdogCommand(args) {
     const h = parseIso(hold.started);
     seen.push(`A cycle took hold of the checkout${h !== null ? ` at ${humanTime(h, settings.timezone)}` : ""} and has not let go.`);
   }
-  const found2 = runtimeFor(settings).get(settings.runtime.agent);
   if (found2.ok) {
     if (found2.status === "blocked") seen.push("The bot's session is waiting at a permission or question dialog.");
   } else if (found2.code === "agent_not_found") {
@@ -15066,10 +15182,10 @@ function watchdogCommand(args) {
   const hook = lastHookFailure(lines());
   if (hook) seen.push(`The last cycle to begin stopped at its hook: ${hook}.`);
   if (seen.length === 0) seen.push("Nothing outside the session shows why.");
-  const first = last ? `${settings.mark} ${settings.name} has logged no cycle since ${humanTime(parseIso(last), settings.timezone)}, over ${watch} minutes ago, so nothing is being read or answered.` : `${settings.mark} ${settings.name} has never logged a cycle in this checkout, so nothing is being read or answered.`;
+  const first = !from ? `${settings.mark} ${settings.name} has never logged a cycle in this checkout, so nothing is being read or answered.` : fromWake ? `${settings.mark} ${settings.name} woke from sleep at ${humanTime(parseIso(from), settings.timezone)} and has logged no cycle since, over ${watch} minutes ago, so nothing is being read or answered.` : `${settings.mark} ${settings.name} has logged no cycle since ${humanTime(parseIso(from), settings.timezone)}, over ${watch} minutes ago, so nothing is being read or answered.`;
   const message = [first, ...seen, "The watchdog will not repeat this for the same stop."].join("\n");
   if (dry) return { watchdog: `stopped since ${started} \xB7 would tell the operator`, message: message.split("\n") };
-  const results = escalate(root, settings, text, message);
+  const results = escalate(root, settings, text, message, "urgent");
   if (results === null) {
     setExit(1);
     return {
@@ -15090,8 +15206,8 @@ function watchdogCommand(args) {
   if (!open5) {
     recordOutage(root, {
       kind: "stopped",
-      started: last ?? nowIso(),
-      note: `no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`
+      started: from ?? nowIso(),
+      note: `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`
     });
   }
   return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage recorded`, escalations: results };
@@ -15108,12 +15224,12 @@ function lastHookFailure(lines) {
   }
   return null;
 }
-function escalate(root, settings, text, message) {
+function escalate(root, settings, text, message, level = "urgent") {
   const scripts = discover(root, "escalate").scripts;
   if (scripts.length === 0) return null;
   const configPath = configSnapshot(root, text);
   return scripts.map((s) => {
-    const r = runScript(s, root, baseEnv(root, settings, configPath, "escalate"), `${message}
+    const r = runScript(s, root, baseEnv(root, settings, configPath, "escalate", { OPSBOT_ESCALATE_LEVEL: level }), `${message}
 `);
     return { script: s.name, ok: r.code === 0, error: r.code === 0 ? "" : `exit ${r.code}: ${firstLine(r.stderr) || "no message"}` };
   });
@@ -15129,7 +15245,7 @@ function sessionIdle(root, agent, found2) {
       if (evs.length === 0) return { idle: false, why: `${agent} is working (mid-turn; no session log to check)`, blocked: false };
       if (!evs.some((e) => e.type === "assistant")) return { idle: false, why: `${agent} is working (mid-turn; the session log's tail shows no turn)`, blocked: false };
       const t = turnEnded(evs);
-      if (!t.ended) return { idle: false, why: `${agent} is working (mid-turn since ${t.since.slice(11, 16)}Z)`, blocked: false };
+      if (!t.ended) return { idle: false, why: `${agent} is working (mid-turn since ${t.since.slice(11, 16)}Z)`, blocked: false, since: t.since };
       return { idle: true, via: ` \xB7 the runtime said working, but the session log shows the turn ended${t.at ? ` at ${t.at.slice(11, 16)}Z` : ""} (background work only)` };
     }
     case "blocked":
@@ -15236,6 +15352,7 @@ ${reason}
   writeFileSync16(marker, stamp);
   return { nudge: `${wake2 ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
 }
+var later;
 var init_liveness = __esm({
   "src/opsbot-core/commands/liveness.ts"() {
     "use strict";
@@ -15249,6 +15366,7 @@ var init_liveness = __esm({
     init_coldstart();
     init_sleep();
     init_state();
+    later = (a, b) => !a ? b : !b ? a : a > b ? a : b;
   }
 });
 
