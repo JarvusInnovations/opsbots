@@ -106,6 +106,12 @@ Merge both blocks into `opsbot.json` and fill in two ids:
 - `escalate_dm`: the id of the bot's DM with you (`D…`). Open a DM with the bot in Slack; the
   id is in the conversation's details, or in the URL in a browser.
 
+If you set a `gate_word`, also add `"operators": ["<your user id, U…>"]`. The gate word counts
+only from an operator: the people in `operators`, and anyone in the `escalate_dm` DM. From
+anyone else, in a DM, a channel or a thread, the check marks it `does not count: not from an
+operator`, whoever may talk to the bot. With `escalate_dm` alone, your gate word counts only in
+that DM; with neither set, it counts nowhere on Slack, and `opsbot-slack status` says so.
+
 If `opsbot.json` already has a `wake.files` list, add the entry to it. Commit `opsbot.json`
 and `opsbot.d/`, then check the committed file:
 
@@ -172,6 +178,7 @@ Each is a key under `streams.slack`, described in the skill's
 | What you see | Why | Fix |
 | --- | --- | --- |
 | A cycle is degraded: `no Slack events file at …; is the listener running? (opsbot-core infra status)` | The listener has not run yet | `$core infra install`; then `journalctl --user -u opsbot-mybot-monitor-10-slack-listener` |
+| Your own gate word shows `gate_word: present, does not count: not from an operator` | You are not in `streams.slack.operators`, and the message was not in the `escalate_dm` DM | Add your user id (`U…`) to `operators`, commit, and ask again |
 | `status`: `app-token missing` | No app-level token file | Step 3, the `xapp-` token |
 | The listener will not start | The token file is readable by others | `chmod 600 ~/.config/mybot/slack-app-token` |
 | `slack-axi: signed in, but not in bot mode` | slack-axi holds a user token | `slack-axi auth login --token xoxb-...` with the Bot User OAuth Token |

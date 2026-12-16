@@ -65,7 +65,7 @@ The bot's own files the skill reads and writes:
 | `name`, `mark` | the bot's name (`[a-z][a-z0-9-]*`, used in unit names and cache paths) and the emoji mark every message opens with |
 | `timezone` | IANA zone for the cadence hours and every human-facing time; default `UTC` |
 | `rule_card` | repo path of the rule card the cold-start pack opens with, read at `HEAD`; optional; when set, the file must exist (see `settings validate` below) |
-| `gate_word` | optional; capital letters only; the check flags its presence as a whole word, never judges it; on an item whose adapter says its author cannot give it (`gate_word_void`), the flag says it does not count |
+| `gate_word` | optional; capital letters only; the check flags its presence as a whole word, never judges it; on an item whose adapter says its author cannot give it (`gate_word_void`), the flag says it does not count. The chat adapters (Slack, Discord, WhatsApp) give that mark to every item whose sender is not an operator, on every path; an unset operator list names no one |
 | `display_name` | optional; how the bot names itself in the standard loop prompt; default `name` |
 | `loop.prompt` | optional. Unset (the standard), the kit builds it: `<display_name> cycle[ (<loop.prompt_suffix>)]. Follow the opsbot-core skill: start with \`<core> cycle begin\`.`, where`<core>` is the installed core's path from the repo root (the running shim's when it is inside the repo, else `.agents/skills/opsbot-core/scripts/opsbot-core`, where`npx skills` installs it). With `loop.schedule: "self"` it is prefixed `/loop `; with`"monitor"` it is not. `start`, the nudge and the sleep timer type this prompt, and everything that tells the loop prompt from the operator's words matches it with and without its`/loop `. Set, it is the exact prompt and wins;`settings validate` then adds a note (never a refusal) when it differs from the standard one. With `loop.schedule: "monitor"`an explicit prompt must not start with a slash command (`settings validate` refuses one), since every wake would re-read that command's body |
 | `loop.prompt_suffix` | optional, one line: a keyword or note the standard prompt carries in parentheses after `cycle`, for an operator whose hooks look for a marker in every automated prompt (such as a cold-cache resume keyword) |
@@ -1008,15 +1008,49 @@ distinct `PATH` of the services installed now, and the `PATH` of the process run
 
 | State | When | `install` |
 | --- | --- | --- |
-| `ok` | it resolves on the rendered `PATH`, and from a directory every reference that resolves it also has | writes |
-| `changed` | it resolves on the rendered `PATH` to another file, because a directory the render puts earlier shadows it; the directory it came from is still there | writes, and names the change |
-| `lost` | a reference resolves it from a directory the rendered `PATH` does not have, and the rendered `PATH` does not reach the same file another way (`/bin` and `/usr/bin` on a merged `/usr` are one): it would not be found, or would fall through to another file (a system Node in place of the version manager's) | refuses, naming the command, where it resolves now, and the fix |
+| `ok` | it resolves on the rendered `PATH` to the same file every reference that resolves it has (`/bin` and `/usr/bin` on a merged `/usr` are one) | writes |
+| `changed` | it resolves on the rendered `PATH`, but to another file than a reference has: a version manager's shim in place of the versioned install a shell had, or a directory the render puts earlier | writes, and names it as a note: `now <file>, was <file> (<reference>)` |
+| `changed`, downgrade | as `changed`, and the new file is a system copy (not under the bot user's home, not in a `shims` directory, not a version manager's install) while the old one was a managed install (a version manager's install or shim, a `shims` directory, or anything under the home) | writes; the dry run, `infra status` and the install's steps carry a loud `DOWNGRADE` warning naming the directory to put on the units' `PATH` (the shims directory for a version manager) |
+| `lost` | a reference resolves it and the rendered `PATH` does not resolve it at all | refuses, naming the command, where it resolves now, and the fix |
 | `missing` | it resolves on no `PATH` compared | writes, and names it in a failed step: no render can make it worse, and the fix is to install the tool |
 
-So `install` never writes units that lose a command the units in place, or the shell running
-it, can find. Its refusal names each lost command, the directory it comes from (home as `~`),
-and the two fixes: move the line that puts that directory on `PATH` above the interactive
-guard in `~/.bashrc`, or add the directory to `host.path_prepend`.
+So `install` refuses only when the units would not find a command the units in place, or the
+shell running it, can find. A command that still resolves, to another file, is never a refusal:
+the check cannot tell a better file from a worse one, and refusing a shim in place of the
+versioned install it runs blocked every bootstrapped host. The one case it does flag is a
+system copy taking over from a managed install, which is how #206's listeners ended up on an old
+system Node: that is a loud warning, not a refusal. The refusal names each lost command, the
+directory it comes from (home as `~`), and the two fixes: move the line that puts that
+directory on `PATH` above the interactive guard in `~/.bashrc`, or add the directory to
+`host.path_prepend`.
+
+**A version manager's shims.** asdf runs a tool through its shim with `asdf exec`, which puts the
+tool's versioned install directory (`<data>/installs/<tool>/<version>/bin`) and the plugin's own
+shims directory at the front of the `PATH` of what it runs; a direnv-style export can put it
+there too. The core's shim runs `node`, so when `node` is asdf's, the process running `install`
+is one of those: its `PATH` resolves `node` and every global npm tool in the versioned
+directory, while the rendered `PATH` resolves them to the shims in `<data>/shims`. That is
+`changed`, a note. A file under `<D>/installs/<tool>/<version>/` or `<D>/plugins/<plugin>/shims/`,
+where `<D>/shims` is a directory, is a version manager's: when such a command is lost, the fix
+names `<D>/shims` (home as `~`), with `asdf reshim` first when `<D>/shims/<command>` does not
+exist (a tool installed with `npm -g` and never reshimmed); a downgrade warning names the same.
+No help or warning ever names the versioned directory. mise lays out its data directory the
+same way and is judged the same.
+
+Why: through v0.34.0 a host the bootstrap had just set up refused its first `install` when
+`node` was asdf's, and so did a host with `~/.asdf/shims` already in `host.path_prepend`. The
+rendered `PATH` was right both times; the core's own `PATH`, a reference, carried the versioned
+directory, so `node` "resolved to another file", which was then a loss, and the refusal named
+`~/.asdf/installs/nodejs/<version>/bin` as the directory to prepend. A unit pinned to that
+directory breaks at the next Node upgrade, when asdf removes it.
+
+**A versioned directory in `host.path_prepend`.** An entry that is a version manager's versioned
+install directory (`…/installs/<tool>/<version>[/…]` under a directory named `.asdf`, `asdf` or
+`mise`, `$ASDF_DATA_DIR`, `$MISE_DATA_DIR`, or any directory beside which a `shims` directory
+exists) works until that tool is upgraded. `settings validate` and `infra status` each print a
+`warnings` field, one line per such entry, saying it will go stale and naming the shims
+directory to use in its place (`…/shims`, in the entry's own form). A warning only: it changes
+no exit code and refuses nothing.
 
 **What `status` says.** A service whose `PATH` differs from the rendered one is
 `path-differs`, and its row names the directories `install` would add (`+`) and drop (`-`).

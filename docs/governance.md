@@ -18,8 +18,11 @@ reads at every start.
   against that release before it runs.
 - **Gate words guard actions.** You choose a capital word (`gate_word`). The check marks an item
   that contains it (`gate_word: present`), and marks it `does not count` when its author cannot
-  give it, such as another bot. The check never decides. Your rule card says which actions wait
-  for the word, and from whom.
+  give it. In Slack, Discord and WhatsApp that is everyone who is not an operator (`operators`,
+  and in Slack anyone in the `escalate_dm` DM; in Discord `operator_user_id` too), on every path
+  a message can reach the bot by, and it is never widened by who may talk to the bot: another
+  bot, a stranger in a DM, a colleague in a thread. An empty operator list names no one. The
+  check never decides. Your rule card says which actions wait for the word, and from whom.
 - **Changing itself.** The repo is the bot's to evolve. When its operator asks, it changes its
   routines, rule card, `CLAUDE.md`, protocols, skills, `opsbot.json`, `opsbot.d/` and sheets,
   lands the change itself, and says in the operator's channel what changed and why. Three places

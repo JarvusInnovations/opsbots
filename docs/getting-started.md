@@ -285,7 +285,7 @@ so what runs is what was reviewed. `init` wrote this (your time zone is the host
 | `mark` | yes | The emoji that marks the bot. Its own GitHub posts are told apart by it |
 | `timezone` | no | IANA time zone for working hours, night hours and every time shown to people. Default: `UTC` |
 | `rule_card` | no | Path of the rule card in the repo. It opens the cold-start pack |
-| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves. `opsbot-google mail-send` holds the kinds of mail you have not marked unasked until the bot passes it |
+| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves. It counts only from an operator: in Slack list your user id in `streams.slack.operators` (or give it in the `escalate_dm` DM); from anyone else the check marks it `does not count`. `opsbot-google mail-send` holds the kinds of mail you have not marked unasked until the bot passes it |
 | `streams.gmail.send` | no | Only for `opsbot-google mail-send`: the mailbox it sends from, the addresses it may add (`allow`), which kinds go unasked. Like `merge`, a change to it is a person's merge. The keys are in the [Google guide](surfaces/google-chat.md#sending-mail-optional) |
 | `loop.mode` | no | `strategist` (default) or `dispatcher`. A **strategist** is talked with all day and connects many streams; it runs on the `fable` model with a 750k-token compaction window. A **dispatcher** mostly watches and matches what arrives to known procedures; it runs on `opus` with a 300k window. Start a new bot as a dispatcher and switch once its logs show otherwise ([why](../specs/principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher)) |
 | `loop.schedule` | no | How the session waits for its next cycle. `monitor`: it arms one bounded watch at the end of each cycle, which ends when a wake file gains a line or the next cycle is due; every wait is at most 29 minutes. `self` (default): it schedules its own wakeup with `/loop`. `monitor` is needed for `sleep` |
@@ -424,8 +424,12 @@ puts its tools there. A line below the guard is not seen: on a machine set up by
 version manager's installer (asdf, nvm, pyenv) usually appends its `PATH` line at the end of
 `~/.bashrc`, so the units would not find the `node` and CLIs it provides. `infra install`
 checks every command the units need before it writes and refuses, naming the directory, when
-one you can run now would be lost: move that line above the guard, or list the directory in
-`host.path_prepend` in `opsbot.json`. `$core infra status` marks a unit with any other `PATH`
+one you can run now would not be found at all (one found as another file is a note; a system
+copy in place of a version manager's is a loud `DOWNGRADE` warning): move that line above the guard, or list the directory in
+`host.path_prepend` in `opsbot.json`. A host the bootstrap set up needs neither. For asdf the
+directory is `~/.asdf/shims`, which is what the refusal names; never put a versioned directory
+such as `~/.asdf/installs/nodejs/<version>/bin` there, since the next Node upgrade removes it
+(`settings validate` and `infra status` warn if you do). `$core infra status` marks a unit with any other `PATH`
 `path-differs`, with what an install would add and drop, and warns when
 `opsbot.d/escalate.d/` holds no script, since the watchdog then cannot reach you.
 
