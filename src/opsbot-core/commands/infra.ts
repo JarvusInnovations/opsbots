@@ -17,16 +17,19 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit, usageError } from "../args.js";
 import { absoluteInvocation, cliInvocation, skillDir } from "../invocation.js";
-import { discover } from "../lifecycle.js";
+import { discover, POINT_DIRS, type Point } from "../lifecycle.js";
 import { firstLine, requireRoot, run } from "../repo.js";
 import { loadSettings, streamEnvOf, type Settings } from "../settings.js";
 import { readSleep, sleepStatusLine } from "../sleep.js";
 import { runtimeFor } from "../runtime.js";
 import { WRITER_KEY, markWriter } from "./logbranch.js";
+import {
+  addNeeds, deltaText, judgeNeeds, lossFixes, pathDelta, scriptNeeds, tilde, verdictLine, type Reference, type Verdict,
+} from "../unitpath.js";
 
 export const INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
 
@@ -105,9 +108,16 @@ export function loginPath(): { path: string | null; why: string } {
   return loginCache;
 }
 
-/** The PATH the units carry: the login PATH, else this process's own. */
-export function unitPathValue(): string {
-  return loginPath().path ?? process.env.PATH ?? BASE_PATH;
+/** `host.path_prepend` with `~/` as the bot user's home. */
+export function prependDirs(s: Settings): string[] {
+  const home = userInfo().homedir;
+  return s.unitPath.prepend.map((d) => (d.startsWith("~/") ? join(home, d.slice(2)) : d));
+}
+
+/** The PATH the units carry (specs/skills/opsbot-core.md, *The units' PATH*): `host.path_prepend`,
+ * then the login PATH, else this process's own; duplicates dropped, first kept. */
+export function unitPathValue(s: Settings): string {
+  return dedupePath([...prependDirs(s), loginPath().path ?? process.env.PATH ?? BASE_PATH].join(":"));
 }
 
 /** The value of a unit's Environment=PATH= line, or null when it has none. */
@@ -123,7 +133,7 @@ export function renderUnits(root: string, s: Settings): { units: Unit[]; problem
   const base = {
     NAME: s.name,
     ROOT: root,
-    PATH: unitPathValue(),
+    PATH: unitPathValue(s),
     CORE: core,
     INTERVAL: String(interval).padStart(2, "0"),
     OFFSET: String(Math.floor(interval / 2)).padStart(2, "0"),
@@ -184,6 +194,65 @@ export function samePathless(a: string, b: string): boolean {
   return strip(a) === strip(b);
 }
 
+/** The points whose scripts the units run: the monitors, the watchdog's escalation, and the sleep
+ * timer's checks and due scripts. */
+const UNIT_POINTS: Point[] = ["monitor", "escalate", "due", "heartbeat"];
+
+/** Every command the units need from PATH, and who needs it: each service's program (its
+ * shebang and `requires:` lines when it is a file), every script of the points the units run,
+ * and the core's own (`git`, the runtime's `herdr`). */
+export function unitNeeds(root: string, units: Unit[]): Array<{ command: string; by: string[] }> {
+  const needs = new Map<string, Set<string>>();
+  for (const u of units) {
+    if (!u.file.endsWith(".service")) continue;
+    const exec = u.content.match(/^ExecStart=(\S+)/m)?.[1];
+    if (!exec) continue;
+    // a monitor's own script is read with its point's, below
+    if (exec.startsWith(`${join(root, "opsbot.d")}/`)) continue;
+    if (isAbsolute(exec)) addNeeds(needs, scriptNeeds(exec), exec === absoluteInvocation().split(" ")[0] ? "opsbot-core" : u.file);
+    else addNeeds(needs, [exec], u.file);
+  }
+  for (const p of UNIT_POINTS) {
+    for (const sc of discover(root, p).scripts) addNeeds(needs, scriptNeeds(sc.path), `${POINT_DIRS[p]}/${sc.name}`);
+  }
+  addNeeds(needs, ["git"], "opsbot-core");
+  if (!process.env.OPSBOT_RUNTIME_FAKE) addNeeds(needs, ["herdr"], "the nudge, watchdog and sleep timer (runtime herdr)");
+  return [...needs.entries()].map(([command, by]) => ({ command, by: [...by].sort() }));
+}
+
+/** The PATHs a render is compared with: this process's own first (a loss there names the
+ * directory the operator knows), then each distinct PATH of the services installed now. */
+export function pathReferences(dir: string, s: Settings): Reference[] {
+  const refs: Reference[] = [];
+  if (process.env.PATH) refs.push({ label: "this shell", path: process.env.PATH });
+  const seen = new Set<string>();
+  for (const f of installed(s)) {
+    if (!f.endsWith(".service")) continue;
+    let p: string | null = null;
+    try { p = unitPathOf(readFileSync(join(dir, f), "utf8")); } catch { /* unreadable: no reference */ }
+    if (p !== null && !seen.has(p)) {
+      seen.add(p);
+      refs.push({ label: `the installed ${f}`, path: p });
+    }
+  }
+  return refs;
+}
+
+/** The check before a write: the verdict per need and the ones that block it. */
+export function pathCheck(root: string, s: Settings, units: Unit[]): { verdicts: Verdict[]; lost: Verdict[]; rendered: string } {
+  const rendered = unitPathValue(s);
+  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
+  return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
+}
+
+/** The `commands` field: every need that is not ok, or that all resolve. */
+function commandsField(verdicts: Verdict[]): string | string[] {
+  const home = userInfo().homedir;
+  const bad = verdicts.filter((v) => v.state !== "ok");
+  if (!bad.length) return `all ${verdicts.length} commands the units need resolve on the rendered PATH`;
+  return bad.map((v) => `${v.state}: ${verdictLine(v, home)}`);
+}
+
 function systemctl(args: string[]): { ok: boolean; out: string } {
   const bin = process.env.OPSBOT_SYSTEMCTL || "systemctl";
   const r = run(bin, ["--user", ...args], { timeoutMs: 60_000 });
@@ -219,31 +288,41 @@ export function infraCommand(args: string[]): Record<string, unknown> {
   if (sub === "status") {
     const { units, problems } = renderUnits(root, settings);
     const login = loginPath();
+    const check = pathCheck(root, settings, units);
+    const home = userInfo().homedir;
     const want = new Set(units.map((u) => u.file));
     const rows = units.map((u) => {
       const p = join(dir, u.file);
       const have = existsSync(p) ? readFileSync(p, "utf8") : null;
-      const pathDiffers = have !== null && login.path !== null && unitPathOf(have) !== null && unitPathOf(have) !== login.path;
+      const havePath = have === null ? null : unitPathOf(have);
+      const pathDiffers = login.path !== null && havePath !== null && havePath !== check.rendered;
       const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
       let active = "-";
       if (u.enable && state !== "missing") {
         const r = systemctl(["is-active", u.file]);
         active = firstLine(r.out) || (r.ok ? "active" : "unknown");
       }
-      return { unit: u.file, state, active };
+      const path = pathDiffers ? deltaText(pathDelta(havePath!, check.rendered), home) || "reordered" : "-";
+      return { unit: u.file, state, active, path };
     });
     for (const f of installed(settings)) {
-      if (!want.has(f)) rows.push({ unit: f, state: "orphaned", active: "-" });
+      if (!want.has(f)) rows.push({ unit: f, state: "orphaned", active: "-", path: "-" });
     }
     const bad = rows.filter((r) => r.state !== "current").length;
+    const blocked = check.lost.length > 0;
     const out: Record<string, unknown> = {
-      infra: bad ? `${bad} of ${rows.length} units need \`infra install\`` : `all ${rows.length} units current`,
+      infra: !bad
+        ? `all ${rows.length} units current`
+        : blocked
+          ? `${bad} of ${rows.length} units differ from the render, but \`infra install\` would refuse: it would lose ${check.lost.map((v) => v.command).join(", ")}`
+          : `${bad} of ${rows.length} units need \`infra install\``,
       dir,
       units: rows,
     };
     if (problems.length) out.problems = problems;
+    out.commands = commandsField(check.verdicts);
     if (rows.some((r) => r.state === "path-differs")) {
-      out.path = `path-differs: a service's PATH is not the bot user's login PATH (${login.path}); \`infra install\` writes it`;
+      out.path = `path-differs: a service's PATH is not the rendered one (host.path_prepend, then the bot user's login PATH): ${tilde(check.rendered, home)}; the path column says what \`infra install\` would add (+) and drop (-)`;
     } else if (login.path === null) {
       out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
     }
@@ -256,7 +335,8 @@ export function infraCommand(args: string[]): Record<string, unknown> {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
     }
-    if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
+    if (blocked) out.help = lossFixes(check.lost, home);
+    else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
     return out;
   }
 
@@ -270,11 +350,30 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     const want = new Set(units.map((u) => u.file));
     const stale = installed(settings).filter((f) => !want.has(f));
     const timers = units.filter((u) => u.enable).map((u) => u.file);
+    const check = pathCheck(root, settings, units);
+    const home = userInfo().homedir;
+    const refusal = `the rendered PATH would lose ${check.lost.length === 1 ? "a command" : "commands"} the units need: ${check.lost.map((v) => verdictLine(v, home)).join("; ")}`;
     if (dry) {
-      return {
-        infra: `would write ${units.length} units to ${dir}, remove ${stale.length}, and enable ${timers.join(", ")}`,
+      const out: Record<string, unknown> = {
+        infra: check.lost.length
+          ? `would refuse: ${refusal}`
+          : `would write ${units.length} units to ${dir}, remove ${stale.length}, and enable ${timers.join(", ")}`,
+        path: tilde(check.rendered, home),
+        changes: pathReferences(dir, settings)
+          .filter((r) => r.label !== "this shell")
+          .map((r) => ({ from: r.label, path: deltaText(pathDelta(r.path, check.rendered), home) || "same" })),
+        commands: commandsField(check.verdicts),
         units: units.map((u) => ({ unit: u.file, content: u.content })),
       };
+      if (check.lost.length) {
+        out.help = lossFixes(check.lost, home);
+        setExit(1);
+      }
+      return out;
+    }
+    if (check.lost.length) {
+      // never write units worse than the ones in place: nothing is written
+      throw new AxiError(`not installed: ${refusal}`, "PATH_LOSS", lossFixes(check.lost, home));
     }
     mkdirSync(dir, { recursive: true });
     if (stale.length) {
@@ -293,6 +392,10 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     if (!reload.ok || !en.ok) setExit(1);
     const login = loginPath();
     if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
+    for (const v of check.verdicts) {
+      if (v.state === "changed") steps.push({ step: `PATH ${v.command}`, ok: true, detail: verdictLine(v, home) });
+      if (v.state === "missing") steps.push({ step: `PATH ${v.command}`, ok: false, detail: verdictLine(v, home) });
+    }
     return {
       infra: `${reload.ok && en.ok ? "installed" : "written, but systemctl failed"} · ${units.length} units in ${dir}${stale.length ? ` · removed ${stale.length} no longer wanted` : ""}`,
       steps,

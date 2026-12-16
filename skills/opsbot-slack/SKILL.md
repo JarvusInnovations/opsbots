@@ -141,6 +141,10 @@ before it is recorded, in this order. None of them calls a model.
   give the gate word.
 - `listen_channels` is no longer needed: every channel now hears a person who tags the bot. The
   key is still accepted, changes nothing, and `status` says to remove it.
+- **A bot already running** hears more once it takes these rules: with `listen_to: "operators"`,
+  any person who tags it in a channel, and everyone in that thread, marked not from its operator;
+  a peer in a tagged thread in any channel; another app in a tagged thread, marked `from_bot`,
+  where it was dropped. The post command's loop guard follows them (Peer bots, below).
 - `files: {"save": true}` downloads the message's files through `slack-axi download` to
   `.scratch/slack-files/<conv>/<ts>/<safe name>` and puts `path` on each file of the item. A file
   over `max_bytes` (25 MiB), of a type not in `types` (`image/*`, `application/pdf`, `text/*`), from
@@ -441,7 +445,7 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | `events_file` | where the listener records and the reader reads; also in `wake.files` | `~/.cache/<bot>/slack-events.jsonl` |
 | `receipt_emoji` | the reaction on arrival | `eyes` |
 | `ack_emoji` | the reaction once the check has reported the item | `gear` |
-| `ack_timeout_minutes` | how long the listener keeps nudging and waiting for the read | `30` |
+| `ack_timeout_minutes` | how long the listener waits for an item's key to be seen before it gives up the `ack_emoji` reaction (the nudging is `wake backstop`'s, with its own 30-minute limit) | `30` |
 | `wake_grace_seconds` | how long the listener waits for the session's own monitor to start a cycle before it nudges; `0` nudges at once (`status` says `differs` for anything but a whole number 0 or more) | `20` |
 | `lookback_minutes` | extra window before `$OPSBOT_SINCE` | `30` |
 | `bot_name` | the name the bot posts under, to find its last message in a thread | the bot's `name` |
@@ -473,7 +477,7 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, executable. A file that already matches is left; one that differs is left unless `--force`. Prints what it wrote and left, then the `streams.slack` block and `wake.files` entry (the object form, naming `heartbeat.d/20-slack-events` as its input) to merge (it never writes `opsbot.json`), and the manifest's path | 0 · 2 |
 | `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`); with `config_dir` set, that the store exists; with `screen` set, its command and policy files, and with `screen.key_file` its key file (outside the repo, mode 600, `sk-an`; never printed); with `listen_to`, `trusted`, `report_dropped`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` or `trusted` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok`, saying it is no longer needed and can be removed); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of | 0 all ok · 1 something to fix · 2 |
-| `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | classifies, runs the loop guard in a thread with a peer or another app, screens when configured, checks the posting identity, posts in bot mode, logs (Posting, above) | 0 · 1 · 2 · 3 blocked · 4 screen failed · 5 not the bot · 6 loop guard |
+| `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | classifies, runs the loop guard in a thread with a peer or another app, screens when configured, checks the posting identity, posts in bot mode, logs (Posting, above) | 0 · 1 · 2 · 3 blocked · 4 screen failed · 5 not the bot · 6 loop guard · 7 a mention that notifies nobody |
 | `classify <conv>` | `{conv, class, why, cached}` | 0 · 2 |
 
 Exit 2 is bad usage (an unknown command or flag) or not a bot's repo (no `opsbot.json`).

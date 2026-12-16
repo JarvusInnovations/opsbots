@@ -278,7 +278,7 @@ prints a token. It retries with backoff from 5 seconds, doubling to 5 minutes.
 
 **Problems, once each.** A failure is counted by kind: `sign-in` (no token file, a missing
 scope, a revoked grant, a 401, a 403 naming a scope), `watch`, `pull`, `history`, `write`. When a
-kind has failed for `problem_after_minutes`, or at once for `sign-in` and `payload`, the listener appends
+kind has failed for `problem_after_minutes`, or at once for `sign-in`, the listener appends
 `{"key": "gmail:problem:<kind>:<since>", "type": "problem", "kind": …, "recorded_at": …}` once and
 keeps the detail in the state file. The next success of that kind clears it; a standing problem
 survives a restart. On `sign-in` it waits 30 minutes between tries; the fix is `login`. A failed
@@ -381,6 +381,10 @@ failed, or for the Meet push's health: no state; a problem stands; no subscripti
    "spaces/…/messages/…", "recorded_at": …}` (an edit's key adds `:edit:<event id>`). Never a
    word of the text, never the sender. **Then** the state, **then** the acknowledgement, **then**
    the backstop (`--reason chat`), **then** the receipt.
+5. **The unknown fails loudly.** An event that names no message, or a lookup with no sender,
+   wakes as `unchecked` rather than be dropped, and the first raises the `payload` problem at
+   once. A lifecycle event (`expirationReminder`, `suspended`, `expired`) writes no line: it is
+   logged with its reason and makes the listener ensure every space again.
 6. **Reactions**, when set, as the Slack listener does: reactions follow hearing. `receipt_emoji`
    lands on every message line as it is recorded, whatever its reason (`dm`, `mention`, `space`,
    their polled forms, `unchecked`), so a person who replies in a thread the bot hears whole sees
@@ -399,10 +403,6 @@ failed, or for the Meet push's health: no state; a problem stands; no subscripti
    a 409 counts as done. A failure is logged with the message's name and the status only, and
    three in a row raise the `reaction` problem; a grant without the scope raises it at once and
    makes no call. Neither ever delays a wake.
-5. **The unknown fails loudly.** An event that names no message, or a lookup with no sender,
-   wakes as `unchecked` rather than be dropped, and the first raises the `payload` problem at
-   once. A lifecycle event (`expirationReminder`, `suspended`, `expired`) writes no line: it is
-   logged with its reason and makes the listener ensure every space again.
 
 Problems as for Gmail (`chat:problem:<kind>:<since>`): `sign-in`, `spaces` (the listing, or
 spaces past `max_spaces`), `watch` (a subscription, or a space neither pushed nor polled),

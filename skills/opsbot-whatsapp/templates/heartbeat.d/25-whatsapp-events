@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: whatsapp-axi
 // heartbeat.d: the WhatsApp messages the account's whatsapp-axi daemon kept, as check items,
 // installed by the opsbot-whatsapp skill. Each check reads `whatsapp-axi events` from the cursor
 // less streams.whatsapp.lookback (200) events, and prints one NDJSON item per `message` event and

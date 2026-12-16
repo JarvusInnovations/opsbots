@@ -68,9 +68,15 @@ export function makeBot(opts: { settings?: Record<string, unknown>; points?: str
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "init");
   }
+  // the bot user's login PATH is the test's own, so `infra` never reads the developer's shell
+  // files (a test that is about the login PATH sets its own OPSBOT_LOGIN_SHELL)
+  const login = join(home, "login-shell");
+  writeFileSync(login, `#!/bin/sh\nprintf '\\n__OPSBOT_LOGIN_PATH__=%s\\n' '${(process.env.PATH ?? "/usr/bin:/bin").replace(/'/g, "")}'\n`);
+  chmodSync(login, 0o755);
   const env: Record<string, string> = {
     XDG_CACHE_HOME: join(home, "cache"),
     XDG_CONFIG_HOME: join(home, "config"),
+    OPSBOT_LOGIN_SHELL: login,
   };
   return { root, home, env, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }

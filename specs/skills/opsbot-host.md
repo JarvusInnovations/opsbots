@@ -1,5 +1,9 @@
 # Skill: opsbot-host
 
+> The skill is [`SKILL.md`](../../skills/opsbot-host/SKILL.md), with its
+> [README](../../skills/opsbot-host/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The floor the loop stands on: everything a bot's Linux user needs before `opsbot-core start`
 can run, as one CLI the operator runs as that user. Core is the loop; this is the host. It
 never needs root and never logs into an account.
@@ -14,16 +18,13 @@ skills/opsbot-host/
   scripts/bootstrap.sh      plain bash; runs before node exists; also `opsbot-host bootstrap`
 ```
 
-## Before it runs (root's steps, in the skill's README section)
+## Before it runs (root's steps)
 
-```sh
-sudo useradd --create-home --shell /bin/bash <bot>
-sudo loginctl enable-linger <bot>          # user services and timers run while logged out
-echo '<operator> ALL=(<bot>) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/<bot>-operator
-sudo usermod -aG docker <bot>              # only where Docker is installed and host.docker is not false
-sudo install -d -o <bot> -g <bot> -m 700 /mnt/data/<bot>   # only when the worktree root is on another disk
-```
-
+A few steps need root and come before this CLI runs, once, by someone with sudo: the bot's
+user with a home and bash, lingering for it, the operator's sudo rule to act as it, its `docker`
+group where Docker is installed and `host.docker` is not `false`, and a worktree root on another
+disk when there is one. The commands are in the skill
+([SKILL.md § Before it runs: root's steps](../../skills/opsbot-host/SKILL.md#before-it-runs-roots-steps)).
 Then the operator works as the bot (`sudo -u <bot> -i`), clones the bot's repo, and runs this
 CLI from the checkout.
 
@@ -49,6 +50,7 @@ reboot), so `status` tells the group database from the groups the current sessio
 | `browser.prune_extra` | more regenerable cache paths for `prune`, relative to the profile | none |
 | `worktrees.root` | the treehouse root for every worktree the bot uses: an absolute path, `~/` allowed; the pool directory is `<root>/.treehouse/`, and each pool `<root>/.treehouse/<repo>-<hash>/<n>/<repo>` (treehouse's own layout) | `~` (so the pools are in `~/.treehouse/`, treehouse's default) |
 | `docker` | `false` turns off the docker-group step and its `status` rows | `true` |
+| `path_prepend` | directories put first on the `PATH` of every unit `opsbot-core infra install` writes, for a host whose shell files cannot carry them above `.bashrc`'s interactive guard; read and checked by the core ([The units' PATH](opsbot-core.md#the-units-path)) | none |
 
 Derived from the uid so two bots on one host differ without configuration; a bot set up
 before this skill pins its existing numbers here. `opsbot-core settings validate` accepts
@@ -56,7 +58,8 @@ before this skill pins its existing numbers here. `opsbot-core settings validate
 which the core reads too (`worktree get`, `start`): it refuses a root that is not absolute
 after `~` is expanded, uses `$` variables, is the bot's checkout or inside it, or is inside a
 volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, or the system temp
-directory). The `browser` keys are checked by `browser session` itself: a bad one stops that
+directory). It also checks `host.path_prepend`, which the core reads for the units' `PATH`: a list of
+strings, each absolute or under `~/`, with no `:`, whitespace, `%`, `$`, quote or backslash. The `browser` keys are checked by `browser session` itself: a bad one stops that
 command with exit 2 and leaves the rest of the CLI working.
 
 ## Commands

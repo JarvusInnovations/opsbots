@@ -170,7 +170,7 @@ required key (`name`, `mark`, `runtime.agent`), a `rule_card` that names a file 
 not have, and a cadence value over the cap; a `//`
 key is a comment. Leave `loop.prompt` unset: the kit builds the standard prompt from the
 bot's `display_name` (default `name`) and `loop.prompt_suffix` (a keyword an operator's hooks
-need in every automated prompt), `/loop `-prefixed with the self-paced schedule. An explicit
+need in every automated prompt), `/loop`-prefixed with the self-paced schedule. An explicit
 `loop.prompt` wins, and `settings validate` notes when it differs from the standard one. The check and every lifecycle script read the file as committed at
 `HEAD`, so what runs is what was reviewed.
 
@@ -323,7 +323,17 @@ wakes it when there is something to do, and tells the operator once about a wake
 match `opsbot.json`, and with `sleep` set, the sleep state. The session must run as a named agent in the runtime (herdr) for the
 nudge to reach it.
 
-## Commands
+Each service's `PATH` is `host.path_prepend`, then the bot user's login `PATH`: `bash -l` plus
+what `~/.bashrc` exports **above** its interactive guard. A line below the guard (where asdf,
+nvm and pyenv installers append theirs) is not seen. Before it writes, `install` checks every
+command the units need: each script's shebang interpreter, the names on its `requires:` line
+(`# requires: gh jq` or `// requires: slack-axi` among its first 30 lines), `git`, `herdr`, and
+the shim's `node`. When one that the installed units or the invoking shell can find would be
+lost, it refuses and writes nothing, naming the directory: move that line above the guard, or
+add the directory to `host.path_prepend`. `infra status` recommends `install` only when it would
+not refuse, and its `path` column says what an install adds (`+`) and drops (`-`). A script you
+add to `opsbot.d/` names the commands it calls on a `requires:` line.
+
 
 ## What the kit puts in every cold start
 
@@ -386,6 +396,26 @@ scripts/opsbot-core worktrees [--prune]                               # the pool
   Neither stops a process: stop those yourself (`kill <pid>`), and put anything that must keep
   running in a `monitor.d/` unit. When anything is due, `cycle end` says so in one `worktrees`
   line (it looks once a day) and the cold-start pack carries the same line.
+
+**Moving an existing bot to the pool**, in order:
+
+1. Choose the root. On a host whose `/` is short of space and which has a data disk, a root
+   person makes the bot's directory there (`sudo install -d -o <bot> -g <bot> -m 700
+   /mnt/data/<bot>`), and the operator sets `"host": {"worktrees": {"root":
+   "/mnt/data/<bot>"}}` in `opsbot.json` and commits it. Otherwise leave it unset (`~`).
+2. As the bot's user, from the checkout: update the kit skills, then `opsbot-host worktrees
+   install` and `opsbot-host status` until the worktree rows are `ok` (and the docker rows,
+   unless `host.docker` is `false`; the docker group is a root step and needs a new login).
+3. Restart the session with `start --continue`, so it carries the hooks and `TREEHOUSE_ROOT`.
+   `cycle begin` says so once if it did not.
+4. `scripts/opsbot-core worktrees`: the old worktrees under `.claude/worktrees/` and elsewhere
+   are now strays. `--prune` removes the safe ones. The rest (open pull requests, uncommitted or
+   unpushed work, a live lock) are listed with the reason; finish or hand over that work, then
+   remove each with `git worktree remove`, or a person does. A temporary clone is listed, never
+   removed. New work goes into the pool from here on.
+5. Take out of the bot's own rule card, `CLAUDE.md` and any routine every line that names
+   another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
+   to run `git worktree add`; the pack's section is the rule.
 
 ## The console, and the record
 
@@ -530,6 +560,8 @@ section carries their short form. When a request changes how the bot works:
 4. A routine for the workflow names the skill and holds no steps.
 5. Where the rules do not decide a case, the skill says "not defined".
 
+## Commands
+
 <!-- BEGIN GENERATED: command-reference -->
 
 ### The cycle
@@ -591,7 +623,7 @@ section carries their short form. When a request changes how the bot works:
 - `scripts/opsbot-core watchdog [--dry-run]` — When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps.
 - `scripts/opsbot-core nudge [--now [--reason TEXT]] [--dry-run]` — Re-issue `loop.prompt` to the named agent when the loop is quiet, unlocked, past cooldown and idle. `--now` (for listeners) skips the quiet test. A `working` agent whose own session log shows its turn ended (background work only) is prompted anyway, with a note. While the bot sleeps only `--now` acts, and it wakes it. Every reply ends with `outcome:`, the word to test (the prose is for people): `woke` or `nudged` when the prompt was typed, `cooldown` when another nudge typed it moments ago or is typing it now (one nudge at a time holds the marker), `refused` for any other reason not to (lock, mid-turn, blocked, asleep, quiet), `cannot` (exit 1) when the runtime failed, `dry-run`.
 - `scripts/opsbot-core sleep tick [--dry-run]` — The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached.
-- `scripts/opsbot-core infra install|uninstall|status [--dry-run]` — Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it; `status` names stale units, a service whose `PATH` is not that one (`path-differs`), the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it.
+- `scripts/opsbot-core infra install|uninstall|status [--dry-run]` — Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with `host.path_prepend` then the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it. Before writing it checks every command the units need (shebang interpreters, `requires:` lines, `git`, `herdr`, the shim's `node`) and refuses (exit 1, nothing written) when one the installed units or this shell can find would be lost, naming the directory and the fix; `--dry-run` prints the same check. `status` names stale units, a service whose `PATH` differs (`path-differs`, with the directories install would add and drop), a `commands` field, and recommends `install` only when it would not refuse; also the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it.
 
 ### Setup
 

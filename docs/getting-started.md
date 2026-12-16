@@ -388,9 +388,16 @@ Each guide ends with `$core infra install`, which writes systemd user units to
 | `opsbot-mybot-monitor-10-slack-listener.service` | The Slack listener, always on. Each surface has its own listener unit |
 
 Run `$core infra install --dry-run` first to read every unit. The units carry the bot user's
-login `PATH` (what `sudo -u mybot -i` gives you), whichever shell runs `infra install`. `$core
-infra status` marks a unit with any other `PATH` `path-differs` (`infra install` fixes it), and
-warns when `opsbot.d/escalate.d/` holds no script, since the watchdog then cannot reach you.
+login `PATH`, whichever shell runs `infra install`: what `bash -l` gives, plus what `~/.bashrc`
+sets **above** its interactive guard (the `case $- in ... return` near its top). The bootstrap
+puts its tools there. A line below the guard is not seen: on a machine set up by hand, a
+version manager's installer (asdf, nvm, pyenv) usually appends its `PATH` line at the end of
+`~/.bashrc`, so the units would not find the `node` and CLIs it provides. `infra install`
+checks every command the units need before it writes and refuses, naming the directory, when
+one you can run now would be lost: move that line above the guard, or list the directory in
+`host.path_prepend` in `opsbot.json`. `$core infra status` marks a unit with any other `PATH`
+`path-differs`, with what an install would add and drop, and warns when
+`opsbot.d/escalate.d/` holds no script, since the watchdog then cannot reach you.
 
 Until the listener has run once, a cycle reports its input as failed:
 

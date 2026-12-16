@@ -31,7 +31,9 @@ This page covers what the bot can see, and the options.
 
 To read the words of a message that does not mention it (a thread's follow-ups, a watched
 channel), the bot needs the **Message Content** intent. Without it, Discord refuses the bot's
-connection, and the listener says so.
+connection (close code 4014): the listener parks, trying again only after an hour or when the
+token file changes, and `status` says why. A message that
+still arrives with no words carries a note telling the bot the intent is off.
 
 ## A bot that answers only you (optional)
 

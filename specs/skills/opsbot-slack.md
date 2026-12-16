@@ -1,5 +1,9 @@
 # Skill: opsbot-slack
 
+> The skill is [`SKILL.md`](../../skills/opsbot-slack/SKILL.md), with its
+> [README](../../skills/opsbot-slack/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The bot in Slack, as its own bot user: a listener that hears events the moment they land, a
 heartbeat reader that turns them into check items, an escalation sink, the Slack app's
 manifest, one command that installs and checks them, and the one command a bot posts with.
@@ -61,8 +65,8 @@ In the repo:
 | `events_file` | the events file; must also be in `wake.files` | `~/.cache/<bot>/slack-events.jsonl` |
 | `receipt_emoji` | the listener's reaction on arrival | `eyes` |
 | `ack_emoji` | the reaction once the check reported the item | `gear` |
-| `ack_timeout_minutes` | how long the listener keeps nudging and waiting for the read | `30` |
-| `wake_grace_seconds` | how long the listener waits for the session's own monitor to start a cycle before it nudges; `0` nudges at once | `20` |
+| `ack_timeout_minutes` | how long the listener waits for an item's key to be seen before it gives up the `ack_emoji` reaction (the nudging is `wake backstop`'s, with its own 30-minute limit) | `30` |
+| `wake_grace_seconds` | the grace the listener passes to `wake backstop`: how long the session's own monitor gets to start a cycle before the nudge; `0` nudges at once | `20` |
 | `lookback_minutes` | extra reader window before `OPSBOT_SINCE` | `30` |
 | `bot_name` | the name the bot posts under, to find its last message in a thread | the bot's `name` |
 | `team` | the workspace id passed to slack-axi as `--team` | slack-axi's default |
@@ -148,17 +152,17 @@ true` marks an @mention that tagged the bot into a thread part-way ([Tagged thre
 `report_dropped`, a dropped @mention is one line `{key: "slack:<conv>:<ts>:dropped", at, event:
 "dropped_mention", kind, conv, from, ts, thread_ts, recorded_at}`, with no text
 ([Dropped mentions](#dropped-mentions)). On a message it reacts `receipt_emoji`, or `peer_receipt_emoji` on
-a peer's or another app's. It gives the session's own monitor the first chance: it waits
-`wake_grace_seconds` (default 20), and nudges only if by then the key is not seen
-(`$OPSBOT_CORE log seen <key>`: the keys are on the log branch) and no cycle's check has begun since the event (a check line in the cycle log
-newer than the event). **A cycle that was already running when the event arrived does not
-count**: its check may have read the stream before the event landed, so the event is in nobody's
-hands. While such a cycle holds the lock the listener waits for it to end, since a busy session
-cannot be nudged, and then looks again: the key seen, or a newer check begun, ends the wake;
-otherwise it nudges at once, with no second grace. When the bot is asleep (`.git/opsbot-sleep` exists) there is no monitor
-to wait for, so it nudges at once. The nudge is `$OPSBOT_CORE nudge --now --reason …`, again every
-10 seconds while the nudge reports the agent busy, until it wakes, the key is seen, or
-`ack_timeout_minutes` pass. It reacts `ack_emoji` only once `$OPSBOT_CORE log seen <key>` says the key is seen.
+a peer's or another app's. It gives the session's own monitor the first chance: it runs
+`$OPSBOT_CORE wake backstop --key <key> --at <time> --grace <wake_grace_seconds> --reason …`,
+detached, one at a time (events arriving while one is pending join it), the core's one wake
+routine ([opsbot-core](opsbot-core.md#commands)), and carries no wake logic of its own. That
+routine waits the grace (default 20) and nudges only if by then the key is not seen and no
+cycle's check has begun since the event; **a cycle that was already running when the event
+arrived does not count** (its check may have read the stream before the event landed), so it
+waits that cycle out and looks again; it skips the wait while the bot is asleep; and it nudges
+again every 10 seconds while the nudge reports the agent busy, for at most 30 minutes.
+It reacts `ack_emoji` only once `$OPSBOT_CORE log seen <key>` says the key is seen (the keys are
+on the log branch), waiting for that at most `ack_timeout_minutes`.
 It logs one line for every event it receives, kept or not, and for a recorded one a line that
 ends with why it was kept, `recorded <event> <kind> <conv> <from> [peer <name>] [bot <id>] [not an
 operator] [heard as trusted (<why>)] (<heard_as>)`; a watched one ends `(watch)`. A miss can be
@@ -448,11 +452,9 @@ the key so an existing `opsbot.json` validates, reads nothing from it, and logs 
 can be removed; `opsbot-slack status` shows one `ok listen_channels` row saying it is no longer
 needed and changes nothing.
 
-**What changes for a bot already running.** A bot with `listen_to: "operators"` now hears any
-person who tags it in a channel, and everyone in that thread, marked not from its operator. A
-peer is heard in a tagged thread in any channel. Another app in a tagged thread is heard, marked
-`from_bot`, where it was dropped. The post command's loop guard follows them
-([Peer bots](#peer-bots)).
+**A bot already running** hears more after it takes these rules (tagged people, peers and other
+apps in a tagged thread); what changes for it is in the skill
+([SKILL.md § What each piece does](../../skills/opsbot-slack/SKILL.md#what-each-piece-does)).
 
 ## Peer bots
 
@@ -463,9 +465,9 @@ a peer is heard from any channel like anyone there ([Tagged threads](#tagged-thr
 approved: a peer reaching this bot outside such a thread.
 
 So two bots that work in the same channels need not list each other's channels for the threads
-people tag them into (since v0.21.0). A peer's `channels` are only the channels where the two
-reach each other with no person in the thread. Before v0.21.0 each bot had to add the other's
-channels on its own side to hear it in a tagged thread, and two bots made the same change twice.
+people tag them into. A peer's `channels` are only the channels where the two reach each other
+with no person in the thread (what to do with a list from before v0.21.0 is in the skill,
+[SKILL.md § Peer bots](../../skills/opsbot-slack/SKILL.md#peer-bots)).
 
 ```json
 "peers": [
@@ -675,8 +677,8 @@ item is:
   the same as for any item. A post whose `from` is a bot id is not looked up.
 - `permalink` comes from one `slack-axi cite <conv> <ts…>` call per watched channel per check;
   when that fails, the item has no `permalink`, and the input does not fail for it.
-- A key already in the seen file (`OPSBOT_SEEN`, else `logs/intake/seen`) is skipped before any
-  lookup: the window is at least `lookback_minutes`, and a busy channel would otherwise cost a
+- A key already in the seen file (`OPSBOT_SEEN`, which every check sets from the log branch) is
+  skipped before any lookup: the window is at least `lookback_minutes`, and a busy channel would otherwise cost a
   thread read and a permalink for every message in it at every check.
 - With `watch` set and no watch file, the reader fails the input (exit 1, after printing every
   item): the listener creates the file on start, so the listener has not run since `watch` was
@@ -816,7 +818,7 @@ Its first arguments are the reader's `reply` column, whole: `opsbot-slack post <
 7. appends one record to the post log (`posts/slack`), whatever happened at 3 to 6;
 8. prints one JSON object on stdout and exits with its code.
 
-`--dry-run` does 1 to 5 and 7, and posts nothing. `opsbot-slack classify <conv>` does step 2
+`--dry-run` does 1 to 5 and 7, and posts nothing. `opsbot-slack classify <conv>` does step 3
 alone and prints `{conv, class, why, cached}`.
 
 The escalation sink still posts to `escalate_dm` through slack-axi itself. It is the kit's own
@@ -1014,7 +1016,7 @@ another way (slack-axi directly, the API) goes around both: the bot's allow rule
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, mode 755; a matching file is left, a differing one is left unless `--force`; prints each file written or left, then the `streams.slack` block and the `wake.files` entry to merge, and the manifest's path. Never writes `opsbot.json` | 0 · 2 |
 | `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `config_dir` set, the directory present (the identity row then reads the token from it); with `screen` set, the command executable inside the repo and every policy file present; with `screen.key_file` set, the key file outside the repo, present, mode 600, its first five characters `sk-an` (only those are read; the key is never printed); with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, one `ok` row saying it is no longer needed and can be removed; with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)) | 0 all ok · 1 something to fix · 2 |
-| `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 |
+| `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 · 7 |
 | `classify <conv>` | the destination class alone, `{conv, class, why, cached}` | 0 · 2 |
 
 Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
@@ -1104,7 +1106,7 @@ Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
 ## Principles
 
 **Inherited** from [principles](../principles.md): answer fast, finish later; a guard in code
-beats a rule in prose; the schedule is not the bot's to keep (the listener's nudge is the
-backstop to the session's own monitor); a failed check is said out loud; the bot speaks for
+beats a rule in prose; the schedule is not the bot's to keep (the core's `wake backstop`,
+which the listener runs, is the backstop to the session's own monitor); a failed check is said out loud; the bot speaks for
 itself; own identity, or configuration that makes it one setting (the bot's own app and
 tokens; `team` when a host holds more than one workspace).
