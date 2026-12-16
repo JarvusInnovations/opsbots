@@ -1,7 +1,7 @@
 ---
 status: done
 done: 2026-12-16
-pr: TK
+pr: 221
 depends: []
 specs:
   - specs/skills/opsbot-slack.md
