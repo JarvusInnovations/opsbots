@@ -82,6 +82,11 @@ Then become the bot. Every later step runs as `mybot`:
 sudo -u mybot -i
 ```
 
+An agent whose session belongs to root or to you runs the bot's steps through `sudo` too. For
+one command in the checkout: `sudo -u mybot -i bash -c 'cd ~/mybot && <command>'`. For a
+script: `sudo -u mybot -i bash -s < steps.sh`. A directory root makes in the bot's home must
+belong to the bot: `sudo install -d -o mybot -g mybot -m 700 /home/mybot/.config/mybot`.
+
 ## 2. Install the tools
 
 One script installs what a session needs, each piece only when it is missing, with no root:
@@ -114,7 +119,15 @@ only a person can do:
 ```bash
 claude              # sign in once, then /exit
 gh auth login       # as the bot's own GitHub account, so it can clone and push its repo
+gh auth status      # names the bot's account
 ```
+
+The bot's GitHub account is a machine user: a GitHub account of its own, with its own email
+address, invited to your organization or added to the bot's repo with write access. Its Claude
+Code sign-in is its own too. Borrowing yours or another bot's, even for a day, has costs: its
+commits and comments carry that identity, two copies of one Claude Code sign-in can sign each
+other out when one renews, and the two share usage limits. If you do borrow, note it as
+something to undo.
 
 The bootstrap checks for `jq`, which the GitHub skill needs, but never installs it: that needs
 root. When it is missing, the bootstrap prints a `root   jq` row and, at the end, the command for
@@ -128,13 +141,18 @@ account write access to it. Then clone it and install the skills:
 ```bash
 git clone git@github.com:example-org/mybot.git
 cd mybot
-npx skills add JarvusInnovations/opsbots -s opsbot-core -s opsbot-host -s opsbot-slack -y
+npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-host -s opsbot-slack -y
 ```
+
+`vX.Y.Z` is the latest release on the
+[releases page](https://github.com/JarvusInnovations/opsbots/releases). Installing by tag pins
+the bot to that release, and [updating the kit](operations.md#updating-the-kit) moves it on.
 
 `opsbot-slack` is for the control surface this page uses. With WhatsApp or Google Chat, leave
 it out; that surface's guide installs its own skill.
 
-`npx skills` shows a security summary, then:
+`npx skills` shows a security summary. It labels `opsbot-host` high risk, because it downloads
+installers and writes systemd units; that is what it is for. Then:
 
 ```
 ◇  Installed 3 skills ───────────────────────────────────╮
@@ -224,11 +242,14 @@ You are My Bot 🤖, an AI, and you say so. You work for Sam, your operator, and
 dealings with the example.org support desk team. Sam's DM with you is where you escalate.
 
 1. Answer in the thread a message came from.
-2. You draft. A person sends anything in example.org's name.
+2. Until a send command is set up, you draft and a person sends anything in example.org's name.
 3. Change nothing outside this repo until the operator writes GOAHEAD for that request.
 4. Never post a customer's email address, phone number or account number in a channel.
 5. When a check is degraded, tell the operator what could not be read.
 ```
+
+Rule 2 is the first-stage rule. When the bot is allowed to send, after the gate word or through
+a send command, that rule replaces rule 2. Never keep both.
 
 Keep it to a page. When you add a rule, retire one. A rule that keeps being broken earns a
 guard in code; a rule only one kind of work needs moves out to that work's skill.
@@ -366,6 +387,9 @@ appears only in a checkout with no `origin`.) The exit codes of `cycle begin` ar
 | 30 | Another writer holds the checkout. Wait and try again |
 | 2 | Cannot run (no settings, or an old bot that must run `log migrate` first) |
 
+A terminal shows any exit but 0 as an error. Only 2 means the setup is wrong. 10 means there is
+work, 20 is the kit saying what it could not read, and 30 means wait.
+
 ## 7. Choose a control surface
 
 The **control surface** is the chat where you and your teams talk to the bot. The bot joins it
@@ -415,18 +439,24 @@ failed[1]{input,error}:
 
 Once it runs, a quiet cycle ends with exit 0.
 
+The watchdog starts with the listener, and nothing holds it back until the session runs. It
+DMs you once when no cycle has logged for 60 minutes, or at its first run, within 10 minutes,
+when no cycle has ever run. Start the session soon after `infra install`, or expect that one
+DM. The first cycle closes the outage it recorded.
+
 ## 8. Start the session
 
-The session must run inside **herdr**, so the nudge can reach it. Start herdr as the bot's
-user:
+The session must run inside **herdr**, so the nudge can reach it. herdr needs a real
+terminal, so a person starts it, not an agent. From your own terminal on the host:
 
 ```bash
-herdr
+sudo -u mybot -i herdr
 ```
 
-In a pane whose working directory is the bot's checkout, run:
+In the pane, run:
 
 ```bash
+cd ~/mybot
 bin/start
 ```
 
@@ -447,7 +477,12 @@ What happens next:
 4. With `schedule: monitor`, it ends each cycle by arming one bounded watch. A message on its
    control surface wakes it within seconds; otherwise the next cycle is due within 29 minutes.
 
-You can detach from herdr and log out. The session keeps running.
+You can detach from herdr and log out. The session keeps running. From another shell, as the
+bot, `$core infra status` confirms that the kit can reach it:
+
+```
+runtime: herdr · session found (pane …): the nudge can reach it
+```
 
 The nudge finds the session by `runtime.agent`, or as the one agent running in the checkout.
 To give the pane the name, run `herdr agent list` to find its id and `herdr agent rename <id>
@@ -575,4 +610,7 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
   [GitHub](../skills/opsbot-github/README.md).
 - **The host**: `.agents/skills/opsbot-host/scripts/opsbot-host status`, then the desktop, the
   browser and the worktree pool ([SKILL.md](../skills/opsbot-host/SKILL.md#how-to-use-it)).
+  Each is optional, and `status` has no setting to mark one off, so a bot without them reads
+  "N of M to fix" for good. [Capabilities](capabilities.md#the-host-opsbot-host) lists the
+  optional rows and how to tell "chosen off" from "missing".
 - **Running it**: [operations.md](operations.md) and [troubleshooting.md](troubleshooting.md).
