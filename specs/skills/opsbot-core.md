@@ -1018,6 +1018,36 @@ it, can find. Its refusal names each lost command, the directory it comes from (
 and the two fixes: move the line that puts that directory on `PATH` above the interactive
 guard in `~/.bashrc`, or add the directory to `host.path_prepend`.
 
+**A version manager's shims.** asdf runs a tool through its shim with `asdf exec`, which puts the
+tool's versioned install directory (`<data>/installs/<tool>/<version>/bin`) and the plugin's own
+shims directory at the front of the `PATH` of what it runs. The core's shim runs `node`, so when
+`node` is asdf's, the process running `install` is one of those: its `PATH` resolves `node` and
+every global npm tool in the versioned directory, while the rendered `PATH` resolves them to the
+shims in `<data>/shims`. That is the same tool reached the stable way, not a loss. So a
+reference that resolves a need to a file under `<D>/installs/<tool>/<version>/` or
+`<D>/plugins/<plugin>/shims/`, where `<D>/shims` is a directory, is judged by `<D>/shims`: `ok`
+when the rendered `PATH` resolves the command to `<D>/shims/<command>`; `changed` when that
+directory is on it but an earlier one shadows the shim; `lost` when the directory is not on it,
+or when `<D>/shims/<command>` does not exist (a tool installed with `npm -g` and never
+reshimmed). The fix such a loss names is `<D>/shims` (home as `~`), with `asdf reshim` first
+when the shim is missing; never the versioned directory. mise lays out its data directory the
+same way and is judged the same.
+
+Why: through v0.34.0 every host the bootstrap had just set up refused its first `install` when
+`node` was asdf's. The bootstrap had put the shims on the login `PATH` correctly; the core's own
+`PATH`, a reference, carried the versioned directory `asdf exec` had added, so `node` and the
+npm tools looked lost, and the refusal named `~/.asdf/installs/nodejs/<version>/bin` as the
+directory to prepend. A unit pinned to that directory breaks at the next Node upgrade, when
+asdf removes it.
+
+**A versioned directory in `host.path_prepend`.** An entry that is a version manager's versioned
+install directory (`…/installs/<tool>/<version>[/…]` under a directory named `.asdf`, `asdf` or
+`mise`, `$ASDF_DATA_DIR`, `$MISE_DATA_DIR`, or any directory beside which a `shims` directory
+exists) works until that tool is upgraded. `settings validate` and `infra status` each print a
+`warnings` field, one line per such entry, saying it will go stale and naming the shims
+directory to use in its place (`…/shims`, in the entry's own form). A warning only: it changes
+no exit code and refuses nothing.
+
 **What `status` says.** A service whose `PATH` differs from the rendered one is
 `path-differs`, and its row names the directories `install` would add (`+`) and drop (`-`).
 When the check passes, `status` counts it with the stale units and recommends `install`. When a
