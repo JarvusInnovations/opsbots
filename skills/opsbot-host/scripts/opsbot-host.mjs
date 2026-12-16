@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-host/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-84-gd92dd9b" : "dev";
+    VERSION = true ? "v0.24.0-122-g4ef0604" : "dev";
   }
 });
 

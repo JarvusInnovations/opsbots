@@ -1211,7 +1211,7 @@ var init_merge = __esm({
 });
 
 // src/opsbot-github/version.ts
-var VERSION = true ? "v0.24.0-104-g51f8dc1" : "dev";
+var VERSION = true ? "v0.24.0-122-g4ef0604" : "dev";
 
 // src/opsbot-github/bin.ts
 var argv = process.argv.slice(2);
