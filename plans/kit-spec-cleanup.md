@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-15
+pr: 209
 depends: [skills-and-specs]
 specs:
   - specs/skills/opsbot-core.md
@@ -66,14 +68,14 @@ Out:
 
 ## Validation
 
-- [ ] Every disagreement the audit names is fixed in the text, or reported where the code is
+- [x] Every disagreement the audit names is fixed in the text, or reported where the code is
       the wrong one, with its evidence in the PR body.
-- [ ] Every moved passage has a row in the PR body's coverage table (passage, from, to), and
+- [x] Every moved passage has a row in the PR body's coverage table (passage, from, to), and
       its old place is a one-line pointer.
-- [ ] Each `specs/skills/opsbot-*.md` links to its skill at the top.
-- [ ] The verbatim pack tests (`tests/record.test.ts`, `tests/worktrees.test.ts`) and the
+- [x] Each `specs/skills/opsbot-*.md` links to its skill at the top.
+- [x] The verbatim pack tests (`tests/record.test.ts`, `tests/worktrees.test.ts`) and the
       documented-allow-rule test (`tests/github-merge-command.test.ts`) pass.
-- [ ] `bun run check`, `bun run type-check`, `bun test` pass.
+- [x] `bun run check`, `bun run type-check`, `bun test` pass.
 
 ## Risks / unknowns
 
@@ -83,4 +85,13 @@ Out:
 
 ## Notes
 
+- 2026-12-15: 20 fixes for the audit's 18 disagreements; 56 spec lines of procedure moved or
+  reduced to pointers; no restatement removed from a skill (reasons in PR #209). One piece of code
+  looks wrong: the slack reader's `logs/intake/seen` fallback.
+
 ## Follow-ups
+
+- Rewrite the skills' restatements of contract around what the bot does with each, so a
+  pointer can replace the copy without hiding anything from the bot.
+- Drop the slack reader's `logs/intake/seen` fallback.
+- A `mothership` spec.
