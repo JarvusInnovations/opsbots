@@ -184,7 +184,8 @@ listener wrote them; a peer's item also carries `peer_note` and `gate_word_void`
 `gate_word_void` ([Tagged threads](#tagged-threads)); an item kept by `listen_to:
 "trusted"` carries those three and `from_trusted` and `trusted_by`
 ([Trusted listening](#trusted-listening)); a dropped mention is printed from its ids alone
-([Dropped mentions](#dropped-mentions)). `reply` is
+([Dropped mentions](#dropped-mentions)). With `gate_word` set, every item whose sender is not an
+operator carries `gate_word_void`, whatever kept it ([The gate word](#the-gate-word)). `reply` is
 `<conv> --reply <thread_ts or ts>`, the arguments `opsbot-slack post` takes before the text.
 `from_slack` is the row `slack-axi user` returns, without its id; `from_note` replaces it when
 the sender cannot be resolved. `thread` is `{n, parent, last_mine, full}` from
@@ -247,6 +248,39 @@ and its reference says such a message "has no associated user". It is another bo
 
 With no `operators` and no `escalate_dm`, step 4 never applies: every message with a `bot_id`
 that is not the bot's own or a peer's is another bot's.
+
+## The gate word
+
+The gate word counts only from an operator, on every path. With `gate_word` set in `opsbot.json`,
+the reader gives `gate_word_void` to every item whose sender is not an operator, whatever kept
+it: a DM or a group DM under any `listen_to`, an @mention or a reply in a tagged or own thread, a
+peer's or another app's message, a message in a watched channel, a reaction, a join, a dropped
+mention. A more specific reason already given stays (`from a peer bot`, `from another app`);
+every other such item gets `not from an operator`, so the check prints `gate_word: present, does
+not count: not from an operator` when the word is in its text. An operator's own item carries no
+mark.
+
+**Who is an operator here** is what it is everywhere else in this skill, and nothing more: the
+item's `from` is in `operators`, or the item is in the `escalate_dm` conversation (a message
+there or a reaction on one; the bot's own events are never items, so anyone else there is the
+operator). An operator's post through an app is recorded with the operator as `from`
+([Posts through an app](#posts-through-an-app)), so it counts. Nothing else makes a sender an
+operator: not `listen_to: "anyone"`, not `trusted`, not a DM with the bot, not being alone with
+the bot in a group DM.
+
+**With no operator set.** An empty or missing `operators` list names no one. With neither
+`operators` nor `escalate_dm`, no Slack item can give the gate word: every item carries
+`gate_word_void`, and `opsbot-slack status` shows a `differs` `operators` row saying so. An unset
+list never makes everyone an operator.
+
+Without `gate_word`, the reader adds no mark beyond the ones the paths above already carry.
+
+**Why.** Through v0.34.0 the mark came only with another one (a peer, an app, `from_operator:
+false`, `from_trusted`, a dropped mention). Under `listen_to: "anyone"`, the default, a DM or an
+@mention from a person who is not an operator carried none, so a gate word a stranger typed was
+flagged `present`, and only the rule card stood between it and an action. The check is the one
+place every stream's items pass; it should say who cannot give the word, not leave it to the
+model to work out.
 
 ## Owner-only listening
 
@@ -834,8 +868,8 @@ production: a list of people with each line starting `- @name: …`, and `**Bloc
 
 - A typed `@name` is plain text in every rendering. Only a token, `<@U…>`, is a mention.
 - A real mention survives in a paragraph, in bold or italics, in a quote, and in `•` lines,
-  all of which render as mrkdwn. It comes out as literal text in a list item (`- `, `* `, `+ `,
-  `1. `, `1) `, including a line that continues one), a heading, a table cell and a link's
+  all of which render as mrkdwn. It comes out as literal text in a list item (`-`, `*`, `+`,
+  `1.`, `1)`, including a line that continues one), a heading, a table cell and a link's
   label. A list inside a quote is dropped whole.
 
 So, before anything else touches Slack:
@@ -1016,7 +1050,7 @@ another way (slack-axi directly, the API) goes around both: the bot's allow rule
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, mode 755; a matching file is left, a differing one is left unless `--force`; prints each file written or left, then the `streams.slack` block and the `wake.files` entry to merge, and the manifest's path. Never writes `opsbot.json` | 0 · 2 |
-| `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `config_dir` set, the directory present (the identity row then reads the token from it); with `screen` set, the command executable inside the repo and every policy file present; with `screen.key_file` set, the key file outside the repo, present, mode 600, its first five characters `sk-an` (only those are read; the key is never printed); with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, one `ok` row saying it is no longer needed and can be removed; with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)) | 0 all ok · 1 something to fix · 2 |
+| `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `config_dir` set, the directory present (the identity row then reads the token from it); with `screen` set, the command executable inside the repo and every policy file present; with `screen.key_file` set, the key file outside the repo, present, mode 600, its first five characters `sk-an` (only those are read; the key is never printed); with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `gate_word` set in `opsbot.json` and neither `operators` nor `escalate_dm`, a `differs` `operators` row: no Slack item could give the gate word ([The gate word](#the-gate-word)); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, one `ok` row saying it is no longer needed and can be removed; with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)) | 0 all ok · 1 something to fix · 2 |
 | `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 · 7 |
 | `classify <conv>` | the destination class alone, `{conv, class, why, cached}` | 0 · 2 |
 
@@ -1067,6 +1101,11 @@ Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
 - A peer's word is never the operator's: it passes `listen_to`, but never counts as a gate word,
   never triggers an intercept, and never authorises anything. Why: a peer is another session
   that can be confused or injected; its message is data with a sender, like any other.
+- With `gate_word` set, every item from a sender who is not an operator carries
+  `gate_word_void`, on every path, and an unset `operators` names no one. Why: the mark used to
+  come only with a `listen_to` or peer mark, so under `listen_to: "anyone"` a stranger's gate
+  word was flagged `present`; who may give the word is a fact the code knows, not a judgement
+  to leave to the model.
 - A watched-only message gets no reaction, wakes at most once per `watch_wake_seconds`, and
   lives in its own file. Why: no one in the channel spoke to the bot, so a receipt would promise
   an answer; a busy channel that woke the session on every line would keep it from its work; and

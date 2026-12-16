@@ -57,6 +57,7 @@ $core hook status                                      # the session's hooks
 
 | What you see | Why | Fix |
 | --- | --- | --- |
+| The check shows `gate_word: present, does not count: not from an operator` on your own message | With a `gate_word` set, every Slack item from someone who is not an operator is marked so, whatever `listen_to` lets through. You are an operator only when your user id is in `streams.slack.operators`, or in the `escalate_dm` DM. `opsbot-slack status` shows `differs operators` when neither is set (Discord: `operator_user_id` and `operators`) | Add your user id to `streams.slack.operators`, commit, and give the word again |
 | Degraded: `no Slack events file at …; is the listener running?` | The listener has not started | `$core infra install`; `journalctl --user -u opsbot-<bot>-monitor-10-slack-listener` |
 | `opsbot-slack status`: `app-token missing` | No app-level token file | `install -d -m 700 ~/.config/<bot> && (umask 077; cat > ~/.config/<bot>/slack-app-token)`, paste the `xapp-` token, Ctrl-D |
 | The listener will not start: the token file is readable by others | It must be mode 600 | `chmod 600 ~/.config/<bot>/slack-app-token` |
