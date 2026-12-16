@@ -91,7 +91,8 @@ describe("the units' PATH on a host set up by hand (#206)", () => {
     // the new check names what it would lose, where it is now, and the fix
     expect(dry.code).toBe(1);
     expect(dry.out).toContain("would refuse");
-    expect(dry.out).toContain(`lost: node (monitor.d/10-listener, opsbot-core): this shell has ${h.shims}/node`);
+    // node: lost where the host has no system node, else a loud downgrade to it (never a refusal)
+    expect(dry.out).toMatch(new RegExp(`lost: node \\(monitor.d/10-listener, opsbot-core\\): this shell has ${h.shims}/node|DOWNGRADE node`));
     expect(dry.out).toContain("lost: slack-axi (monitor.d/10-listener): this shell has");
     expect(dry.out).toContain(`add ${h.shims} to host.path_prepend`);
     expect(dry.out).toContain("above its interactive guard");
@@ -118,10 +119,10 @@ describe("the units' PATH on a host set up by hand (#206)", () => {
     const st = cli(bot, ["infra", "status"], { env: bare });
     expect(st.code).toBe(0);
     expect(st.out).toContain(`opsbot-testbot-monitor-10-listener.service,path-differs,active,"-${h.shims}"`);
-    expect(st.out).toContain("3 of 5 units differ from the render, but `infra install` would refuse: it would lose node, slack-axi");
+    expect(st.out).toMatch(/3 of 5 units differ from the render, but `infra install` would refuse: it would lose (node, )?slack-axi/);
     expect(st.out).not.toContain("Run `");
     expect(st.out).toContain("path_prepend");
-    expect(st.out).toMatch(/lost: node .*the installed opsbot-testbot-/);
+    expect(st.out).toMatch(/lost: slack-axi .*the installed opsbot-testbot-/);
 
     const r = cli(bot, ["infra", "install"], { env: bare });
     expect(r.code).toBe(1);
@@ -249,7 +250,9 @@ describe("a host the bootstrap just set up, checked by a core that runs under as
     const dry = cli(bot, ["infra", "install", "--dry-run"], { env: underAsdf(h) });
     expect(dry.code).toBe(0);
     expect(dry.out).not.toContain("would refuse");
-    expect(dry.out).toMatch(/commands: all \d+ commands the units need resolve/);
+    // a note, not a refusal: the shim in place of the versioned install the core's PATH had
+    expect(dry.out).toContain(`changed: node (monitor.d/10-listener, opsbot-core): now ${h.shims}/node, was ${h.installs}/node (this shell)`);
+    expect(dry.out).not.toContain("DOWNGRADE");
     const r = cli(bot, ["infra", "install"], { env: underAsdf(h) });
     expect(r.code).toBe(0);
     const p = unitPath(bot, "opsbot-testbot-monitor-10-listener.service");
@@ -275,6 +278,46 @@ describe("a host the bootstrap just set up, checked by a core that runs under as
     expect(help).toContain(`add ${h.shims} to host.path_prepend`);
     expect(help).not.toContain("installs");
     expect(existsSync(unitDir(bot))).toBe(false);
+  });
+
+  test("host.path_prepend has the shims and this shell has the versioned directory: install passes, with a note, never a refusal", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    fakeSystemctl(bot);
+    const h = bootstrappedByScript(bot);
+    const rc = readFileSync(join(h.home, ".bashrc"), "utf8");
+    writeFileSync(join(h.home, ".bashrc"), `${rc.slice(rc.indexOf("# ~/.bashrc"))}export PATH="$HOME/.asdf/shims:$PATH"\n`);
+    setSettings(bot, { host: { path_prepend: [h.shims] } });
+    // a shell with the versioned directory first (asdf's plugin shims, or a direnv-style export)
+    const shell = { PATH: `${h.installs}:${h.local}:/usr/bin:/bin` };
+    const dry = cli(bot, ["infra", "install", "--dry-run"], { env: shell });
+    expect(dry.code).toBe(0);
+    expect(dry.out).not.toContain("would refuse");
+    expect(dry.out).toContain(`changed: node (monitor.d/10-listener, opsbot-core): now ${h.shims}/node, was ${h.installs}/node (this shell)`);
+    expect(dry.out).not.toContain("help");
+    expect(cli(bot, ["infra", "install"], { env: shell }).code).toBe(0);
+    expect(unitPath(bot, "opsbot-testbot-monitor-10-listener.service").startsWith(`${h.shims}:`)).toBe(true);
+  });
+
+  test("a system copy in place of a managed install: no refusal, a loud DOWNGRADE in the dry run and in status", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    fakeSystemctl(bot);
+    const h = bootstrappedByScript(bot);
+    const sys = join(bot.home, "opt-tools");
+    mkdirSync(sys);
+    for (const t of ["node", "slack-axi"]) makeExecutable(join(sys, t), "#!/bin/sh\nexit 0\n");
+    const rc = readFileSync(join(h.home, ".bashrc"), "utf8");
+    // no shims for the units: only a system directory, appended above the guard
+    writeFileSync(join(h.home, ".bashrc"), `export PATH="$PATH:${sys}"\n${rc.slice(rc.indexOf("# ~/.bashrc"))}`);
+    const dry = cli(bot, ["infra", "install", "--dry-run"], { env: underAsdf(h) });
+    expect(dry.code).toBe(0);
+    expect(dry.out).toContain("DOWNGRADE slack-axi");
+    expect(dry.out).toContain("WARNING: a system copy in place of a managed install");
+    expect(dry.out).toContain(`put ${h.shims} on the units' PATH`);
+    expect(dry.out.slice(dry.out.indexOf("warnings"))).not.toMatch(/put [^ ]*installs/);
+    expect(cli(bot, ["infra", "install"], { env: underAsdf(h) }).code).toBe(0);
+    const st = cli(bot, ["infra", "status"], { env: underAsdf(h) });
+    expect(st.code).toBe(0);
+    expect(st.out).toContain("DOWNGRADE slack-axi");
   });
 
   test("a tool in the versioned install with no shim: lost, and the fix is a reshim", () => {
@@ -323,8 +366,10 @@ describe("the check's parts", () => {
     expect(shimFor(join(inst, "npm"))).toEqual({ shims, shim: join(shims, "npm"), present: false });
     expect(shimFor("/usr/bin/node")).toBeNull();
     const need = [{ command: "node", by: ["x"] }];
-    expect(judgeNeeds(need, `${shims}:/usr/bin`, [{ label: "this shell", path: `${inst}:/usr/bin` }])[0]!.state).toBe("ok");
-    const lost = judgeNeeds(need, "/usr/bin:/bin", [{ label: "this shell", path: `${inst}:/usr/bin` }]);
+    const viaShim = judgeNeeds(need, `${shims}:/usr/bin`, [{ label: "this shell", path: `${inst}:/usr/bin` }]);
+    expect(viaShim[0]).toMatchObject({ state: "changed", rendered: join(shims, "node"), shims });
+    expect(viaShim[0]).not.toHaveProperty("downgrade");
+    const lost = judgeNeeds(need, join(bot.home, "nothing-here"), [{ label: "this shell", path: `${inst}:/usr/bin` }]);
     expect(lost[0]).toMatchObject({ state: "lost", shims });
     expect(lossFixes(lost, "/nowhere").join("\n")).toContain(`add ${shims} to host.path_prepend`);
     expect(lossFixes(lost, "/nowhere").join("\n")).not.toContain("installs");
@@ -359,10 +404,12 @@ describe("the check's parts", () => {
     const sys = mk("sys", "node");
     const fresh = mk("fresh", "node");
     const needs = [{ command: "node", by: ["x"] }, { command: "nowhere", by: ["y"] }];
-    // the shims dir dropped: node falls through to the system one
+    // the shims dir dropped: node falls through to the system one: a loud downgrade, not a loss
     const a = judgeNeeds(needs, `${sys}`, [{ label: "the installed u", path: `${shims}:${sys}` }]);
-    expect(a.map((v) => v.state)).toEqual(["lost", "missing"]);
-    expect(a[0]!.rendered).toBe(join(sys, "node"));
+    expect(a.map((v) => v.state)).toEqual(["changed", "missing"]);
+    expect(a[0]).toMatchObject({ rendered: join(sys, "node"), downgrade: true });
+    // dropped with nothing behind it: lost, the one state that refuses
+    expect(judgeNeeds(needs, fresh.replace("fresh", "empty"), [{ label: "the installed u", path: shims }])[0]!.state).toBe("lost");
     // a directory gained in front: a change, not a loss
     const b = judgeNeeds(needs, `${fresh}:${sys}`, [{ label: "the installed u", path: sys }]);
     expect(b[0]!.state).toBe("changed");

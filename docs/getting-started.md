@@ -400,7 +400,8 @@ puts its tools there. A line below the guard is not seen: on a machine set up by
 version manager's installer (asdf, nvm, pyenv) usually appends its `PATH` line at the end of
 `~/.bashrc`, so the units would not find the `node` and CLIs it provides. `infra install`
 checks every command the units need before it writes and refuses, naming the directory, when
-one you can run now would be lost: move that line above the guard, or list the directory in
+one you can run now would not be found at all (one found as another file is a note; a system
+copy in place of a version manager's is a loud `DOWNGRADE` warning): move that line above the guard, or list the directory in
 `host.path_prepend` in `opsbot.json`. A host the bootstrap set up needs neither. For asdf the
 directory is `~/.asdf/shims`, which is what the refusal names; never put a versioned directory
 such as `~/.asdf/installs/nodejs/<version>/bin` there, since the next Node upgrade removes it
