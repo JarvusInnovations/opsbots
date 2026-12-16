@@ -38,6 +38,11 @@ const TARGETS: Target[] = [
     define: "__OPSBOT_DISCORD_VERSION__",
   },
   {
+    entry: "src/opsbot-google/bin.ts",
+    outfile: "skills/opsbot-google/scripts/opsbot-google-mail.mjs",
+    define: "__OPSBOT_GOOGLE_VERSION__",
+  },
+  {
     entry: "src/opsbot-github/bin.ts",
     outfile: "skills/opsbot-github/scripts/opsbot-github-merge.mjs",
     define: "__OPSBOT_GITHUB_VERSION__",

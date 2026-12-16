@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-135-ge77e232" : "dev";
+    VERSION = true ? "v0.24.0-145-gad8e865" : "dev";
   }
 });
 
@@ -2126,6 +2126,22 @@ function mergeScopeChanged(before, after) {
   const b = mergeScopeOf(after);
   return a === null || b === null || a !== b;
 }
+function sendScopeOf(text) {
+  if (text === null) return "undefined";
+  try {
+    let v = JSON.parse(text);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    for (const k of SEND_SCOPE_KEY.split(".")) v = v && typeof v === "object" && !Array.isArray(v) ? v[k] : void 0;
+    return canonicalJson(v);
+  } catch {
+    return null;
+  }
+}
+function sendScopeChanged(before, after) {
+  const a = sendScopeOf(before);
+  const b = sendScopeOf(after);
+  return a === null || b === null || a !== b;
+}
 function mergeSettingsProblems(v) {
   if (v === void 0) return [];
   if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
@@ -2159,7 +2175,7 @@ function mergeSettingsProblems(v) {
   }
   return out;
 }
-var GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
+var GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, SEND_SCOPE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
 var init_guard = __esm({
   "src/shared/guard.ts"() {
     "use strict";
@@ -2168,6 +2184,7 @@ var init_guard = __esm({
     KIT_SCRIPTS_RE = /^\.agents\/skills\/(opsbot-[^/]+)\/scripts\//i;
     SETTINGS_FILE_NAME = "opsbot.json";
     MERGE_KEY = "merge";
+    SEND_SCOPE_KEY = "streams.gmail.send";
     REPO_RE = /^[\w.-]+\/[\w.-]+$/;
     LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
     MERGE_KEYS = ["repos", "authors", "ignore_checks", "required_checks"];
@@ -2284,7 +2301,12 @@ function guardedChange(root, commit, files) {
     if (changed.length) return { path: lock, kind: "kit" };
   }
   const cfg = files.find((p) => p === SETTINGS_FILE_NAME);
-  if (cfg !== void 0 && mergeScopeChanged(parent ? showAt(root, parent, cfg) : null, showAt(root, commit, cfg))) return { path: cfg, kind: "merge-scope" };
+  if (cfg !== void 0) {
+    const before = parent ? showAt(root, parent, cfg) : null;
+    const after = showAt(root, commit, cfg);
+    if (mergeScopeChanged(before, after)) return { path: cfg, kind: "merge-scope" };
+    if (sendScopeChanged(before, after)) return { path: cfg, kind: "send-scope" };
+  }
   return null;
 }
 function guardedCommit(root) {
@@ -2303,6 +2325,7 @@ function guardedReason(g) {
   const base2 = `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
   if (g.kind === "kit") return `${base2} unless it is a kit release: land a kit update by pull request through opsbot-github merge`;
   if (g.kind === "merge-scope") return `${base2} when it changes the merge scope (merge in opsbot.json)`;
+  if (g.kind === "send-scope") return `${base2} when it changes mail-send's scope (streams.gmail.send in opsbot.json)`;
   return base2;
 }
 function pushCommits(root) {
@@ -3893,6 +3916,174 @@ var init_config = __esm({
   }
 });
 
+// src/opsbot-google/send-settings.ts
+function allowed(addr, allow) {
+  if (allow.includes(addr)) return true;
+  if (!isPlain(addr)) return false;
+  return allow.includes(`@${domainOf(addr)}`);
+}
+function rawSend(cfg) {
+  if (!isObj3(cfg) || !isObj3(cfg.streams) || !isObj3(cfg.streams.gmail)) return void 0;
+  return cfg.streams.gmail.send;
+}
+function sendProblems(cfg) {
+  const v = rawSend(cfg);
+  if (v === void 0) return [];
+  const p = "streams.gmail.send";
+  if (!isObj3(v)) return [`${p} must be an object`];
+  const out = [];
+  for (const k of Object.keys(v)) if (k !== "//" && !KEYS2.includes(k)) out.push(`${p}.${k} is not a setting (${KEYS2.join(", ")})`);
+  const account = v.account;
+  if (typeof account !== "string" || !isPlain(account)) out.push(`${p}.account must be the mailbox's plain address (lowercase, no name or brackets)`);
+  if (v.from_name !== void 0 && (typeof v.from_name !== "string" || !v.from_name.trim() || v.from_name.length > 80 || BAD_TEXT.test(v.from_name) || /["\\<>]/.test(v.from_name))) {
+    out.push(`${p}.from_name must be one line of plain text, at most 80 characters, without quotes, backslashes or angle brackets`);
+  }
+  const addrList = (k, plainOnly) => {
+    const x = v[k];
+    if (x === void 0) return [];
+    if (!Array.isArray(x)) {
+      out.push(`${p}.${k} must be a list of addresses`);
+      return [];
+    }
+    const ok = [];
+    for (const a of x) {
+      if (typeof a !== "string" || !(isPlain(a) || !plainOnly && isTagged(a))) out.push(`${p}.${k} holds ${JSON.stringify(a)}, which is not a plain lowercase address`);
+      else ok.push(a);
+    }
+    return ok;
+  };
+  const aliases = addrList("aliases", false);
+  const self = /* @__PURE__ */ new Set([typeof account === "string" ? account : "", ...aliases]);
+  const allow = v.allow;
+  if (!Array.isArray(allow) || allow.length === 0) out.push(`${p}.allow must list at least one address or @domain`);
+  else {
+    for (const a of allow) {
+      if (typeof a !== "string" || !(isPlain(a) || isTagged(a) || DOMAIN_ENTRY_RE.test(a))) out.push(`${p}.allow holds ${JSON.stringify(a)}, which is neither a plain lowercase address nor @domain`);
+      else if (self.has(a)) out.push(`${p}.allow holds ${a}, the mailbox itself`);
+    }
+    if (new Set(allow).size !== allow.length) out.push(`${p}.allow names an entry twice`);
+  }
+  const allowStrs = Array.isArray(allow) ? allow.filter((a) => typeof a === "string") : [];
+  if (v.names !== void 0) {
+    if (!isObj3(v.names)) out.push(`${p}.names must be an object from address to name`);
+    else for (const [a, n] of Object.entries(v.names)) {
+      if (a === "//") continue;
+      if (!(isPlain(a) || isTagged(a)) || !allowed(a, allowStrs)) out.push(`${p}.names: ${JSON.stringify(a)} is not an address allow lets in`);
+      if (typeof n !== "string" || !NAME_RE.test(n.trim())) out.push(`${p}.names[${JSON.stringify(a)}] must be a plain name (letters, spaces, ' . -)`);
+    }
+  }
+  if (!isObj3(v.kinds) || Object.keys(v.kinds).filter((k) => k !== "//").length === 0) out.push(`${p}.kinds must name at least one of ${KINDS.join(", ")}, each {"unasked": true|false}`);
+  else {
+    const gate = isObj3(cfg) && typeof cfg.gate_word === "string" && cfg.gate_word ? cfg.gate_word : "";
+    for (const [k, o] of Object.entries(v.kinds)) {
+      if (k === "//") continue;
+      if (!KINDS.includes(k)) {
+        out.push(`${p}.kinds.${k} is not a kind (${KINDS.join(", ")})`);
+        continue;
+      }
+      if (!isObj3(o) || Object.keys(o).some((x) => x !== "unasked" && x !== "//") || o.unasked !== void 0 && typeof o.unasked !== "boolean") {
+        out.push(`${p}.kinds.${k} must be {"unasked": true|false}`);
+        continue;
+      }
+      if (o.unasked !== true && !gate) out.push(`${p}.kinds.${k} waits for the gate word, but opsbot.json has no gate_word: set one, or "unasked": true`);
+    }
+  }
+  const strList = (k) => {
+    const x = v[k];
+    if (x === void 0) return;
+    if (!Array.isArray(x) || !x.every((s) => typeof s === "string" && s.trim() !== "" && !BAD_TEXT.test(s))) out.push(`${p}.${k} must be a list of non-empty strings`);
+  };
+  strList("keep_labels");
+  addrList("keep_addresses", false);
+  if (v.attribution !== void 0 && (typeof v.attribution !== "string" || !v.attribution.trim() || [...v.attribution].length > ATTRIBUTION_MAX || BAD_TEXT.test(v.attribution))) {
+    out.push(`${p}.attribution must be one line of text, at most ${ATTRIBUTION_MAX} characters`);
+  }
+  for (const [k, [, lo, hi]] of Object.entries(CAPS)) {
+    const x = v[k];
+    if (x !== void 0 && !(Number.isInteger(x) && x >= lo && x <= hi)) out.push(`${p}.${k} must be a whole number from ${lo} to ${hi}`);
+  }
+  if (v.token_file !== void 0 && (typeof v.token_file !== "string" || !/^(\/|~\/)/.test(v.token_file))) out.push(`${p}.token_file must be an absolute path or one under ~/`);
+  if (v.screen !== void 0) {
+    const s = v.screen;
+    if (!isObj3(s)) out.push(`${p}.screen must be an object, as streams.slack.screen`);
+    else {
+      for (const k of Object.keys(s)) if (k !== "//" && !SCREEN_KEYS.includes(k)) out.push(`${p}.screen.${k} is not a screen setting`);
+      if (typeof s.command !== "string" || !s.command.trim()) out.push(`${p}.screen.command must be a path inside the repo`);
+      if (s.policy !== void 0) {
+        if (!isObj3(s.policy)) out.push(`${p}.screen.policy must be an object with internal and/or external lists`);
+        else for (const [k, l] of Object.entries(s.policy)) {
+          if (k === "//") continue;
+          if (k !== "internal" && k !== "external") out.push(`${p}.screen.policy.${k} is not a class (internal, external)`);
+          else if (!Array.isArray(l) || l.some((x) => typeof x !== "string" || !x)) out.push(`${p}.screen.policy.${k} must be a list of repo paths`);
+        }
+      }
+      for (const k of ["timeout_seconds", "cache_seconds"]) if (s[k] !== void 0 && !(Number.isInteger(s[k]) && s[k] >= (k === "timeout_seconds" ? 1 : 0))) out.push(`${p}.screen.${k} must be a whole number`);
+      if (s.key_file !== void 0 && (typeof s.key_file !== "string" || !/^(\/|~\/)/.test(s.key_file))) out.push(`${p}.screen.key_file must be an absolute path or one under ~/`);
+    }
+  }
+  const ledgers = isObj3(cfg) && isObj3(cfg.log) && isObj3(cfg.log.ledgers) ? cfg.log.ledgers : {};
+  if (!(LEDGER in ledgers)) out.push(`${p} needs the ${LEDGER} ledger declared: add "${LEDGER}": ["kind", "mode", "outcome"] to log.ledgers`);
+  return out;
+}
+var KINDS, LEDGER, KEYS2, SCREEN_KEYS, CAPS, ATTRIBUTION_MAX, LABEL, DOMAIN, LOCAL, PLAIN_RE, TAGGED_RE, DOMAIN_ENTRY_RE, NAME_RE, tooLong, isPlain, isTagged, domainOf, isObj3, BAD_TEXT, EXAMPLE_BLOCK;
+var init_send_settings = __esm({
+  "src/opsbot-google/send-settings.ts"() {
+    "use strict";
+    KINDS = ["forward", "copy-in", "note"];
+    LEDGER = "mail-sends";
+    KEYS2 = [
+      "account",
+      "from_name",
+      "aliases",
+      "allow",
+      "names",
+      "kinds",
+      "keep_labels",
+      "keep_addresses",
+      "attribution",
+      "max_added",
+      "max_note_chars",
+      "max_note_lines",
+      "max_subject_chars",
+      "max_body_chars",
+      "max_body_lines",
+      "max_megabytes",
+      "token_file",
+      "screen"
+    ];
+    SCREEN_KEYS = ["command", "policy", "timeout_seconds", "cache_seconds", "key_file"];
+    CAPS = {
+      max_added: [5, 1, 50],
+      max_note_chars: [1e3, 1, 1e4],
+      max_note_lines: [20, 1, 200],
+      max_subject_chars: [120, 1, 250],
+      max_body_chars: [2e3, 1, 2e4],
+      max_body_lines: [30, 1, 400],
+      max_megabytes: [24, 1, 35]
+    };
+    ATTRIBUTION_MAX = 200;
+    LABEL = "[a-z0-9]+(?:-[a-z0-9]+)*";
+    DOMAIN = `${LABEL}(?:\\.${LABEL})+`;
+    LOCAL = "[a-z0-9]+(?:[._-][a-z0-9]+)*";
+    PLAIN_RE = new RegExp(`^${LOCAL}@${DOMAIN}$`);
+    TAGGED_RE = new RegExp(`^${LOCAL}\\+[a-z0-9]+(?:[._-][a-z0-9]+)*@${DOMAIN}$`);
+    DOMAIN_ENTRY_RE = new RegExp(`^@${DOMAIN}$`);
+    NAME_RE = /^[\p{L}\p{M}](?:[\p{L}\p{M}' .-]{0,78}[\p{L}\p{M}.])?$/u;
+    tooLong = (a) => a.length > 254 || a.split("@")[0].length > 64;
+    isPlain = (a) => PLAIN_RE.test(a) && !tooLong(a);
+    isTagged = (a) => TAGGED_RE.test(a) && !tooLong(a);
+    domainOf = (a) => a.slice(a.lastIndexOf("@") + 1);
+    isObj3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    BAD_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
+    EXAMPLE_BLOCK = `"streams": { "gmail": { "send": {
+    "account": "ops@example.org", "from_name": "Example Ops",
+    "allow": ["pat@example.org", "@example.org"], "names": { "pat@example.org": "Pat Doe" },
+    "kinds": { "forward": { "unasked": false }, "copy-in": { "unasked": false }, "note": { "unasked": false } }
+  } } },
+  "log": { "ledgers": { "${LEDGER}": ["kind", "mode", "outcome"] } }`;
+  }
+});
+
 // src/opsbot-core/settings.ts
 import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
@@ -3919,33 +4110,33 @@ function wakeEntries(v) {
   }
   return out;
 }
-function isObj3(v) {
+function isObj4(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function keysOf(o) {
   return Object.keys(o).filter((k) => k !== "//");
 }
 function pathPrependProblems(host) {
-  if (!isObj3(host) || host.path_prepend === void 0) return [];
+  if (!isObj4(host) || host.path_prepend === void 0) return [];
   const v = host.path_prepend;
   if (!Array.isArray(v)) return ["host.path_prepend must be a list of directories (strings)"];
   return v.filter((d) => typeof d !== "string" || !PATH_ENTRY_RE.test(d)).map((d) => `host.path_prepend: ${JSON.stringify(d)} must be an absolute directory or one under ~/, with no ':', whitespace, '%', '$', quote or backslash`);
 }
 function pathPrepend(host) {
-  if (!isObj3(host) || !Array.isArray(host.path_prepend)) return [];
+  if (!isObj4(host) || !Array.isArray(host.path_prepend)) return [];
   return host.path_prepend.filter((d) => typeof d === "string" && PATH_ENTRY_RE.test(d));
 }
 function worktreesRoot(host) {
-  if (!isObj3(host) || !isObj3(host.worktrees)) return null;
+  if (!isObj4(host) || !isObj4(host.worktrees)) return null;
   const r = host.worktrees.root;
   return typeof r === "string" && r.trim() ? r : null;
 }
 function validateSettings(raw) {
   const problems = [];
-  if (!isObj3(raw)) return ["the file is not a JSON object"];
-  const allow = (o, where, allowed) => {
+  if (!isObj4(raw)) return ["the file is not a JSON object"];
+  const allow = (o, where, allowed2) => {
     for (const k of keysOf(o)) {
-      if (!allowed.includes(k)) problems.push(`unknown key ${where}${k}`);
+      if (!allowed2.includes(k)) problems.push(`unknown key ${where}${k}`);
     }
   };
   const str2 = (o, k, where, required, re, hint) => {
@@ -3973,7 +4164,7 @@ function validateSettings(raw) {
       if (required) problems.push(`missing required key ${where}${k}`);
       return null;
     }
-    if (!isObj3(v)) {
+    if (!isObj4(v)) {
       problems.push(`${where}${k} must be an object`);
       return null;
     }
@@ -4007,7 +4198,7 @@ function validateSettings(raw) {
     "console",
     "merge"
   ]);
-  str2(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
+  str2(raw, "name", "", true, NAME_RE2, "must be lowercase letters, digits and dashes, starting with a letter");
   str2(raw, "mark", "", true);
   str2(raw, "display_name", "", false, /^[^\n]+$/, "must be one line");
   str2(raw, "timezone", "", false);
@@ -4092,15 +4283,16 @@ function validateSettings(raw) {
   const streams = obj(raw, "streams", "", false);
   if (streams) {
     for (const k of keysOf(streams)) {
-      if (!isObj3(streams[k])) problems.push(`streams.${k} must be an object`);
+      if (!isObj4(streams[k])) problems.push(`streams.${k} must be an object`);
     }
     for (const e of STREAM_ENV) {
       const st = streams[e.stream];
-      if (!isObj3(st) || !(e.key in st)) continue;
+      if (!isObj4(st) || !(e.key in st)) continue;
       const v = st[e.key];
       if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
-    if (isObj3(streams.discord)) problems.push(...discordProblems(streams.discord));
+    if (isObj4(streams.discord)) problems.push(...discordProblems(streams.discord));
+    problems.push(...sendProblems(raw));
   }
   problems.push(...mergeSettingsProblems(raw.merge));
   const host = obj(raw, "host", "", false);
@@ -4128,7 +4320,7 @@ function validateSettings(raw) {
     }
   }
   if (raw.memory !== void 0 && raw.memory !== false) {
-    if (!isObj3(raw.memory)) problems.push("memory must be an object ({dir, review_days}) or false");
+    if (!isObj4(raw.memory)) problems.push("memory must be an object ({dir, review_days}) or false");
     else {
       allow(raw.memory, "memory.", ["dir", "review_days"]);
       posInt(raw.memory, "review_days", "memory.");
@@ -4148,7 +4340,7 @@ function validateSettings(raw) {
     for (const k of ["ledgers", "state"]) {
       const v = log[k];
       if (v === void 0) continue;
-      if (!isObj3(v)) {
+      if (!isObj4(v)) {
         problems.push(`log.${k} must be an object: each name with the list of fields a record must carry`);
         continue;
       }
@@ -4174,7 +4366,7 @@ function validateSettings(raw) {
     for (const k of ["after_minutes", "probe_minutes", "max_minutes"]) posInt(sleep, k, "sleep.");
     if (sleep.compact !== void 0 && typeof sleep.compact !== "boolean") problems.push("sleep.compact must be true or false");
     if (typeof sleep.probe_minutes === "number" && sleep.probe_minutes > 60) problems.push("sleep.probe_minutes must be 60 or less");
-    const loopSchedule = isObj3(raw.loop) ? raw.loop.schedule : void 0;
+    const loopSchedule = isObj4(raw.loop) ? raw.loop.schedule : void 0;
     if (loopSchedule !== "monitor") {
       problems.push("sleep requires loop.schedule to be monitor: the prompt is then a plain message the sleep timer can type, and there is no self-paced loop to end");
     }
@@ -4182,12 +4374,12 @@ function validateSettings(raw) {
   return problems;
 }
 function referenceProblems(v) {
-  if (!isObj3(v)) return ["references must be an object ({repos})"];
+  if (!isObj4(v)) return ["references must be an object ({repos})"];
   const problems = [];
   for (const k of keysOf(v)) if (k !== "repos") problems.push(`unknown key references.${k}`);
   const repos = v.repos;
   if (repos === void 0) return problems;
-  if (!isObj3(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
+  if (!isObj4(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
   const byRepo = /* @__PURE__ */ new Map();
   for (const tag2 of keysOf(repos)) {
     const repo = repos[tag2];
@@ -4203,7 +4395,7 @@ function referenceProblems(v) {
   return problems;
 }
 function referenceRepos(v) {
-  if (!isObj3(v) || !isObj3(v.repos)) return {};
+  if (!isObj4(v) || !isObj4(v.repos)) return {};
   const out = {};
   for (const tag2 of keysOf(v.repos)) {
     const repo = v.repos[tag2];
@@ -4315,25 +4507,25 @@ function withDefaults(raw, root) {
     repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
-    check: { full_minutes: isObj3(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
-    sleep: isObj3(raw.sleep) ? {
+    check: { full_minutes: isObj4(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
+    sleep: isObj4(raw.sleep) ? {
       after_minutes: pick(raw.sleep.after_minutes, DEFAULT_SLEEP.after_minutes),
       probe_minutes: pick(raw.sleep.probe_minutes, DEFAULT_SLEEP.probe_minutes),
       max_minutes: pick(raw.sleep.max_minutes, DEFAULT_SLEEP.max_minutes),
       compact: pick(raw.sleep.compact, DEFAULT_SLEEP.compact)
     } : null,
     memory: raw.memory === false ? null : {
-      dir: isObj3(raw.memory) && typeof raw.memory.dir === "string" ? raw.memory.dir.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : DEFAULT_MEMORY.dir,
-      review_days: isObj3(raw.memory) && typeof raw.memory.review_days === "number" ? raw.memory.review_days : DEFAULT_MEMORY.review_days
+      dir: isObj4(raw.memory) && typeof raw.memory.dir === "string" ? raw.memory.dir.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : DEFAULT_MEMORY.dir,
+      review_days: isObj4(raw.memory) && typeof raw.memory.review_days === "number" ? raw.memory.review_days : DEFAULT_MEMORY.review_days
     },
     routines: {
-      dir: cleanDir(isObj3(raw.routines) ? raw.routines.dir : void 0, DEFAULT_ROUTINES.dir)
+      dir: cleanDir(isObj4(raw.routines) ? raw.routines.dir : void 0, DEFAULT_ROUTINES.dir)
     },
     record: { recall: recallEntries(raw.record) },
     log: {
-      branch: isObj3(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH,
-      ledgers: logNames(isObj3(raw.log) ? raw.log.ledgers : void 0),
-      state: logNames(isObj3(raw.log) ? raw.log.state : void 0)
+      branch: isObj4(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH,
+      ledgers: logNames(isObj4(raw.log) ? raw.log.ledgers : void 0),
+      state: logNames(isObj4(raw.log) ? raw.log.state : void 0)
     },
     references: { repos: referenceRepos(raw.references) },
     console: { ask_check: askCheckOf(raw.console) },
@@ -4343,7 +4535,7 @@ function withDefaults(raw, root) {
 }
 function logNames(v) {
   const out = {};
-  if (!isObj3(v)) return out;
+  if (!isObj4(v)) return out;
   for (const [name, fields] of Object.entries(v)) {
     if (name === "//" || !Array.isArray(fields)) continue;
     out[name] = fields.filter((f) => typeof f === "string" && f !== "");
@@ -4380,7 +4572,7 @@ function parseSettingsText(text, where) {
     return { raw: null, problems: [`${where} is not JSON: ${e.message}`] };
   }
   const problems = validateSettings(raw);
-  return { raw: isObj3(raw) ? raw : null, problems };
+  return { raw: isObj4(raw) ? raw : null, problems };
 }
 function loadSettings(root) {
   const text = showHead(root, SETTINGS_FILE);
@@ -4427,12 +4619,12 @@ function regexProblem(v, where, needGroup = false) {
   return null;
 }
 function consoleProblems(v) {
-  if (!isObj3(v)) return ["console must be an object ({ask_check})"];
+  if (!isObj4(v)) return ["console must be an object ({ask_check})"];
   const problems = [];
   for (const k of keysOf(v)) if (k !== "ask_check") problems.push(`unknown key console.${k}`);
   const a = v.ask_check;
   if (a === void 0) return problems;
-  if (!isObj3(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
+  if (!isObj4(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
   for (const k of keysOf(a)) if (!ASK_KEYS.includes(k)) problems.push(`unknown key console.ask_check.${k}`);
   if (typeof a.sheet !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(a.sheet)) problems.push("console.ask_check.sheet must name the gitsheet that holds the asks");
   if (a.open !== void 0 && (typeof a.open !== "string" || !a.open.trim())) problems.push('console.ask_check.open must be a gitsheets filter such as "status=open"');
@@ -4452,7 +4644,7 @@ function consoleProblems(v) {
   return problems;
 }
 function askCheckOf(v) {
-  if (!isObj3(v) || !isObj3(v.ask_check) || consoleProblems(v).length) return null;
+  if (!isObj4(v) || !isObj4(v.ask_check) || consoleProblems(v).length) return null;
   const a = v.ask_check;
   return {
     sheet: a.sheet,
@@ -4463,7 +4655,7 @@ function askCheckOf(v) {
     operator: typeof a.operator === "string" ? a.operator.trim() : "the operator"
   };
 }
-var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, PATH_ENTRY_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE, STREAM_ENV, ASK_KEYS;
+var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE2, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, PATH_ENTRY_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE, STREAM_ENV, ASK_KEYS;
 var init_settings = __esm({
   "src/opsbot-core/settings.ts"() {
     "use strict";
@@ -4476,6 +4668,7 @@ var init_settings = __esm({
     init_treehouse();
     init_askcheck();
     init_config();
+    init_send_settings();
     init_guard();
     SETTINGS_FILE = "opsbot.json";
     LOOP_MODES = ["strategist", "dispatcher"];
@@ -4506,7 +4699,7 @@ var init_settings = __esm({
       interval_minutes: 10
     };
     MONITOR_NUDGE_MINUTES = 35;
-    NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
+    NAME_RE2 = /^[a-z][a-z0-9-]{0,31}$/;
     AGENT_RE = /^[a-z][a-z0-9_-]{0,31}$/;
     HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
     CADENCE_SECONDS = ["hot", "warm", "quiet_working", "quiet", "night", "cap"];
@@ -5073,7 +5266,7 @@ function parseDefinition(file, text) {
   }
   const problems = [];
   const p = (msg) => problems.push(`${where}: ${msg}`);
-  for (const k of Object.keys(fm)) if (!KEYS2.includes(k)) p(`unknown key ${k} (allowed: ${KEYS2.join(", ")})`);
+  for (const k of Object.keys(fm)) if (!KEYS3.includes(k)) p(`unknown key ${k} (allowed: ${KEYS3.join(", ")})`);
   const str2 = (k) => {
     const v = fm[k];
     if (v === void 0) return null;
@@ -5254,7 +5447,7 @@ function addedAt(root, file) {
   const t = r.code === 0 ? r.stdout.trim() : "";
   return t && !Number.isNaN(Date.parse(t)) ? t : null;
 }
-var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS2, DOW;
+var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS3, DOW;
 var init_routine_store = __esm({
   "src/opsbot-core/routine-store.ts"() {
     "use strict";
@@ -5267,7 +5460,7 @@ var init_routine_store = __esm({
     ID_RE = /^[a-z0-9][a-z0-9-]{1,60}$/;
     HM_RE2 = /^([01]\d|2[0-3]):([0-5]\d)$/;
     DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-    KEYS2 = ["id", "title", "cadence", "every", "at", "days", "since", "active", "owner", "hands_to"];
+    KEYS3 = ["id", "title", "cadence", "every", "at", "days", "since", "active", "owner", "hands_to"];
     DOW = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   }
 });
@@ -5665,12 +5858,12 @@ var init_errors2 = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/model.js
 function isKind(value) {
-  return KINDS.includes(value);
+  return KINDS2.includes(value);
 }
-var KINDS, AUTHORITY, HIDDEN_BY_DEFAULT, DEFAULT_KINDS;
+var KINDS2, AUTHORITY, HIDDEN_BY_DEFAULT, DEFAULT_KINDS;
 var init_model = __esm({
   "node_modules/agent-recall-axi/dist/src/lib/model.js"() {
-    KINDS = [
+    KINDS2 = [
       "human",
       "human.queued",
       "human.slash",
@@ -5703,7 +5896,7 @@ var init_model = __esm({
       "notice.task": "D"
     };
     HIDDEN_BY_DEFAULT = ["thinking", "result"];
-    DEFAULT_KINDS = KINDS.filter((k) => !HIDDEN_BY_DEFAULT.includes(k));
+    DEFAULT_KINDS = KINDS2.filter((k) => !HIDDEN_BY_DEFAULT.includes(k));
   }
 });
 
@@ -5975,7 +6168,7 @@ function classify(entry, ctx) {
   return events2;
 }
 function classifyUser(raw, ctx) {
-  const message = isObj4(raw.message) ? raw.message : {};
+  const message = isObj5(raw.message) ? raw.message : {};
   const content = message.content;
   if (raw.isCompactSummary === true) {
     if (mainSidechain(raw, ctx))
@@ -5991,7 +6184,7 @@ function classifyUser(raw, ctx) {
   const out = [];
   content.forEach((block, i) => {
     const n = i + 1;
-    if (!isObj4(block))
+    if (!isObj5(block))
       return;
     switch (block.type) {
       case "text": {
@@ -6018,7 +6211,7 @@ function mainSidechain(raw, ctx) {
   return raw.isSidechain === true && ctx.session.kind === "main";
 }
 function originKind(raw) {
-  return isObj4(raw.origin) ? str(raw.origin.kind) : void 0;
+  return isObj5(raw.origin) ? str(raw.origin.kind) : void 0;
 }
 function userText(text, raw, ctx) {
   const origin = originKind(raw);
@@ -6120,7 +6313,7 @@ function blockTokens(content) {
   let images = 0;
   let other = 0;
   for (const b of content) {
-    if (!isObj4(b))
+    if (!isObj5(b))
       continue;
     if (b.type === "text")
       parts2.push(str(b.text) ?? "");
@@ -6177,8 +6370,8 @@ function toolResult(block, raw, ctx) {
   const error = block.is_error === true;
   const call = toolUseId ? ctx.pending.get(toolUseId) : void 0;
   const tool = call?.tool ?? (toolUseId ? ctx.tools.get(toolUseId) : void 0);
-  const tur = isObj4(raw.toolUseResult) ? raw.toolUseResult : void 0;
-  const isAnswer = tool ? QUESTION_TOOL.test(tool) : tur !== void 0 && Array.isArray(tur.questions) && isObj4(tur.answers);
+  const tur = isObj5(raw.toolUseResult) ? raw.toolUseResult : void 0;
+  const isAnswer = tool ? QUESTION_TOOL.test(tool) : tur !== void 0 && Array.isArray(tur.questions) && isObj5(tur.answers);
   const extra = { error };
   if (tool)
     extra.tool = tool;
@@ -6198,7 +6391,7 @@ function toolResult(block, raw, ctx) {
   if (Object.keys(meta).length)
     extra.meta = meta;
   if (isAnswer) {
-    const answers = tur && isObj4(tur.answers) ? tur.answers : void 0;
+    const answers = tur && isObj5(tur.answers) ? tur.answers : void 0;
     const answerText = answers ? answersText(answers) : void 0;
     if (answers)
       extra.meta = { ...extra.meta ?? {}, answers };
@@ -6220,7 +6413,7 @@ function resultFiles(tur) {
   const out = [];
   if (typeof tur.filePath === "string")
     out.push(tur.filePath);
-  if (isObj4(tur.file) && typeof tur.file.filePath === "string")
+  if (isObj5(tur.file) && typeof tur.file.filePath === "string")
     out.push(tur.file.filePath);
   return out;
 }
@@ -6229,13 +6422,13 @@ function statusOf(result) {
     return { state: "error", size: result.size };
   if (result.pointer)
     return { state: "persisted", size: result.pointer.bytes };
-  const images = isObj4(result.meta) ? Number(result.meta.images ?? 0) : 0;
+  const images = isObj5(result.meta) ? Number(result.meta.images ?? 0) : 0;
   if (images > 0 && result.text.replace(/\[image\]/g, "").trim() === "")
     return { state: "image" };
   return { state: "ok", size: result.size };
 }
 function classifyAssistant(raw) {
-  const message = isObj4(raw.message) ? raw.message : {};
+  const message = isObj5(raw.message) ? raw.message : {};
   const content = message.content;
   if (typeof content === "string")
     return content ? [{ kind: "assistant", text: content }] : [];
@@ -6245,7 +6438,7 @@ function classifyAssistant(raw) {
   let textRun;
   content.forEach((block, i) => {
     const n = i + 1;
-    if (!isObj4(block)) {
+    if (!isObj5(block)) {
       textRun = void 0;
       return;
     }
@@ -6289,7 +6482,7 @@ ${text}`;
   return out.filter((d) => !(d.kind === "assistant" && d.text === ""));
 }
 function deriveTarget(tool, input) {
-  if (!isObj4(input))
+  if (!isObj5(input))
     return void 0;
   for (const k of PATH_KEYS)
     if (typeof input[k] === "string")
@@ -6312,7 +6505,7 @@ function deriveTarget(tool, input) {
   return void 0;
 }
 function inputFiles(input) {
-  if (!isObj4(input))
+  if (!isObj5(input))
     return [];
   const out = [];
   for (const k of PATH_KEYS)
@@ -6337,13 +6530,13 @@ function dedupe(xs) {
   return [...new Set(xs)];
 }
 function classifyAttachment(raw) {
-  const a = isObj4(raw.attachment) ? raw.attachment : void 0;
+  const a = isObj5(raw.attachment) ? raw.attachment : void 0;
   if (!a)
     return [];
   switch (a.type) {
     case "queued_command": {
       const prompt = typeof a.prompt === "string" ? a.prompt : joinText(a.prompt);
-      const origin = isObj4(a.origin) ? str(a.origin.kind) : void 0;
+      const origin = isObj5(a.origin) ? str(a.origin.kind) : void 0;
       if (origin === "task-notification" || a.commandMode === "task-notification" || prompt.trimStart().startsWith("<task-notification>")) {
         return [taskNotice(prompt)];
       }
@@ -6379,7 +6572,7 @@ function classifySystem(raw, ctx) {
     return [notice(str(raw.content) ?? "Conversation compacted", { source: "parent", subtype })];
   }
   if (subtype === "compact_boundary") {
-    const cm = isObj4(raw.compactMetadata) ? raw.compactMetadata : {};
+    const cm = isObj5(raw.compactMetadata) ? raw.compactMetadata : {};
     const meta2 = {};
     if (typeof cm.trigger === "string")
       meta2.trigger = cm.trigger;
@@ -6391,7 +6584,7 @@ function classifySystem(raw, ctx) {
       meta2.dropped_tokens = cm.cumulativeDroppedTokens;
     else if (typeof cm.preTokens === "number" && typeof cm.postTokens === "number")
       meta2.dropped_tokens = cm.preTokens - cm.postTokens;
-    const pm = isObj4(cm.preservedMessages) ? cm.preservedMessages : void 0;
+    const pm = isObj5(cm.preservedMessages) ? cm.preservedMessages : void 0;
     if (pm && Array.isArray(pm.uuids))
       meta2.preserved = pm.uuids.filter((u) => typeof u === "string");
     return [{ kind: "compaction", text: str(raw.content) ?? "Conversation compacted", extra: { meta: meta2 } }];
@@ -6462,7 +6655,7 @@ function link(ev, ctx) {
     ev.meta = { ...ev.meta ?? {}, compaction: c.id };
   }
 }
-var SILENT_TYPES, MESSAGE_TYPES, PATH_KEYS, SUBAGENT_TOOLS, QUESTION_TOOL, isObj4, str, SKILL_PREFIX, CONTINUED_PREFIX, REMINDER_ONLY, HARNESS_WRAPPER, HOOK_WRAPPER, SLASH_ONLY, IMAGE_ONLY, POINTER_RE, SIZE_MULT;
+var SILENT_TYPES, MESSAGE_TYPES, PATH_KEYS, SUBAGENT_TOOLS, QUESTION_TOOL, isObj5, str, SKILL_PREFIX, CONTINUED_PREFIX, REMINDER_ONLY, HARNESS_WRAPPER, HOOK_WRAPPER, SLASH_ONLY, IMAGE_ONLY, POINTER_RE, SIZE_MULT;
 var init_classify = __esm({
   "node_modules/agent-recall-axi/dist/src/lib/adapters/claude-code/classify.js"() {
     init_model();
@@ -6490,7 +6683,7 @@ var init_classify = __esm({
     PATH_KEYS = ["file_path", "path", "notebook_path", "filePath", "file", "filename"];
     SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Task", "Agent"]);
     QUESTION_TOOL = /(^|__)(AskUserQuestion|ask_?user_?question|ask_?question)$/i;
-    isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+    isObj5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
     str = (v) => typeof v === "string" ? v : void 0;
     SKILL_PREFIX = "Base directory for this skill:";
     CONTINUED_PREFIX = "This session is being continued from a previous conversation";
@@ -7161,7 +7354,7 @@ var init_store = __esm({
 import { open as open3, readFile as readFile2, readdir as readdir2, rm as rm2, stat as stat4 } from "node:fs/promises";
 import { join as join17, sep as sep4 } from "node:path";
 function emptyState() {
-  return { seq: 1, offset: 0, window: 0, pending: [], cum: KINDS.map(() => 0), malformed: 0 };
+  return { seq: 1, offset: 0, window: 0, pending: [], cum: KINDS2.map(() => 0), malformed: 0 };
 }
 function countOf(cp, visible) {
   let n = 0;
@@ -7565,7 +7758,7 @@ var init_cache = __esm({
       }
     };
     opensTurn = (k) => k === "human" || k === "human.slash";
-    KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
+    KIND_INDEX = new Map(KINDS2.map((k, i) => [k, i]));
     idText = (v) => typeof v === "string" ? v : formatId(v);
     CANONICAL_TS = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
   }
@@ -7828,7 +8021,7 @@ var init_stats = __esm({
     init_store();
     init_version2();
     MIRROR_VERSION = 1;
-    KIND_INDEX2 = new Map(KINDS.map((k, i) => [k, i]));
+    KIND_INDEX2 = new Map(KINDS2.map((k, i) => [k, i]));
     cum = (t, k) => t.tail.cum[KIND_INDEX2.get(k)] ?? 0;
     HEAD_TITLE_BYTES = 1 << 20;
   }
@@ -8302,7 +8495,7 @@ var init_time = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/hold.js
 function kindSet(kinds) {
   if (kinds === "all")
-    return new Set(KINDS);
+    return new Set(KINDS2);
   return new Set(kinds ?? DEFAULT_KINDS);
 }
 function checkSession(session, id) {
@@ -8475,7 +8668,7 @@ function windowsOf(session, table) {
   for (let k = 0; k <= n; k++) {
     const open5 = k > 0 ? table.bounds[k - 1] : void 0;
     const close2 = k < n ? table.bounds[k] : void 0;
-    const w = { index: k, events: total(close2?.cum ?? table.tail.cum) - total(open5?.cum ?? KINDS.map(() => 0)) };
+    const w = { index: k, events: total(close2?.cum ?? table.tail.cum) - total(open5?.cum ?? KINDS2.map(() => 0)) };
     if (open5) {
       w.from = startId(session, open5);
       const c = idOf(open5.compaction);
@@ -10389,7 +10582,7 @@ var init_recall = __esm({
     init_adapter();
     init_version2();
     RECALL_KINDS = DEFAULT_KINDS.filter((k) => AUTHORITY[k] !== "D");
-    SEARCHABLE = new Set(KINDS.filter((k) => AUTHORITY[k] !== "D"));
+    SEARCHABLE = new Set(KINDS2.filter((k) => AUTHORITY[k] !== "D"));
     TERMS_VERSION = 2;
     WORD = /[\p{L}\p{N}_]+/gu;
     byToken = (a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
@@ -10429,7 +10622,7 @@ __export(lib_exports, {
   DEFAULT_RESUME_TOOLS: () => DEFAULT_RESUME_TOOLS,
   ERROR_CODES: () => ERROR_CODES,
   HIDDEN_BY_DEFAULT: () => HIDDEN_BY_DEFAULT,
-  KINDS: () => KINDS,
+  KINDS: () => KINDS2,
   RECALL_KINDS: () => RECALL_KINDS,
   WHY_ORDER: () => WHY_ORDER,
   WINDOW_GRAMMAR: () => WINDOW_GRAMMAR,
@@ -11687,7 +11880,7 @@ function guardedHold(root, branch) {
       conv: "repo",
       kind: "repo-sync",
       from: "opsbot-core",
-      text: g.kind === "kit" ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.` : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
+      text: g.kind === "kit" ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.` : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : g.kind === "send-scope" ? "mail-send's scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" || g.kind === "send-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
     }
   };
 }
@@ -11867,8 +12060,8 @@ function outsideReason(root, theirs, head2, prefixes) {
     const out = files.find((f) => !under(f, prefixes));
     if (out !== void 0) {
       const subject = git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80);
-      const allowed = prefixes.length ? prefixes.join(", ") : "none";
-      return `commit ${short(c)} (${subject}) changes ${out}, outside repo_sync_paths (${allowed})`;
+      const allowed2 = prefixes.length ? prefixes.join(", ") : "none";
+      return `commit ${short(c)} (${subject}) changes ${out}, outside repo_sync_paths (${allowed2})`;
     }
   }
   return null;
@@ -13347,7 +13540,7 @@ function scriptNeeds(file) {
     const m = l.match(REQUIRES_RE);
     if (!m) continue;
     for (const n of m[1].split(/[\s,]+/).filter(Boolean)) {
-      if (!NAME_RE2.test(n)) break;
+      if (!NAME_RE3.test(n)) break;
       out.push(n);
     }
   }
@@ -13440,12 +13633,12 @@ function lossFixes(lost, home) {
     "Then run `infra status` again: it recommends `infra install` once nothing would be lost"
   ];
 }
-var REQUIRES_RE, NAME_RE2, HEAD_LINES;
+var REQUIRES_RE, NAME_RE3, HEAD_LINES;
 var init_unitpath = __esm({
   "src/opsbot-core/unitpath.ts"() {
     "use strict";
     REQUIRES_RE = /^\s*(?:#|\/\/)\s*requires:\s*(.*)$/;
-    NAME_RE2 = /^[A-Za-z0-9._+-]+$/;
+    NAME_RE3 = /^[A-Za-z0-9._+-]+$/;
     HEAD_LINES = 30;
   }
 });
@@ -15064,7 +15257,7 @@ import { chmodSync, existsSync as existsSync24, mkdirSync as mkdirSync8, readFil
 import { basename as basename10, dirname as dirname14, isAbsolute as isAbsolute6, join as join29, resolve as resolve12 } from "node:path";
 function nameFromDir(dir) {
   const n = basename10(dir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 32).replace(/-+$/, "");
-  return NAME_RE3.test(n) ? n : null;
+  return NAME_RE4.test(n) ? n : null;
 }
 function hostTimeZone() {
   try {
@@ -15104,11 +15297,11 @@ function initCommand(args) {
   }
   let name;
   if (typeof flags.name === "string") {
-    if (!NAME_RE3.test(flags.name)) {
+    if (!NAME_RE4.test(flags.name)) {
       throw usageError(`--name ${JSON.stringify(flags.name)} is not a bot name`, INIT_USAGE, "a bot name is a lowercase letter, then lowercase letters, digits and dashes, at most 32 characters");
     }
     name = flags.name;
-  } else if (existing && typeof existing.name === "string" && NAME_RE3.test(existing.name)) {
+  } else if (existing && typeof existing.name === "string" && NAME_RE4.test(existing.name)) {
     name = existing.name;
   } else {
     const derived = nameFromDir(root);
@@ -15211,7 +15404,7 @@ ${claudeSections}` });
     next: next3.map((l, i) => `${i + 1}. ${l}`)
   };
 }
-var INIT_USAGE, NAME_RE3, DEFAULT_RULE_CARD, DEFAULT_GATE_WORD, DEFAULT_MARK, CLAUDE_SECTIONS, SURFACES, SURFACE, GUIDES;
+var INIT_USAGE, NAME_RE4, DEFAULT_RULE_CARD, DEFAULT_GATE_WORD, DEFAULT_MARK, CLAUDE_SECTIONS, SURFACES, SURFACE, GUIDES;
 var init_init = __esm({
   "src/opsbot-core/commands/init.ts"() {
     "use strict";
@@ -15221,7 +15414,7 @@ var init_init = __esm({
     init_repo();
     init_settings();
     INIT_USAGE = "init [--name <bot>] [--surface slack|whatsapp|google-chat|discord|none] [--dry-run]";
-    NAME_RE3 = /^[a-z][a-z0-9-]{0,31}$/;
+    NAME_RE4 = /^[a-z][a-z0-9-]{0,31}$/;
     DEFAULT_RULE_CARD = "protocols/rule-card.md";
     DEFAULT_GATE_WORD = "GOAHEAD";
     DEFAULT_MARK = "\u{1F916}";
@@ -16795,15 +16988,15 @@ function parseAssigns(args) {
 }
 function postLogs(raw) {
   const out = {};
-  const streams = isObj5(raw.streams) ? raw.streams : {};
+  const streams = isObj6(raw.streams) ? raw.streams : {};
   for (const [ch, def] of Object.entries(OLD_POST_LOGS)) {
     const s = streams[ch];
-    out[ch] = isObj5(s) && typeof s.post_log === "string" && s.post_log ? norm(s.post_log) : def;
+    out[ch] = isObj6(s) && typeof s.post_log === "string" && s.post_log ? norm(s.post_log) : def;
   }
   return out;
 }
 function runsDir(raw) {
-  const r = isObj5(raw.routines) ? raw.routines : {};
+  const r = isObj6(raw.routines) ? raw.routines : {};
   return typeof r.runs_dir === "string" && r.runs_dir ? norm(r.runs_dir) : OLD_RUNS_DIR;
 }
 function inventory(root, raw, assigns) {
@@ -16878,7 +17071,7 @@ function build2(root, sources, branch, now) {
     for (const l of readLines2(root, src.path)) {
       try {
         const v = JSON.parse(l);
-        if (isObj5(v) && v.outcome === "outage" && typeof v.started === "string" && typeof v.kind === "string") outageKind.set(v.started, v.kind);
+        if (isObj6(v) && v.outcome === "outage" && typeof v.started === "string" && typeof v.kind === "string") outageKind.set(v.started, v.kind);
       } catch {
       }
     }
@@ -16945,8 +17138,8 @@ function build2(root, sources, branch, now) {
         lost(text, 1, at, `not one JSON value: ${e.message}`);
         continue;
       }
-      const value = isObj5(v) ? clean(v) : { value: clean(v) };
-      if (!isObj5(v)) notes.push(`${src.path} holds a JSON ${Array.isArray(v) ? "array" : typeof v}, not an object: state ${src.name} keeps it under value.value`);
+      const value = isObj6(v) ? clean(v) : { value: clean(v) };
+      if (!isObj6(v)) notes.push(`${src.path} holds a JSON ${Array.isArray(v) ? "array" : typeof v}, not an object: state ${src.name} keeps it under value.value`);
       states.add(src.name);
       place("state", { name: src.name, at, value }, text, 1, at);
       continue;
@@ -16976,7 +17169,7 @@ function build2(root, sources, branch, now) {
       } catch (e) {
         return lost(text, n, lineAt, `not JSON: ${e.message}`);
       }
-      if (!isObj5(v)) return lost(text, n, lineAt, "not a JSON object");
+      if (!isObj6(v)) return lost(text, n, lineAt, "not a JSON object");
       const own = v.at === void 0 ? null : utc(v.at);
       if (v.at !== void 0 && own === null) return lost(text, n, lineAt, "its at is not a time");
       const at = own ?? lineAt;
@@ -17022,7 +17215,7 @@ function releaseProblem(root) {
   for (const l of readLines2(root, OLD_CYCLE_LOG)) {
     try {
       const v = JSON.parse(l);
-      if (isObj5(v) && CHECK_OUTCOMES2.includes(String(v.outcome))) checks.push(v);
+      if (isObj6(v) && CHECK_OUTCOMES2.includes(String(v.outcome))) checks.push(v);
     } catch {
     }
   }
@@ -17037,7 +17230,7 @@ function newSettings(raw, branch, ledgers, states) {
     delete json[OLD_PATHS_KEY];
     changes.push(`${OLD_PATHS_KEY} removed`);
   }
-  if (isObj5(json.routines) && json.routines.runs_dir !== void 0) {
+  if (isObj6(json.routines) && json.routines.runs_dir !== void 0) {
     delete json.routines.runs_dir;
     if (Object.keys(json.routines).filter((k) => k !== "//").length === 0) delete json.routines;
     changes.push("routines.runs_dir removed");
@@ -17047,11 +17240,11 @@ function newSettings(raw, branch, ledgers, states) {
     changes.push(`repo_sync ${JSON.stringify(json.repo_sync)} is now ${JSON.stringify(to)}${to === "never" ? " (cycle begin then leaves the checkout alone; remove it to have each cycle fast-forward the checkout, which replaces a repo-sync hook)" : ""}`);
     json.repo_sync = to;
   }
-  const log = isObj5(json.log) ? json.log : {};
+  const log = isObj6(json.log) ? json.log : {};
   if (log.branch !== branch) changes.push(`log.branch set to ${JSON.stringify(branch)}`);
   log.branch = branch;
   for (const [k, names] of [["ledgers", ledgers], ["state", states]]) {
-    const cur = isObj5(log[k]) ? log[k] : {};
+    const cur = isObj6(log[k]) ? log[k] : {};
     const added = [...names].filter((n) => cur[n] === void 0).sort();
     for (const n of added) cur[n] = [];
     if (added.length) {
@@ -17147,7 +17340,7 @@ function logMigrate(args) {
       `Update the kit to ${PREVIOUS_RELEASE} first (\`npx skills add ${KIT}#${PREVIOUS_RELEASE}\`), let the loop run one full cycle on it, then update to this release and run \`${cli} log migrate --dry-run\` again`
     ]);
   }
-  const branch = isObj5(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
+  const branch = isObj6(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
   const { sources, absent, unknownAssigns } = inventory(root, raw, assigns);
   if (unknownAssigns.length) {
     throw usageError(`--assign names ${unknownAssigns.join(", ")}, which the migration does not read: only a file it lists may be assigned`, MIGRATE_USAGE);
@@ -17275,7 +17468,7 @@ ${body}
   if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join31(backup, s.path)}`);
   return out;
 }
-var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj5, norm;
+var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj6, norm;
 var init_migrate = __esm({
   "src/opsbot-core/commands/migrate.ts"() {
     "use strict";
@@ -17297,7 +17490,7 @@ var init_migrate = __esm({
     DATA_EXT = [".json", ".jsonl", ".ndjson", ".log", ".txt", ".csv", ".tsv"];
     CHECK_OUTCOMES2 = ["nothing-new", "new", "degraded"];
     PREVIEW2 = 20;
-    isObj5 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    isObj6 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
     norm = (p) => p.replace(/^\.\/+/, "").replace(/\/+$/, "");
   }
 });

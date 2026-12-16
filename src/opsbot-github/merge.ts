@@ -24,6 +24,8 @@ import {
   LOCK_FILE,
   type Lock,
   mergeScopeChanged,
+  SEND_SCOPE_KEY,
+  sendScopeChanged,
   mergeSettings,
   mergeSettingsProblems,
   parseLock,
@@ -570,6 +572,8 @@ examples:
   if (paths.some((p) => p === SETTINGS_FILE_NAME)) {
     const changed = mergeScopeChanged(fileAt(repo, SETTINGS_FILE_NAME, pr.baseRefOid), fileAt(repo, SETTINGS_FILE_NAME, pr.headRefOid));
     check("merge-scope", !changed, `${SETTINGS_FILE_NAME} changes, its merge scope does not`, `changes merge in ${SETTINGS_FILE_NAME}, the merge command's scope: a person merges it`);
+    const sendChanged = sendScopeChanged(fileAt(repo, SETTINGS_FILE_NAME, pr.baseRefOid), fileAt(repo, SETTINGS_FILE_NAME, pr.headRefOid));
+    check("send-scope", !sendChanged, `${SETTINGS_FILE_NAME} changes, mail-send's scope does not`, `changes ${SEND_SCOPE_KEY} in ${SETTINGS_FILE_NAME}, mail-send's scope: a person merges it`);
   }
   if (pr.statusCheckRollup.length) {
     const bad = badChecks(pr.statusCheckRollup, ms.ignore_checks);
@@ -612,7 +616,7 @@ examples:
   const refused = rows.filter((r) => r.result === "refused");
   const head = { pr: name, url: pr.url, title: pr.title, head: pr.headRefOid, release: self.release, lock_hash: self.lockHash };
   if (refused.length) {
-    const help = guarded.length || rows.some((r) => r.result === "refused" && ["kit-code", "merge-scope", "release"].includes(r.check))
+    const help = guarded.length || rows.some((r) => r.result === "refused" && ["kit-code", "merge-scope", "send-scope", "release"].includes(r.check))
       ? [`a person merges ${pr.url}, or the bot splits the change`]
       : ["fix the cause, then run the command again; --dry-run prints every check"];
     print({ merge: { ...head, decision: "refused" }, ...(args.dry ? { checks: rows } : { refused: refused.map(({ check, detail }) => ({ check, detail })) }), help });

@@ -130,6 +130,29 @@ export function mergeScopeChanged(before: string | null, after: string | null): 
   return a === null || b === null || a !== b;
 }
 
+/** Where `opsbot-google mail-send`'s scope sits in opsbot.json: whom the bot may mail, from which mailbox. */
+export const SEND_SCOPE_KEY = "streams.gmail.send";
+
+/** `streams.gmail.send` of an `opsbot.json` text in canonical form; null when the text cannot be read as an object. */
+export function sendScopeOf(text: string | null): string | null {
+  if (text === null) return "undefined";
+  try {
+    let v = JSON.parse(text) as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    for (const k of SEND_SCOPE_KEY.split(".")) v = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>)[k] : undefined;
+    return canonicalJson(v);
+  } catch {
+    return null;
+  }
+}
+
+/** True when `streams.gmail.send` differs between two `opsbot.json` texts (null: no file), or either cannot be read. */
+export function sendScopeChanged(before: string | null, after: string | null): boolean {
+  const a = sendScopeOf(before);
+  const b = sendScopeOf(after);
+  return a === null || b === null || a !== b;
+}
+
 export interface MergeSettings {
   repos: string[];
   authors: string[];

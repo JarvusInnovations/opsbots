@@ -264,7 +264,8 @@ so what runs is what was reviewed. `init` wrote this (your time zone is the host
 | `mark` | yes | The emoji that marks the bot. Its own GitHub posts are told apart by it |
 | `timezone` | no | IANA time zone for working hours, night hours and every time shown to people. Default: `UTC` |
 | `rule_card` | no | Path of the rule card in the repo. It opens the cold-start pack |
-| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves |
+| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves. `opsbot-google mail-send` holds the kinds of mail you have not marked unasked until the bot passes it |
+| `streams.gmail.send` | no | Only for `opsbot-google mail-send`: the mailbox it sends from, the addresses it may add (`allow`), which kinds go unasked. Like `merge`, a change to it is a person's merge. The keys are in the [Google guide](surfaces/google-chat.md#sending-mail-optional) |
 | `loop.mode` | no | `strategist` (default) or `dispatcher`. A **strategist** is talked with all day and connects many streams; it runs on the `fable` model with a 750k-token compaction window. A **dispatcher** mostly watches and matches what arrives to known procedures; it runs on `opus` with a 300k window. Start a new bot as a dispatcher and switch once its logs show otherwise ([why](../specs/principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher)) |
 | `loop.schedule` | no | How the session waits for its next cycle. `monitor`: it arms one bounded watch at the end of each cycle, which ends when a wake file gains a line or the next cycle is due; every wait is at most 29 minutes. `self` (default): it schedules its own wakeup with `/loop`. `monitor` is needed for `sleep` |
 | `runtime.adapter` | no | `herdr`, the only runtime so far |

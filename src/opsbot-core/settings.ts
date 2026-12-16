@@ -4,8 +4,9 @@
  * `validateSettings` refuses an unknown key, a missing required key, a value of
  * the wrong shape, and a cadence value over the cap. A key named "//" is a
  * comment and is allowed anywhere. `streams.<name>` objects belong to the
- * heartbeat scripts and are not checked inside, but for the keys in STREAM_ENV and
- * `streams.discord`, checked whole by opsbot-discord's own validator.
+ * heartbeat scripts and are not checked inside, but for the keys in STREAM_ENV,
+ * `streams.discord`, checked whole by opsbot-discord's own validator, and `streams.gmail.send`,
+ * by opsbot-google mail-send's.
  *
  * `loadSettings` reads the file as committed at HEAD (what runs is what was
  * reviewed) and fills defaults.
@@ -22,6 +23,7 @@ import { recallEntries, recordProblems, type Recall } from "./record.js";
 import { hostWorktreesProblems } from "./treehouse.js";
 import { DEFAULT_TELLS } from "./askcheck.js";
 import { discordProblems } from "../opsbot-discord/config.js";
+import { sendProblems as mailSendProblems } from "../opsbot-google/send-settings.js";
 import { mergeSettingsProblems } from "../shared/guard.js";
 
 export const SETTINGS_FILE = "opsbot.json";
@@ -440,6 +442,8 @@ export function validateSettings(raw: unknown): string[] {
     }
     // streams.discord is checked whole, by the validator the opsbot-discord bundle runs too
     if (isObj(streams.discord)) problems.push(...discordProblems(streams.discord));
+    // streams.gmail.send is checked whole, by the validator opsbot-google mail-send runs too
+    problems.push(...mailSendProblems(raw));
   }
   // `merge` is opsbot-github merge's scope, checked by the command's own code
   problems.push(...mergeSettingsProblems(raw.merge));
