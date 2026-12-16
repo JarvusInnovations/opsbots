@@ -4,7 +4,7 @@
  * the units need before writing. The hosts here are fake homes read by a real `bash -l`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateSettings } from "../src/opsbot-core/settings";
 import { judgeNeeds, pathDelta, resolveOn, scriptNeeds } from "../src/opsbot-core/unitpath";
@@ -215,6 +215,9 @@ describe("the check's parts", () => {
     expect(b[0]!.state).toBe("changed");
     // the same directories in another order, nothing shadowed: ok
     expect(judgeNeeds([needs[0]!], `${sys}:${fresh}`, [{ label: "this shell", path: `${sys}` }])[0]!.state).toBe("ok");
+    // the same file through another directory (/bin -> usr/bin on a merged /usr): not a loss
+    symlinkSync(sys, join(bot.home, "sys-link"));
+    expect(judgeNeeds([needs[0]!], sys, [{ label: "the installed u", path: join(bot.home, "sys-link") }])[0]!.state).toBe("ok");
     expect(resolveOn("node", `relative:${sys}`)).toBe(join(sys, "node"));
     expect(pathDelta(`${shims}:${sys}`, `${fresh}:${sys}`)).toEqual({ gained: [fresh], lost: [shims] });
   });

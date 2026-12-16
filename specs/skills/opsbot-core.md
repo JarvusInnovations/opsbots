@@ -949,7 +949,7 @@ distinct `PATH` of the services installed now, and the `PATH` of the process run
 | --- | --- | --- |
 | `ok` | it resolves on the rendered `PATH`, and from a directory every reference that resolves it also has | writes |
 | `changed` | it resolves on the rendered `PATH` to another file, because a directory the render puts earlier shadows it; the directory it came from is still there | writes, and names the change |
-| `lost` | a reference resolves it from a directory the rendered `PATH` does not have: it would not be found, or would fall through to another file (a system Node in place of the version manager's) | refuses, naming the command, where it resolves now, and the fix |
+| `lost` | a reference resolves it from a directory the rendered `PATH` does not have, and the rendered `PATH` does not reach the same file another way (`/bin` and `/usr/bin` on a merged `/usr` are one): it would not be found, or would fall through to another file (a system Node in place of the version manager's) | refuses, naming the command, where it resolves now, and the fix |
 | `missing` | it resolves on no `PATH` compared | writes, and names it in a failed step: no render can make it worse, and the fix is to install the tool |
 
 So `install` never writes units that lose a command the units in place, or the shell running
