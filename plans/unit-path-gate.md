@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-15
+pr: 212
 depends: [first-run-paths-host]
 specs:
   - specs/architecture.md
@@ -63,11 +65,11 @@ checked; reading the interactive part of `.bashrc` (rejected in the spec).
 
 ## Validation
 
-- [ ] `tests/unit-path.test.ts`: the hand-set layout refuses and `status` withholds the advice;
+- [x] `tests/unit-path.test.ts`: the hand-set layout refuses and `status` withholds the advice;
       the bootstrapped layout installs; `host.path_prepend` fixes the hand-set layout; an
       upgrade over units written by an older kit; a gained directory that shadows a command
       is `changed` and allowed; a command found nowhere is `missing` and reported.
-- [ ] `tests/setup.test.ts`: the existing PATH tests pass with the new wording.
-- [ ] `settings validate` refuses a bad `host.path_prepend`.
-- [ ] `bun run check`, `bun run type-check`, full `bun test`.
-- [ ] The rebuilt bundles and SKILL.md are their own commit, from `bun install --frozen-lockfile`.
+- [x] `tests/setup.test.ts`: the existing PATH tests pass with the new wording.
+- [x] `settings validate` refuses a bad `host.path_prepend`.
+- [x] `bun run check`, `bun run type-check`, full `bun test`.
+- [x] The rebuilt bundles and SKILL.md are their own commit, from `bun install --frozen-lockfile`.
