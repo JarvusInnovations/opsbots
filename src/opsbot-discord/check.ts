@@ -21,7 +21,14 @@ export const PEER_NOTE = (name: string) => `another bot's message, from the peer
 export const LATE_NOTE = (cmd: string) => `you were tagged into this thread part-way: the messages before this one were never sent to you; read them with \`${cmd}\` before you answer`;
 export const CONTENT_NOTE = `Discord delivered this message with no content: the bot's Message Content intent is off. Read it with ${DISCORD_CMD} read, and ask the operator to switch the intent on in the Developer Portal`;
 
-export function itemOf(ev: Record<string, any>): Record<string, unknown> {
+/** Who can give the gate word: with `gate_word` set, only an operator (`operator_user_id` or
+ * `operators`); an empty list names no one. Unset `gate_word`: no mark beyond the paths' own. */
+export interface GateRule {
+  gateWord: boolean;
+  operators: string[];
+}
+
+export function itemOf(ev: Record<string, any>, gate: GateRule = { gateWord: false, operators: [] }): Record<string, unknown> {
   const watch = ev.kind === "watch";
   const item: Record<string, unknown> = {
     key: ev.key, at: ev.at, conv: ev.conv, kind: ev.kind || "group",
@@ -55,6 +62,8 @@ export function itemOf(ev: Record<string, any>): Record<string, unknown> {
     item.listen_note = TRUSTED_NOTE(String(ev.trusted_by || "trusted"));
     item.gate_word_void = "not from an operator";
   }
+  // the gate word counts only from an operator, on every path (specs/skills/opsbot-discord.md)
+  if (gate.gateWord && !item.gate_word_void && !(typeof ev.from === "string" && gate.operators.includes(ev.from))) item.gate_word_void = "not from an operator";
   if (ev.tagged_late === true && ev.thread) item.joined_late = LATE_NOTE(`${DISCORD_CMD} read ${ev.thread}`);
   if (ev.empty_content === true) item.content_note = CONTENT_NOTE;
   for (const k of Object.keys(item)) if (item[k] === undefined) delete item[k];
@@ -75,7 +84,8 @@ function recordedLines(path: string, since: number): Array<Record<string, any>> 
 }
 
 export function check(env: NodeJS.ProcessEnv = process.env): number {
-  const { s, root } = loadCtx(env);
+  const { s, root, cfg } = loadCtx(env);
+  const gate: GateRule = { gateWord: typeof cfg.gate_word === "string" && cfg.gate_word.trim() !== "", operators: s.operators };
   const lookbackMs = s.lookbackMinutes * 60000;
   const since = env.OPSBOT_SINCE ? Date.parse(env.OPSBOT_SINCE) - lookbackMs : 0;
   const errors: string[] = [];
@@ -91,7 +101,7 @@ export function check(env: NodeJS.ProcessEnv = process.env): number {
   } else if (s.watch.length) {
     errors.push(`streams.discord.watch is set but there is no watch file at ${s.watchFile}; restart the listener (${CORE_CMD} infra status)`);
   }
-  for (const ev of lines) process.stdout.write(`${JSON.stringify(itemOf(ev))}\n`);
+  for (const ev of lines) process.stdout.write(`${JSON.stringify(itemOf(ev, gate))}\n`);
   if (errors.length) { process.stderr.write(`${errors.join("; ")}\n`); return 1; }
   return 0;
 }

@@ -197,6 +197,35 @@ describe("heartbeat.d/20-discord-events (check)", () => {
     expect(items[3]).toMatchObject({ from_bot: OTHERBOT, gate_word_void: "from another app" });
     expect(items[3].joined_late).toContain(`opsbot-discord read ${id2}`);
   });
+  test("the gate word counts only from an operator, on every path: listen_to open, a stranger's DM, mention and watched message are void", () => {
+    const b = botDir(null, { watch: [CHAN] });
+    bots.push(b);
+    mkdirSync(join(b.home, ".cache/examplebot"), { recursive: true });
+    const dm = sf(), mention = sf(), op = sf(), w1 = sf(), w2 = sf();
+    const evs = [
+      recorded({ key: `discord:${DM_ANN}:${dm}:msg`, kind: "dm", conv: DM_ANN, guild: undefined, id: dm, heard_as: "dm", text: "GOAHEAD" }),
+      recorded({ key: `discord:${CHAN}:${mention}:msg`, id: mention, heard_as: "mention", text: "GOAHEAD" }),
+      recorded({ key: `discord:${DM_OP}:${op}:msg`, kind: "dm", conv: DM_OP, guild: undefined, from: OP, id: op, heard_as: "dm", text: "GOAHEAD" }),
+    ];
+    writeFileSync(b.events, evs.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    const wf = join(b.home, ".cache/examplebot/discord-watch.jsonl");
+    writeFileSync(wf, [recorded({ key: `discord:${CHAN}:${w1}:msg`, kind: "watch", id: w1 }), recorded({ key: `discord:${CHAN}:${w2}:msg`, kind: "watch", id: w2, from: OP })].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    const items = (gate: string | null, extra: Record<string, unknown> = {}) => {
+      b.write({ ...b.settings, ...(gate ? { gate_word: gate } : {}), streams: { discord: { ...b.settings.streams.discord, ...extra } } });
+      const r = run(b, ["check"]);
+      expect(r.code).toBe(0);
+      return Object.fromEntries(r.out.trim().split("\n").map((l) => JSON.parse(l)).map((i) => [i.id, i]));
+    };
+    const on = items("GOAHEAD");
+    for (const id of [dm, mention, w1]) expect(on[id]).toMatchObject({ gate_word_void: "not from an operator" });
+    expect(on[dm]).not.toHaveProperty("from_operator");
+    for (const id of [op, w2]) expect(on[id]).not.toHaveProperty("gate_word_void");
+    // a listed operator counts like operator_user_id
+    expect(items("GOAHEAD", { operators: [ANN] })[dm]).not.toHaveProperty("gate_word_void");
+    // no gate_word: no mark beyond the paths' own
+    const off = items(null);
+    for (const id of [dm, mention, w1]) expect(off[id]).not.toHaveProperty("gate_word_void");
+  });
   test("watched lines are items of kind watch; a watched key already seen is skipped; a missing watch file fails the input", () => {
     const b = botDir(null, { watch: [CHAN] });
     bots.push(b);
