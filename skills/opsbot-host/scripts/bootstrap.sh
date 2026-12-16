@@ -6,8 +6,8 @@
 #   .agents/skills/opsbot-host/scripts/bootstrap.sh --tools "gh-axi agent-recall-axi"
 #
 # Installs, each only when missing: ~/.local/bin and the asdf shims on PATH (above .bashrc's
-# interactive guard), asdf, node, the GitHub CLI, the AXI tools (with agent-recall-axi's session
-# hook installed for the user), Claude Code, herdr with its
+# interactive guard), asdf, node, the GitHub CLI, the AXI tools, agent-recall-axi and its session
+# hook for the user (always: a bot needs it, see below), Claude Code, herdr with its
 # agent skill (installed for the user, so every project has it), and the skills of the repo it
 # is run in (skills-lock.json). Plain bash on purpose: it has to run
 # before node exists. It never signs in to anything; the sign-ins are printed at the end. jq
@@ -15,11 +15,12 @@
 #
 #   --dry-run        print what would be installed and the commands, change nothing
 #   --tools "a b"    npm packages to install globally instead of the default set; "none" for none
+#                    (agent-recall-axi is installed either way: it is required)
 #   --node <version> node version (default: the repo's .tool-versions, else the latest 22)
 #   --no-herdr       skip herdr and its skill
 set -euo pipefail
 
-DRY=0; HERDR=1; NODE=""; TOOLS="gh-axi gws-axi slack-axi gitsheets-axi agent-recall-axi chrome-devtools-axi"
+DRY=0; HERDR=1; NODE=""; TOOLS="gh-axi gws-axi slack-axi gitsheets-axi chrome-devtools-axi"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -28,7 +29,7 @@ while [ $# -gt 0 ]; do
     --tools=*) TOOLS="${1#--tools=}" ;;
     --node) [ $# -ge 2 ] || { echo "error: --node needs a value" >&2; exit 2; }; NODE="$2"; shift ;;
     --node=*) NODE="${1#--node=}" ;;
-    -h|--help) sed -n '2,19p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: unknown argument $1 (valid: --dry-run, --tools, --node, --no-herdr)" >&2; exit 2 ;;
   esac
   shift
@@ -38,6 +39,10 @@ TOOLS="${TOOLS//,/ }"
 for t in $TOOLS; do
   case "$t" in *[!a-z0-9@/._-]*|-*) echo "error: --tools takes npm package names; not one: $t" >&2; exit 2 ;; esac
 done
+# agent-recall-axi is required, whatever --tools says: a bot that cannot read its own past
+# sessions cannot recover what a compaction or a restart took (opsbot-core start refuses without it)
+case " $TOOLS " in *" agent-recall-axi "*) ;; *) TOOLS="$TOOLS agent-recall-axi" ;; esac
+TOOLS="${TOOLS# }"
 [ "$(id -u)" != 0 ] || { echo "error: run this as the user who will use the tools, not as root" >&2; exit 2; }
 for need in curl git tar; do
   command -v "$need" >/dev/null 2>&1 || { echo "error: $need is not installed, and installing it needs root. As root: apt install -y curl git tar" >&2; exit 2; }
@@ -122,10 +127,8 @@ step claude 'claude --version' 'curl -fsSL https://claude.ai/install.sh | bash'
 # history is the record agent-recall-axi reads, so keep it. Merged into the user's settings.
 step keep-sessions 'node -e "const fs=require(\"fs\");let j={};try{j=JSON.parse(fs.readFileSync(process.env.HOME+\"/.claude/settings.json\",\"utf8\"))}catch{};process.exit(j.cleanupPeriodDays===36500?0:1)" && echo "cleanupPeriodDays 36500"' 'node -e "const fs=require(\"fs\"),p=process.env.HOME+\"/.claude/settings.json\";let j={};if(fs.existsSync(p))j=JSON.parse(fs.readFileSync(p,\"utf8\"));j.cleanupPeriodDays=36500;fs.mkdirSync(process.env.HOME+\"/.claude\",{recursive:true});fs.writeFileSync(p,JSON.stringify(j,null,2)+\"\\n\")"'
 # agent-recall-axi's session hook, for every project this user opens: an agent starts each
-# session with its past sessions in reach, and gets a resume pack after a compaction.
-case " $TOOLS " in *" agent-recall-axi "*)
-  step recall-hook 'grep -q agent-recall-axi "$HOME/.claude/settings.json" 2>/dev/null && echo "~/.claude/settings.json"' 'agent-recall-axi setup hooks --scope user --agent claude </dev/null'
-;; esac
+# session with its past sessions in reach, and gets a resume pack after a compaction. Always.
+step recall-hook 'grep -q agent-recall-axi "$HOME/.claude/settings.json" 2>/dev/null && echo "~/.claude/settings.json"' 'agent-recall-axi setup hooks --scope user --agent claude </dev/null'
 if [ "$HERDR" = 1 ]; then
   step herdr 'herdr --version' 'curl -fsSL https://herdr.dev/install.sh | sh'
   # the herdr skill, for every project this user opens: how an agent drives herdr. Only that

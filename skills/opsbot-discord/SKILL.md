@@ -92,6 +92,14 @@ the events file does not exist.
 
 **The sink** DMs `operator_user_id`, marked with `OPSBOT_MARK`. Exit 1 on any failure.
 
+## Looking before you ask: the chat around it
+
+Step 4 of the core pack's *Look before you ask*, on Discord. Discord gives a bot no message
+search, so there is none here. Read instead:
+
+- `opsbot-discord read <channel or thread> --limit 100` prints the last 100 messages of a
+  channel or thread, oldest first. That is as far back as it reaches.
+
 ## Answering: `opsbot-discord post`
 
 Answer an item at its `reply`, whole:

@@ -214,6 +214,17 @@ once to `escalate_dm` through `slack-axi draft` and `draft send`. It refuses, wi
 one line on stderr, when `escalate_dm` is unset, the message is empty, slack-axi is not in bot
 mode, or the draft or send fails. The core decides about retrying.
 
+## Looking before you ask: the chat around it
+
+Step 4 of the core pack's *Look before you ask*, on Slack. Slack's search takes only a person's
+token, never a bot's, so a bot has no search here: `slack-axi search` does not work on the bot
+token. Read instead, as the bot, in channels it is in:
+
+- `slack-axi thread <channel> <ts>` reads one thread whole; an item's `thread.full` is this
+  command, filled in.
+- `slack-axi read <channel> --since 7d` reads a channel over a window with its threads inlined
+  (`--from` and `--to` for an older one); look through it for the term.
+
 ## Posting: `opsbot-slack post`
 
 The bot posts with this command and nothing else. Not `slack-axi draft`, not the API.

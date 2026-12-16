@@ -131,11 +131,20 @@ describe("bootstrap", () => {
     const r = fresh(["--dry-run", "--tools", "gh-axi,npm-axi", "--no-herdr", "--node", "22.1.0"]);
     expect(r.out).toMatch(/^would  npm-axi /m);
     expect(r.out).not.toContain("slack-axi");
-    expect(r.out).not.toContain("recall-hook");
     expect(r.out).not.toMatch(/^would  herdr /m);
     expect(r.out).not.toContain("herdr-skill");
     expect(r.out).toContain("v=22.1.0");
-    expect(fresh(["--dry-run", "--tools", "none"]).out).not.toContain("npm install -g");
+    const none = fresh(["--dry-run", "--tools", "none"]).out;
+    expect(none.match(/npm install -g \S+/g)).toEqual(["npm install -g agent-recall-axi"]);
+  });
+
+  test("agent-recall-axi and its hook are installed whatever --tools says: it is required", () => {
+    for (const tools of [["--tools", "none"], ["--tools", "gh-axi"], ["--tools", "gh-axi agent-recall-axi"], []]) {
+      const r = fresh(["--dry-run", ...tools, "--no-herdr"]);
+      expect(r.code).toBe(0);
+      expect(r.out.match(/^would  agent-recall-axi /gm)?.length).toBe(1);
+      expect(r.out).toMatch(/^would  recall-hook +agent-recall-axi setup hooks --scope user --agent claude/m);
+    }
   });
 
   test("the repo's pinned node is used, and missing skills from skills-lock.json are named", () => {
@@ -163,7 +172,10 @@ describe("bootstrap", () => {
     mkdirSync(join(h, ".local", "bin"), { recursive: true });
     mkdirSync(bin);
     mkdirSync(join(h, ".agents", "skills", "herdr"), { recursive: true });
-    for (const t of ["asdf", "node", "gh", "claude", "herdr"]) writeFileSync(join(h, ".local", "bin", t), "#!/bin/sh\necho v99.0.0\n", { mode: 0o755 });
+    for (const t of ["asdf", "node", "gh", "claude", "herdr", "agent-recall-axi"]) writeFileSync(join(h, ".local", "bin", t), "#!/bin/sh\necho v99.0.0\n", { mode: 0o755 });
+    // the recall hook is already in the user's settings
+    mkdirSync(join(h, ".claude"));
+    writeFileSync(join(h, ".claude", "settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "agent-recall-axi hook session-start" }] }] } }));
     const run = () => spawnSync("bash", [SCRIPT, "--tools", "none"], { cwd: h, encoding: "utf8", env: { HOME: h, PATH: "/usr/bin:/bin" } });
     const a = run();
     expect(a.status).toBe(0);
@@ -226,6 +238,25 @@ describe("status", () => {
     const some = host(b, ["status"], { PATH: `${bin}:/usr/bin:/bin`, SHELL: "/bin/bash" });
     expect(row(some.out)).toMatch(/^\s*chrome,ok,/);
   }, 60_000); // two full status runs, each probing every tool through a login shell
+
+  test("marks agent-recall-axi required: missing, status exits 1 with the fix that installs it and its hook", () => {
+    const b = bot();
+    const bin = join(b.home, "bin");
+    mkdirSync(bin, { recursive: true });
+    const none = host(b, ["status"], { PATH: `${bin}:/usr/bin:/bin`, SHELL: "/bin/bash" });
+    expect(none.code).toBe(1);
+    if (!existsSync("/usr/bin/agent-recall-axi") && !existsSync("/bin/agent-recall-axi")) {
+      expect(none.out).toMatch(/^\s*tool agent-recall-axi \(required\),missing,.*required: a bot that cannot read its own past sessions/m);
+      expect(none.out).toContain("npm i -g agent-recall-axi && agent-recall-axi setup hooks --scope user --agent claude");
+    }
+    expect(none.out).toMatch(/^\s*recall hook,missing,/m);
+    writeFileSync(join(bin, "agent-recall-axi"), "#!/bin/sh\necho 0.3.1\n", { mode: 0o755 });
+    mkdirSync(join(b.home, ".claude"), { recursive: true });
+    writeFileSync(join(b.home, ".claude", "settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "agent-recall-axi hook" }] }] } }));
+    const some = host(b, ["status"], { PATH: `${bin}:/usr/bin:/bin`, SHELL: "/bin/bash" });
+    expect(some.out).toMatch(/^\s*tool agent-recall-axi \(required\),ok,/m);
+    expect(some.out).toMatch(/^\s*recall hook,ok,/m);
+  }, 60_000);
 
   test("has a jq row whose fix is the root command", () => {
     const b = bot();

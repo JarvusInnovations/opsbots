@@ -1,8 +1,9 @@
 /**
  * init — scaffold a bot in the checkout it runs in: opsbot.json, the rule-card stub, the
- * bin/start shim, CLAUDE.md with its "Routine operations" and "Skills and specs" sections, and the starter
- * .claude/settings.json. Never overwrites a file; --dry-run prints the plan. Prints the next
- * steps with every file by its absolute path and every command by the path it runs from.
+ * bin/start shim, CLAUDE.md with its "Routine operations", "What is in your context" and
+ * "Skills and specs" sections, and the starter .claude/settings.json. Never overwrites a file;
+ * --dry-run prints the plan. Prints the next steps with every file by its absolute path and every
+ * command by the path it runs from.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -22,6 +23,7 @@ const DEFAULT_MARK = "🤖";
 /** The sections init writes into a new CLAUDE.md, in order, and names when an existing one lacks them. */
 const CLAUDE_SECTIONS = [
   { title: "Routine operations", heading: /^#+\s*Routine operations\b/im, template: "claude/routine-operations.md" },
+  { title: "What is in your context", heading: /^#+\s*What is in your context\b/im, template: "claude/context.md" },
   { title: "Skills and specs", heading: /^#+\s*Skills and specs\b/im, template: "claude/skills-and-specs.md" },
 ];
 

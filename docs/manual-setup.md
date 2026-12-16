@@ -24,7 +24,9 @@ sudo -u mybot -i            # every later step runs as the bot's user
 ```
 
 **2. Install the tools** (as `mybot`, no root). This installs asdf, node, the GitHub CLI, the
-AXI tools, Claude Code and herdr, each only when missing:
+AXI tools, Claude Code and herdr, each only when missing. It always installs `agent-recall-axi`
+and its session hook, which are required: a bot that cannot read its own past sessions cannot
+recover what a compaction or restart took, and `start` refuses without it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/JarvusInnovations/opsbots/main/skills/opsbot-host/scripts/bootstrap.sh | bash
@@ -53,7 +55,7 @@ run them as `.agents/skills/<skill>/scripts/<skill>` from the repo root.
 `init` writes five files and overwrites none: `opsbot.json` with the few keys a bot needs
 ([every key explained](getting-started.md#5-check-opsbotjson)), a rule-card stub at
 `protocols/rule-card.md`, the two-line `bin/start`, a `CLAUDE.md` with its "Routine
-operations" section, and a `.claude/settings.json` that allows the core's command and the Slack
+operations", "What is in your context" and "Skills and specs" sections, and a `.claude/settings.json` that allows the core's command and the Slack
 post command. It ends with the next steps, every command by its full path. `--dry-run` shows the
 plan first; without `--name`, the bot is named after the repo's directory.
 

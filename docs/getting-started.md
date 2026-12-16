@@ -103,6 +103,11 @@ ok     herdr              herdr 0.9.1
 ...
 ```
 
+`agent-recall-axi` is required, so the bootstrap installs it and its session hook even with
+`--tools none`: a bot that cannot read its own past sessions cannot recover what a compaction or
+restart took. The bot searches its own past sessions with it, and `start` refuses to launch a
+session that cannot find it.
+
 Open a new shell, or `source ~/.bashrc`, so the tools are on your `PATH`. Then do the sign-ins
 only a person can do:
 
@@ -204,8 +209,8 @@ It holds only what must hold on **every** turn:
 
 What does **not** belong there:
 
-- How to write, the console, the record, delegation, worktrees, promised times: the kit's own
-  sections of the pack carry these and update with the kit.
+- How to write, the console, the record, looking before you ask, delegation, worktrees, promised
+  times: the kit's own sections of the pack carry these and update with the kit.
 - Procedures for one kind of work: put them in a skill or a protocol file the card points at.
 - Facts (people, accounts, decisions): put them in records.
 
@@ -281,8 +286,8 @@ Everything `init` writes, you can write yourself; the files are the same:
 - The rule card: copy `templates/rule-card.md` to the path `rule_card` names. `settings
   validate` refuses a `rule_card` that is not committed.
 - `bin/start`: copy `templates/bin/start` and make it executable.
-- `CLAUDE.md`: paste `templates/claude/routine-operations.md` and then
-  `templates/claude/skills-and-specs.md` into it. In a repo that already has a `CLAUDE.md`, this
+- `CLAUDE.md`: paste `templates/claude/routine-operations.md`, `templates/claude/context.md` and
+  then `templates/claude/skills-and-specs.md` into it. In a repo that already has a `CLAUDE.md`, this
   is the step `init` leaves to you.
 - `.claude/settings.json`: copy `templates/claude/settings.json` and add a rule per command the
   bot runs every cycle.

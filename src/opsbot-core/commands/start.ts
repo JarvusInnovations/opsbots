@@ -50,6 +50,9 @@
  *          [extra args after --]
  *          "<loop.prompt>"                             (the first message, so the loop starts)
  *
+ * First it refuses (exit 2) when agent-recall-axi is not on this process's PATH (which the session
+ * inherits) or on the units' rendered PATH: without it the bot cannot read its own past sessions.
+ *
  * --dry-run prints the argv instead of running it. Otherwise execs claude with inherited
  * stdio and exits with its code. A bot's repo carries a two-line bin/start shim that calls this.
  */
@@ -62,11 +65,13 @@ import { parseArgs, setExit } from "../args.js";
 import { findRoot } from "../repo.js";
 import { trySettings } from "../settings.js";
 import { readLoopSession } from "../state.js";
-import { absoluteInvocation } from "../invocation.js";
+import { absoluteInvocation, siblingInvocation } from "../invocation.js";
 import { rootFrom, TREEHOUSE_ENV, WORKTREE_HOOKS_ENV } from "../treehouse.js";
 import { markWriter, writerOf } from "./logbranch.js";
 import { ASK_HOOK, KIT_HOOKS, KIT_HOOKS_ENV, askHookInFiles, kitHooksInFiles } from "./hook.js";
 import { streamEnvOf } from "../settings.js";
+import { resolveOn } from "../unitpath.js";
+import { unitPathValue } from "./infra.js";
 
 const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
 
@@ -76,6 +81,29 @@ const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
 export function runtimeNotice(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.HERDR_ENV) return null;
   return "not inside herdr (HERDR_ENV is not set): the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person to restart it. herdr is the only runtime the kit supports: run `herdr`, then start the session in one of its panes";
+}
+
+/** The one tool a session cannot run without: step 2 of the pack's *Look before you ask*, and
+ * the only way back to what a compaction or a restart took. */
+export const RECALL = "agent-recall-axi";
+export const RECALL_INSTALL = `npm install -g ${RECALL} && ${RECALL} setup hooks --scope user --agent claude`;
+
+/** Null when agent-recall-axi resolves on both PATHs: the one the session inherits (start's own)
+ * and the units' rendered one (specs/skills/opsbot-core.md, *The units' PATH*); else the refusal,
+ * naming each PATH that lacks it, with the install commands. */
+export function recallRefusal(sessionPath: string, unitPath: string): { error: string; help: string[] } | null {
+  const lacks: string[] = [];
+  if (!resolveOn(RECALL, sessionPath)) lacks.push("this shell's PATH, which the session inherits");
+  if (!resolveOn(RECALL, unitPath)) lacks.push("the units' PATH (host.path_prepend, then the bot user's login PATH)");
+  if (!lacks.length) return null;
+  return {
+    error: `refused: ${RECALL} is not found on ${lacks.join(", nor on ")}. It is required: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took`,
+    help: [
+      `Install it and its session hook as the bot's user: ${RECALL_INSTALL}`,
+      `Or run \`${siblingInvocation("opsbot-host")} bootstrap\`, which installs both`,
+      "Then open a new shell (or `source ~/.bashrc`) and start again",
+    ],
+  };
 }
 
 /** "750k" → 750000, "1m" → 1000000, a bare number as is; null when unset or unreadable. */
@@ -182,6 +210,10 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
     setExit(2);
     return { error: `refused: this checkout is not the bot's (${w.why})`, help: ["Run start in the bot's own checkout, or `git config --unset opsbot.writer` here if this is it"] };
   }
+  // agent-recall-axi on the session's PATH and the units': without it the bot cannot recover
+  // what a compaction took, so no session starts (a dry run says the same)
+  const recall = recallRefusal(process.env.PATH ?? "", unitPathValue(s));
+  if (recall) { setExit(2); return recall; }
   const streamEnv = streamEnvOf(s);
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
