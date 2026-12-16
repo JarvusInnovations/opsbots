@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-16
+pr: 216
 depends: [unit-path-gate, pack-promised-times]
 specs:
   - specs/skills/opsbot-core.md
@@ -55,19 +57,19 @@ Out: no line on the rule-card template (the maintainer placed ring 0 in `CLAUDE.
 
 ## Validation
 
-- [ ] `init` writes the three sections in order; an existing `CLAUDE.md` without the new
+- [x] `init` writes the three sections in order; an existing `CLAUDE.md` without the new
       heading is skipped naming `templates/claude/context.md`; the template holds the decision's
       line word for word.
-- [ ] `17-look-before-you-ask.md` is the spec's text under its comment header, sorts between the
+- [x] `17-look-before-you-ask.md` is the spec's text under its comment header, sorts between the
       references and attention sections, and rides every pack.
-- [ ] `bootstrap --dry-run --tools none` plans `agent-recall-axi` and its hook.
-- [ ] `opsbot-host status` without `agent-recall-axi` exits 1 with a required row and its fix.
-- [ ] `start` and `start --dry-run` refuse (exit 2) when the tool is missing from the session's
+- [x] `bootstrap --dry-run --tools none` plans `agent-recall-axi` and its hook.
+- [x] `opsbot-host status` without `agent-recall-axi` exits 1 with a required row and its fix.
+- [x] `start` and `start --dry-run` refuse (exit 2) when the tool is missing from the session's
       `PATH` and when it is missing from the units' `PATH`, naming which; existing `start` tests
       pass through the fixture stub.
-- [ ] `settings validate` without `agent-recall-axi` on its `PATH` names it as a problem.
-- [ ] `bun run check`, `bun run type-check`, full `bun test`.
-- [ ] The rebuilt bundles and SKILL.md are their own commit, from `bun install --frozen-lockfile`.
+- [x] `settings validate` without `agent-recall-axi` on its `PATH` names it as a problem.
+- [x] `bun run check`, `bun run type-check`, full `bun test`.
+- [x] The rebuilt bundles and SKILL.md are their own commit, from `bun install --frozen-lockfile`.
 
 ## Risks / unknowns
 
@@ -77,4 +79,17 @@ Out: no line on the rule-card template (the maintainer placed ring 0 in `CLAUDE.
 
 ## Notes
 
+- Ring 0 is `CLAUDE.md`, by the maintainer's placement after the issue comment: the rule-card
+  template is unchanged, and no template text was folded, since none repeated the new section.
+- `settings validate` refuses a missing `agent-recall-axi`, as it already refuses a missing
+  `gitsheets-axi`, rather than only noting it (the plan was amended before the build).
+- Full suite: 1158 pass, 2 skip, 1 fail of 1161; the failure (`google-meet.test.ts`, a fake
+  server seeing stray requests while another checkout's suite ran on the host) passed on one
+  rerun of that file (16/16). The seven files that call `start`, run with no real
+  `agent-recall-axi` on `PATH`: 138 pass, 0 fail.
+- Slack search under a bot token and the Google Chat search scope are taken from the APIs'
+  documentation and the tools' help, not tried on live accounts.
+
 ## Follow-ups
+
+None.
