@@ -185,7 +185,8 @@ the sign-ins.
    cycles may exist on the old host alone.
 2. On the new host: make the bot's user, run the bootstrap, and sign in again (`claude`, `gh`,
    each channel's tokens and sign-ins; the token files in `~/.config/<bot>/` do not travel in
-   the repo).
+   the repo). If the bot's repo has a file listing what lives outside it (the agent-led setup
+   suggests `protocols/host.md`), work down that list.
 3. Clone the repo, run `$core settings validate --head`, `$core infra install`, and start the
    session with `$core start`. A new host has no session to resume, so the bot starts cold and
    regrounds from its pack.
