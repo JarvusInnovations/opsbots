@@ -200,15 +200,16 @@ message is empty, slack-axi is not in bot mode, or the draft or send fails.
 **`templates/manifest.yaml`.** A bot user on Socket Mode. Bot scopes: `app_mentions:read`,
 `chat:write`, `im:history`, `im:read`, `im:write`, `mpim:history`, `mpim:read`,
 `channels:history`, `channels:read`, `groups:history`, `groups:read`, `reactions:read`,
-`reactions:write`, `users:read`, `files:read`, each commented with why. Bot events:
+`reactions:write`, `users:read`, `files:read`, `files:write`, each commented with why. Bot events:
 `app_mention`, `message.im`, `message.channels`, `message.groups`, `message.mpim`,
 `reaction_added`, `team_join`. The three channel message events are what let a message in a
 thread reach the bot without a new @mention, and what deliver a watched channel's messages; the
 listener keeps every message in a thread a person tagged the bot into or the bot started,
 records every message in a channel listed in `watch`, and drops every other channel message
 unrecorded. `message.mpim` also tells the listener which conversations are group DMs. Listed as options in a
-comment, off by default: `users:read.email`, `files:write`, `channels:join`,
-`chat:write.public`.
+comment, off by default: `users:read.email`, `channels:join`, `chat:write.public`.
+`files:write` is on by default: a bot is asked for a chart, an export or a long listing often
+enough that every operator ended up adding it by hand.
 
 ## Posts through an app
 
