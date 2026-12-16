@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-128-ge415e15" : "dev";
+    VERSION = true ? "v0.24.0-135-ge77e232" : "dev";
   }
 });
 
@@ -1938,11 +1938,11 @@ var init_reference = __esm({
         commands: [
           {
             usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this."
+            summary: "Refuse (exit 2, with the install commands) when `agent-recall-axi` is not found on this shell's `PATH`, which the session inherits, or on the units' `PATH`: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took; `--dry-run` refuses the same way. Otherwise launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
-            summary: "Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, promised times, delegation, worktrees, changing yourself, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`."
+            summary: "Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, look before you ask, mentions and attention, promised times, delegation, worktrees, changing yourself, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`."
           },
           {
             usage: "gate check",
@@ -2060,7 +2060,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "init [--name <bot>] [--surface slack|whatsapp|google-chat|discord|none] [--dry-run]",
-            summary: "Scaffold a bot in this checkout, empty or not: a minimal `opsbot.json` (`name` from `--name` or the directory, the host's time zone, a dispatcher on the schedule monitor, herdr, `repo_sync: sync`), the rule-card stub at the path it names, the two-line `bin/start`, `CLAUDE.md` with the \"Routine operations\" section, and a `.claude/settings.json` allowing the core's command (and with `--surface slack`, `whatsapp` or `discord` its guarded `post`). Never overwrites a file: each that exists is listed under `skipped` (with an existing `opsbot.json`, its names and `rule_card` are used). Prints the next steps, every file and command by its full path. `--dry-run` writes nothing. Exit 2 outside a git checkout, or on a bad name or surface."
+            summary: 'Scaffold a bot in this checkout, empty or not: a minimal `opsbot.json` (`name` from `--name` or the directory, the host\'s time zone, a dispatcher on the schedule monitor, herdr, `repo_sync: sync`), the rule-card stub at the path it names, the two-line `bin/start`, `CLAUDE.md` with the "Routine operations", "What is in your context" and "Skills and specs" sections, and a `.claude/settings.json` allowing the core\'s command (and with `--surface slack`, `whatsapp` or `discord` its guarded `post`). Never overwrites a file: each that exists is listed under `skipped` (with an existing `opsbot.json`, its names and `rule_card` are used). Prints the next steps, every file and command by its full path. `--dry-run` writes nothing. Exit 2 outside a git checkout, or on a bad name or surface.'
           },
           {
             usage: "hook install|uninstall|status [--scope project|global] [--dir PATH]",
@@ -2068,7 +2068,7 @@ var init_reference = __esm({
           },
           { usage: "ask-check [--hook] [--transcript PATH]", summary: "With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0." },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
+          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice; and no `agent-recall-axi` on this `PATH`, which `start` refuses without. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
         ]
       }
     ];
@@ -13304,12 +13304,634 @@ var init_hook = __esm({
   }
 });
 
+// src/opsbot-core/unitpath.ts
+import { accessSync as accessSync4, closeSync as closeSync2, constants as constants6, openSync as openSync2, readSync as readSync2, realpathSync as realpathSync6, statSync as statSync7 } from "node:fs";
+import { dirname as dirname13, isAbsolute as isAbsolute4, join as join26 } from "node:path";
+function headOf(file) {
+  let fd;
+  try {
+    fd = openSync2(file, "r");
+    const buf = Buffer.alloc(8192);
+    const n = readSync2(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== void 0) closeSync2(fd);
+  }
+}
+function scriptNeeds(file) {
+  const text = headOf(file);
+  if (!text.startsWith("#!")) return [];
+  const lines = text.split("\n").slice(0, HEAD_LINES);
+  const out = [];
+  const words = lines[0].slice(2).trim().split(/\s+/).filter(Boolean);
+  const interp = words[0];
+  if (interp) {
+    if (interp.endsWith("/env")) {
+      out.push(interp);
+      const rest = words.slice(1);
+      for (let i = 0; i < rest.length; i++) {
+        const w = rest[i];
+        if (w === "-u" || w === "--unset" || w === "-C" || w === "--chdir") {
+          i++;
+          continue;
+        }
+        if (w.startsWith("-") || w.includes("=")) continue;
+        out.push(w);
+        break;
+      }
+    } else out.push(interp);
+  }
+  for (const l of lines.slice(1)) {
+    const m = l.match(REQUIRES_RE);
+    if (!m) continue;
+    for (const n of m[1].split(/[\s,]+/).filter(Boolean)) {
+      if (!NAME_RE2.test(n)) break;
+      out.push(n);
+    }
+  }
+  return [...new Set(out)];
+}
+function addNeeds(needs, commands, who) {
+  for (const c of commands) {
+    if (!needs.has(c)) needs.set(c, /* @__PURE__ */ new Set());
+    needs.get(c).add(who);
+  }
+}
+function executable(p) {
+  try {
+    if (!statSync7(p).isFile()) return false;
+    accessSync4(p, constants6.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function pathDirs(path) {
+  return path.split(":").filter((d) => d && isAbsolute4(d));
+}
+function resolveOn(command, path) {
+  if (command.includes("/")) return executable(command) ? command : null;
+  for (const d of pathDirs(path)) {
+    const p = join26(d, command);
+    if (executable(p)) return p;
+  }
+  return null;
+}
+function real2(p) {
+  try {
+    return realpathSync6(p);
+  } catch {
+    return p;
+  }
+}
+function judgeNeeds(needs, rendered, refs) {
+  const dirs = new Set(pathDirs(rendered));
+  return needs.map((n) => {
+    const r = resolveOn(n.command, rendered);
+    const base2 = { command: n.command, by: n.by, rendered: r };
+    if (n.command.includes("/")) return { ...base2, state: r ? "ok" : "missing" };
+    let changed = null;
+    let found2 = false;
+    for (const ref2 of refs) {
+      const was = resolveOn(n.command, ref2.path);
+      if (!was) continue;
+      found2 = true;
+      const same = r !== null && real2(r) === real2(was);
+      if (!dirs.has(dirname13(was)) && !same) return { ...base2, state: "lost", now: was, ref: ref2.label };
+      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label };
+    }
+    if (changed) return changed;
+    return { ...base2, state: r ? "ok" : found2 ? "lost" : "missing" };
+  });
+}
+function pathDelta(from, to) {
+  const a = pathDirs(from);
+  const b = pathDirs(to);
+  return { gained: b.filter((d) => !a.includes(d)), lost: a.filter((d) => !b.includes(d)) };
+}
+function tilde(p, home) {
+  return home && (p === home || p.startsWith(`${home}/`)) ? `~${p.slice(home.length)}` : p;
+}
+function deltaText(d, home) {
+  return [...d.gained.map((x) => `+${tilde(x, home)}`), ...d.lost.map((x) => `-${tilde(x, home)}`)].join(" ");
+}
+function verdictLine(v, home) {
+  const by = v.by.join(", ");
+  const t = (p) => p ? tilde(p, home) : "";
+  switch (v.state) {
+    case "lost":
+      return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname13(v.now))} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
+    case "changed":
+      return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
+    case "missing":
+      return `${v.command} (${by}): not found on any PATH compared; install it`;
+    default:
+      return `${v.command}: ${t(v.rendered)}`;
+  }
+}
+function lossFixes(lost, home) {
+  const dirs = [...new Set(lost.map((v) => dirname13(v.now)))].map((d) => tilde(d, home));
+  const list = dirs.join(", ");
+  return [
+    `Move the line in ~/.bashrc that puts ${dirs.join(" and ")} on PATH above its interactive guard (\`grep -n PATH ~/.bashrc\`), so every non-interactive shell gets it`,
+    `Or, where the shell files cannot change, add ${list} to host.path_prepend in opsbot.json (a list of directories) and commit it`,
+    "Then run `infra status` again: it recommends `infra install` once nothing would be lost"
+  ];
+}
+var REQUIRES_RE, NAME_RE2, HEAD_LINES;
+var init_unitpath = __esm({
+  "src/opsbot-core/unitpath.ts"() {
+    "use strict";
+    REQUIRES_RE = /^\s*(?:#|\/\/)\s*requires:\s*(.*)$/;
+    NAME_RE2 = /^[A-Za-z0-9._+-]+$/;
+    HEAD_LINES = 30;
+  }
+});
+
+// src/opsbot-core/runtime.ts
+import { appendFileSync as appendFileSync2, readFileSync as readFileSync19 } from "node:fs";
+import { homedir as homedir14 } from "node:os";
+import { join as join27 } from "node:path";
+function normStatus(s) {
+  return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
+}
+function herdrError(out) {
+  for (const line of out.split("\n")) {
+    try {
+      const v = JSON.parse(line);
+      if (v && typeof v === "object" && v.error && typeof v.error === "object") {
+        return { code: String(v.error.code ?? "error"), message: String(v.error.message ?? "") };
+      }
+    } catch {
+    }
+  }
+  return { code: "error", message: (out.split("\n").find((l) => l.trim()) ?? "no output").trim() };
+}
+function pickAgent(agents, agent, root) {
+  if (!Array.isArray(agents)) return null;
+  const rows = agents.filter((a) => a && typeof a === "object");
+  const hit = (row, by) => {
+    const out = { pane: String(row.pane_id ?? "?"), status: row.agent_status, by };
+    const log = sessionLogPath(row);
+    if (log) out.log = log;
+    return out;
+  };
+  const byName = rows.find((a) => a.name === agent);
+  if (byName) return hit(byName, "name");
+  const norm2 = (p) => String(p ?? "").replace(/\/+$/, "");
+  const byCwd = rows.filter((a) => norm2(a.cwd) === norm2(root));
+  if (byCwd.length === 1) return hit(byCwd[0], "cwd");
+  return null;
+}
+function projectSlug(cwd) {
+  return cwd.replace(/[^A-Za-z0-9]/g, "-");
+}
+function sessionLogPath(row) {
+  const sess = row.agent_session;
+  const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
+  const cwd = typeof row.cwd === "string" ? row.cwd : null;
+  if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
+  return join27(homedir14(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
+}
+function herdrResolve(agent) {
+  const r = run("herdr", ["agent", "list"]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+  let list;
+  try {
+    list = JSON.parse(r.stdout)?.result?.agents;
+  } catch {
+    list = void 0;
+  }
+  const root = process.env.OPSBOT_ROOT || process.cwd();
+  const hit = pickAgent(list, agent, root);
+  if (!hit) return { ok: false, code: "agent_not_found", message: `no herdr agent named ${agent} and no single agent running in ${root}` };
+  return { ok: true, pane: hit.pane, status: normStatus(hit.status), by: hit.by, ...hit.log ? { log: hit.log } : {} };
+}
+function fakeAdapter(file) {
+  const state = () => {
+    try {
+      return JSON.parse(readFileSync19(file, "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  return {
+    name: "fake",
+    get() {
+      const s = state();
+      const e = s.error;
+      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
+      const log = typeof s.session_log === "string" ? s.session_log : void 0;
+      return { ok: true, status: normStatus(s.status), pane: String(s.pane ?? "p1"), ...log ? { log } : {} };
+    },
+    prompt(_agent, text) {
+      const e = state().prompt_error;
+      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
+      appendFileSync2(`${file}.prompts`, `${JSON.stringify(text)}
+`);
+      return { ok: true };
+    }
+  };
+}
+function runtimeFor(s) {
+  const fake = process.env.OPSBOT_RUNTIME_FAKE;
+  if (fake) return fakeAdapter(fake);
+  switch (s.runtime.adapter) {
+    case "herdr":
+    default:
+      return herdrAdapter;
+  }
+}
+var herdrAdapter;
+var init_runtime = __esm({
+  "src/opsbot-core/runtime.ts"() {
+    "use strict";
+    init_repo();
+    herdrAdapter = {
+      name: "herdr",
+      get(agent) {
+        const h = herdrResolve(agent);
+        if (!h.ok) return h;
+        return { ok: true, status: h.status, pane: h.pane, ...h.log ? { log: h.log } : {} };
+      },
+      prompt(agent, text) {
+        const h = herdrResolve(agent);
+        if (!h.ok) return h;
+        const target = h.pane;
+        const r = run("herdr", ["agent", "prompt", target, text, "--wait", "--until", "working", "--until", "blocked", "--timeout", "15000"]);
+        if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+        if (r.code === 0) return { ok: true };
+        return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+      }
+    };
+  }
+});
+
+// src/opsbot-core/commands/infra.ts
+import { existsSync as existsSync21, mkdirSync as mkdirSync6, readFileSync as readFileSync20, readdirSync as readdirSync8, rmSync as rmSync8, writeFileSync as writeFileSync14 } from "node:fs";
+import { homedir as homedir15, userInfo } from "node:os";
+import { isAbsolute as isAbsolute5, join as join28 } from "node:path";
+function unitDir() {
+  const base2 = process.env.XDG_CONFIG_HOME || join28(homedir15(), ".config");
+  return join28(base2, "systemd", "user");
+}
+function templatesDir() {
+  const env = process.env.OPSBOT_TEMPLATES;
+  if (env) return env;
+  return join28(skillDir(), "templates");
+}
+function template(name) {
+  const p = join28(templatesDir(), name);
+  if (!existsSync21(p)) {
+    throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
+      "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
+    ]);
+  }
+  return readFileSync20(p, "utf8");
+}
+function fill(t, vars) {
+  return t.replace(/@([A-Z_]+)@/g, (m, k) => k in vars ? vars[k] : m);
+}
+function prefix(s) {
+  return `opsbot-${s.name}-`;
+}
+function dedupePath(p) {
+  const seen = /* @__PURE__ */ new Set();
+  return p.split(":").filter((d) => d && !seen.has(d) && (seen.add(d), true)).join(":");
+}
+function loginPath() {
+  if (loginCache) return loginCache;
+  const u = userInfo();
+  const shell = process.env.OPSBOT_LOGIN_SHELL || "/bin/bash";
+  const script = `[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 </dev/null; printf '
+${LOGIN_MARK}%s
+' "$PATH"`;
+  const r = run(shell, ["-lc", script], {
+    cwd: u.homedir,
+    env: { HOME: u.homedir, USER: u.username, LOGNAME: u.username, SHELL: u.shell || "/bin/bash", PATH: BASE_PATH },
+    timeoutMs: 2e4
+  });
+  const line = r.stdout.split("\n").reverse().find((l) => l.startsWith(LOGIN_MARK));
+  const path = line ? dedupePath(line.slice(LOGIN_MARK.length).trim()) : "";
+  loginCache = path ? { path, why: "" } : { path: null, why: `${shell} -l exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n")[0]}` : ""}` };
+  return loginCache;
+}
+function prependDirs(s) {
+  const home = userInfo().homedir;
+  return s.unitPath.prepend.map((d) => d.startsWith("~/") ? join28(home, d.slice(2)) : d);
+}
+function unitPathValue(s) {
+  return dedupePath([...prependDirs(s), loginPath().path ?? process.env.PATH ?? BASE_PATH].join(":"));
+}
+function unitPathOf(content) {
+  const m = content.match(/^Environment=PATH=(.*)$/m);
+  return m ? m[1] : null;
+}
+function renderUnits(root, s) {
+  const core = absoluteInvocation();
+  const interval = s.liveness.interval_minutes;
+  const base2 = {
+    NAME: s.name,
+    ROOT: root,
+    PATH: unitPathValue(s),
+    CORE: core,
+    INTERVAL: String(interval).padStart(2, "0"),
+    OFFSET: String(Math.floor(interval / 2)).padStart(2, "0")
+  };
+  const pre = prefix(s);
+  const units = [
+    { file: `${pre}watchdog.service`, content: fill(template("opsbot-watchdog.service"), base2), enable: false },
+    { file: `${pre}watchdog.timer`, content: fill(template("opsbot-watchdog.timer"), base2), enable: true },
+    { file: `${pre}nudge.service`, content: fill(template("opsbot-nudge.service"), base2), enable: false },
+    { file: `${pre}nudge.timer`, content: fill(template("opsbot-nudge.timer"), base2), enable: true }
+  ];
+  if (s.sleep) {
+    const vars = { ...base2, PROBE: String(s.sleep.probe_minutes) };
+    units.push(
+      { file: `${pre}sleep.service`, content: fill(template("opsbot-sleep.service"), vars), enable: false },
+      { file: `${pre}sleep.timer`, content: fill(template("opsbot-sleep.timer"), vars), enable: true }
+    );
+  }
+  const problems = [];
+  for (const sc of discover(root, "monitor").scripts) {
+    const at = sc.name.lastIndexOf("@");
+    const monitor = (at > 0 ? sc.name.slice(0, at) : sc.name).replace(/[^A-Za-z0-9_.-]/g, "-");
+    const vars = { ...base2, SCRIPT: sc.path, SCRIPT_NAME: sc.name, MONITOR: monitor };
+    if (at > 0) {
+      const span = sc.name.slice(at + 1);
+      if (!SPAN_RE.test(span)) {
+        problems.push(`monitor.d/${sc.name}: the interval after @ must look like 30s, 5m or 1h`);
+        continue;
+      }
+      units.push(
+        { file: `${pre}probe-${monitor}.service`, content: fill(template("opsbot-probe.service"), { ...vars, SPAN: span }), enable: false },
+        { file: `${pre}probe-${monitor}.timer`, content: fill(template("opsbot-probe.timer"), { ...vars, SPAN: span }), enable: true }
+      );
+    } else {
+      units.push({ file: `${pre}monitor-${monitor}.service`, content: fill(template("opsbot-monitor.service"), vars), enable: true });
+    }
+  }
+  const extra = Object.entries(streamEnvOf(s)).map(([k, v]) => `Environment=${k}=${v}`);
+  if (extra.length) {
+    for (const u of units) if (u.file.endsWith(".service")) u.content = withEnv(u.content, extra);
+  }
+  return { units, problems };
+}
+function withEnv(content, lines) {
+  const rows = content.split("\n");
+  let at = -1;
+  rows.forEach((r, i) => {
+    if (r.startsWith("Environment=")) at = i;
+  });
+  if (at < 0) at = rows.indexOf("[Service]");
+  if (at < 0) return content;
+  rows.splice(at + 1, 0, ...lines);
+  return rows.join("\n");
+}
+function samePathless(a, b) {
+  const strip2 = (t) => t.replace(/^Environment=PATH=.*$/m, "");
+  return strip2(a) === strip2(b);
+}
+function unitNeeds(root, units) {
+  const needs = /* @__PURE__ */ new Map();
+  for (const u of units) {
+    if (!u.file.endsWith(".service")) continue;
+    const exec = u.content.match(/^ExecStart=(\S+)/m)?.[1];
+    if (!exec) continue;
+    if (exec.startsWith(`${join28(root, "opsbot.d")}/`)) continue;
+    if (isAbsolute5(exec)) addNeeds(needs, scriptNeeds(exec), exec === absoluteInvocation().split(" ")[0] ? "opsbot-core" : u.file);
+    else addNeeds(needs, [exec], u.file);
+  }
+  for (const p of UNIT_POINTS) {
+    for (const sc of discover(root, p).scripts) addNeeds(needs, scriptNeeds(sc.path), `${POINT_DIRS[p]}/${sc.name}`);
+  }
+  addNeeds(needs, ["git"], "opsbot-core");
+  if (!process.env.OPSBOT_RUNTIME_FAKE) addNeeds(needs, ["herdr"], "the nudge, watchdog and sleep timer (runtime herdr)");
+  return [...needs.entries()].map(([command, by]) => ({ command, by: [...by].sort() }));
+}
+function pathReferences(dir, s) {
+  const refs = [];
+  if (process.env.PATH) refs.push({ label: "this shell", path: process.env.PATH });
+  const seen = /* @__PURE__ */ new Set();
+  for (const f of installed(s)) {
+    if (!f.endsWith(".service")) continue;
+    let p = null;
+    try {
+      p = unitPathOf(readFileSync20(join28(dir, f), "utf8"));
+    } catch {
+    }
+    if (p !== null && !seen.has(p)) {
+      seen.add(p);
+      refs.push({ label: `the installed ${f}`, path: p });
+    }
+  }
+  return refs;
+}
+function pathCheck(root, s, units) {
+  const rendered = unitPathValue(s);
+  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
+  return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
+}
+function commandsField(verdicts) {
+  const home = userInfo().homedir;
+  const bad = verdicts.filter((v) => v.state !== "ok");
+  if (!bad.length) return `all ${verdicts.length} commands the units need resolve on the rendered PATH`;
+  return bad.map((v) => `${v.state}: ${verdictLine(v, home)}`);
+}
+function systemctl(args) {
+  const bin = process.env.OPSBOT_SYSTEMCTL || "systemctl";
+  const r = run(bin, ["--user", ...args], { timeoutMs: 6e4 });
+  return { ok: r.code === 0, out: (r.stdout + r.stderr).trim() };
+}
+function installed(s) {
+  const dir = unitDir();
+  if (!existsSync21(dir)) return [];
+  return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
+}
+function infraCommand(args) {
+  const [sub, ...rest] = args;
+  if (sub !== "install" && sub !== "uninstall" && sub !== "status") {
+    throw usageError(sub ? `unknown infra subcommand ${sub}` : "infra needs a subcommand", INFRA_USAGE);
+  }
+  const { flags } = parseArgs(rest, { bool: sub === "status" ? [] : ["dry-run"] }, INFRA_USAGE);
+  const dry = flags["dry-run"] === true;
+  const root = requireRoot();
+  const { settings } = loadSettings(root);
+  const dir = unitDir();
+  if (sub === "status") {
+    const { units, problems } = renderUnits(root, settings);
+    const login = loginPath();
+    const check = pathCheck(root, settings, units);
+    const home = userInfo().homedir;
+    const want = new Set(units.map((u) => u.file));
+    const rows = units.map((u) => {
+      const p = join28(dir, u.file);
+      const have = existsSync21(p) ? readFileSync20(p, "utf8") : null;
+      const havePath = have === null ? null : unitPathOf(have);
+      const pathDiffers = login.path !== null && havePath !== null && havePath !== check.rendered;
+      const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
+      let active = "-";
+      if (u.enable && state !== "missing") {
+        const r = systemctl(["is-active", u.file]);
+        active = firstLine(r.out) || (r.ok ? "active" : "unknown");
+      }
+      const path = pathDiffers ? deltaText(pathDelta(havePath, check.rendered), home) || "reordered" : "-";
+      return { unit: u.file, state, active, path };
+    });
+    for (const f of installed(settings)) {
+      if (!want.has(f)) rows.push({ unit: f, state: "orphaned", active: "-", path: "-" });
+    }
+    const bad = rows.filter((r) => r.state !== "current").length;
+    const blocked = check.lost.length > 0;
+    const out = {
+      infra: !bad ? `all ${rows.length} units current` : blocked ? `${bad} of ${rows.length} units differ from the render, but \`infra install\` would refuse: it would lose ${check.lost.map((v) => v.command).join(", ")}` : `${bad} of ${rows.length} units need \`infra install\``,
+      dir,
+      units: rows
+    };
+    if (problems.length) out.problems = problems;
+    out.commands = commandsField(check.verdicts);
+    if (rows.some((r) => r.state === "path-differs")) {
+      out.path = `path-differs: a service's PATH is not the rendered one (host.path_prepend, then the bot user's login PATH): ${tilde(check.rendered, home)}; the path column says what \`infra install\` would add (+) and drop (-)`;
+    } else if (login.path === null) {
+      out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
+    }
+    if (discover(root, "escalate").scripts.length === 0) {
+      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
+    }
+    out.runtime = runtimeLine(settings);
+    if (settings.sleep) {
+      const st = readSleep(root);
+      out.sleep = st ? sleepStatusLine(settings, st) : "awake";
+    }
+    if (blocked) out.help = lossFixes(check.lost, home);
+    else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
+    return out;
+  }
+  if (sub === "install") {
+    const { units, problems } = renderUnits(root, settings);
+    if (problems.length) {
+      throw new AxiError(`cannot render every unit: ${problems.join("; ")}`, "VALIDATION_ERROR", [
+        "Rename the monitor script, then run infra install again"
+      ]);
+    }
+    const want = new Set(units.map((u) => u.file));
+    const stale2 = installed(settings).filter((f) => !want.has(f));
+    const timers = units.filter((u) => u.enable).map((u) => u.file);
+    const check = pathCheck(root, settings, units);
+    const home = userInfo().homedir;
+    const refusal = `the rendered PATH would lose ${check.lost.length === 1 ? "a command" : "commands"} the units need: ${check.lost.map((v) => verdictLine(v, home)).join("; ")}`;
+    if (dry) {
+      const out = {
+        infra: check.lost.length ? `would refuse: ${refusal}` : `would write ${units.length} units to ${dir}, remove ${stale2.length}, and enable ${timers.join(", ")}`,
+        path: tilde(check.rendered, home),
+        changes: pathReferences(dir, settings).filter((r) => r.label !== "this shell").map((r) => ({ from: r.label, path: deltaText(pathDelta(r.path, check.rendered), home) || "same" })),
+        commands: commandsField(check.verdicts),
+        units: units.map((u) => ({ unit: u.file, content: u.content }))
+      };
+      if (check.lost.length) {
+        out.help = lossFixes(check.lost, home);
+        setExit(1);
+      }
+      return out;
+    }
+    if (check.lost.length) {
+      throw new AxiError(`not installed: ${refusal}`, "PATH_LOSS", lossFixes(check.lost, home));
+    }
+    mkdirSync6(dir, { recursive: true });
+    if (stale2.length) {
+      systemctl(["disable", "--now", ...stale2]);
+      for (const f of stale2) rmSync8(join28(dir, f), { force: true });
+    }
+    for (const u of units) writeFileSync14(join28(dir, u.file), u.content);
+    const steps = [];
+    const reload2 = systemctl(["daemon-reload"]);
+    steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
+    const en = systemctl(["enable", "--now", ...timers]);
+    steps.push({ step: `enable --now ${timers.join(" ")}`, ok: en.ok, detail: firstLine(en.out) });
+    const w = markWriter(root);
+    if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
+    if (!reload2.ok || !en.ok) setExit(1);
+    const login = loginPath();
+    if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
+    for (const v of check.verdicts) {
+      if (v.state === "changed") steps.push({ step: `PATH ${v.command}`, ok: true, detail: verdictLine(v, home) });
+      if (v.state === "missing") steps.push({ step: `PATH ${v.command}`, ok: false, detail: verdictLine(v, home) });
+    }
+    return {
+      infra: `${reload2.ok && en.ok ? "installed" : "written, but systemctl failed"} \xB7 ${units.length} units in ${dir}${stale2.length ? ` \xB7 removed ${stale2.length} no longer wanted` : ""}`,
+      steps,
+      note: "the timers run while logged out only with lingering (loginctl enable-linger)"
+    };
+  }
+  const files = installed(settings);
+  if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
+  if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
+  const dis = systemctl(["disable", "--now", ...files]);
+  for (const f of files) rmSync8(join28(dir, f), { force: true });
+  const reload = systemctl(["daemon-reload"]);
+  if (!reload.ok) setExit(1);
+  return {
+    infra: `removed ${files.length} units from ${dir}`,
+    steps: [
+      { step: "disable --now", ok: dis.ok, detail: firstLine(dis.out) },
+      { step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) }
+    ]
+  };
+}
+function runtimeLine(settings) {
+  const rt = runtimeFor(settings);
+  const found2 = rt.get(settings.runtime.agent);
+  if (found2.ok) return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it`;
+  return `${rt.name} cannot find the session (${found2.code}: ${found2.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
+}
+var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_POINTS, UNIT_SUFFIXES;
+var init_infra = __esm({
+  "src/opsbot-core/commands/infra.ts"() {
+    "use strict";
+    init_dist2();
+    init_args();
+    init_invocation();
+    init_lifecycle();
+    init_repo();
+    init_settings();
+    init_sleep();
+    init_runtime();
+    init_logbranch();
+    init_unitpath();
+    INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
+    SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
+    LOGIN_MARK = "__OPSBOT_LOGIN_PATH__=";
+    BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
+    UNIT_POINTS = ["monitor", "escalate", "due", "heartbeat"];
+    UNIT_SUFFIXES = [".service", ".timer"];
+  }
+});
+
 // src/opsbot-core/commands/start.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { mkdirSync as mkdirSync6 } from "node:fs";
+import { mkdirSync as mkdirSync7 } from "node:fs";
 function runtimeNotice(env = process.env) {
   if (env.HERDR_ENV) return null;
   return "not inside herdr (HERDR_ENV is not set): the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person to restart it. herdr is the only runtime the kit supports: run `herdr`, then start the session in one of its panes";
+}
+function recallRefusal(sessionPath, unitPath) {
+  const lacks = [];
+  if (!resolveOn(RECALL, sessionPath)) lacks.push("this shell's PATH, which the session inherits");
+  if (!resolveOn(RECALL, unitPath)) lacks.push("the units' PATH (host.path_prepend, then the bot user's login PATH)");
+  if (!lacks.length) return null;
+  return {
+    error: `refused: ${RECALL} is not found on ${lacks.join(", nor on ")}. It is required: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took`,
+    help: [
+      `Install it and its session hook as the bot's user: ${RECALL_INSTALL}`,
+      `Or run \`${siblingInvocation("opsbot-host")} bootstrap\`, which installs both`,
+      "Then open a new shell (or `source ~/.bashrc`) and start again"
+    ]
+  };
 }
 function autocompactTokens(v) {
   if (!v) return null;
@@ -13389,6 +14011,11 @@ function startCommand(args) {
     setExit(2);
     return { error: `refused: this checkout is not the bot's (${w.why})`, help: ["Run start in the bot's own checkout, or `git config --unset opsbot.writer` here if this is it"] };
   }
+  const recall2 = recallRefusal(process.env.PATH ?? "", unitPathValue(s));
+  if (recall2) {
+    setExit(2);
+    return recall2;
+  }
   const streamEnv = streamEnvOf(s);
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
@@ -13396,7 +14023,7 @@ function startCommand(args) {
   if (flags["dry-run"]) return { start: "would run", cwd: root, ...notice2 ? { runtime: notice2 } : {}, argv };
   if (notice2) process.stderr.write(`start: ${notice2}
 `);
-  if (memory) mkdirSync6(memory, { recursive: true });
+  if (memory) mkdirSync7(memory, { recursive: true });
   markWriter(root);
   const window = autocompactTokens(s.loop.autocompact);
   const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root), [KIT_HOOKS_ENV]: "on", ...streamEnv };
@@ -13405,7 +14032,7 @@ function startCommand(args) {
   setExit(r.status ?? 1);
   return r.error ? encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
 }
-var USAGE, IDLE_COMPACTION_ENV, START_ENV;
+var USAGE, RECALL, RECALL_INSTALL, IDLE_COMPACTION_ENV, START_ENV;
 var init_start = __esm({
   "src/opsbot-core/commands/start.ts"() {
     "use strict";
@@ -13421,14 +14048,18 @@ var init_start = __esm({
     init_logbranch();
     init_hook();
     init_settings();
+    init_unitpath();
+    init_infra();
     USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
+    RECALL = "agent-recall-axi";
+    RECALL_INSTALL = `npm install -g ${RECALL} && ${RECALL} setup hooks --scope user --agent claude`;
     IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
     START_ENV = { [IDLE_COMPACTION_ENV]: "off" };
   }
 });
 
 // src/opsbot-core/drift.ts
-import { readFileSync as readFileSync19, writeFileSync as writeFileSync14 } from "node:fs";
+import { readFileSync as readFileSync21, writeFileSync as writeFileSync15 } from "node:fs";
 function modelMatches(want, have) {
   const w = cls(want);
   const h = cls(have);
@@ -13469,19 +14100,19 @@ ${lines.join("\n")}
 `;
   let prev2 = "";
   try {
-    prev2 = readFileSync19(marker, "utf8");
+    prev2 = readFileSync21(marker, "utf8");
   } catch {
   }
   if (lines.length === 0) {
     if (prev2) try {
-      writeFileSync14(marker, "");
+      writeFileSync15(marker, "");
     } catch {
     }
     return [];
   }
   if (prev2 === sig) return [];
   try {
-    writeFileSync14(marker, sig);
+    writeFileSync15(marker, sig);
   } catch {
   }
   return [
@@ -14007,24 +14638,24 @@ var init_cycle = __esm({
 });
 
 // src/opsbot-core/commands/askcheck.ts
-import { closeSync as closeSync2, existsSync as existsSync21, fstatSync, openSync as openSync2, readFileSync as readFileSync20, readSync as readSync2 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync22, fstatSync, openSync as openSync3, readFileSync as readFileSync22, readSync as readSync3 } from "node:fs";
 function tail2(path) {
-  const fd = openSync2(path, "r");
+  const fd = openSync3(path, "r");
   try {
     const size = fstatSync(fd).size;
     const n = Math.min(size, TAIL);
     const buf = Buffer.alloc(n);
-    readSync2(fd, buf, 0, n, size - n);
+    readSync3(fd, buf, 0, n, size - n);
     const text = buf.toString("utf8");
     return n < size ? text.slice(text.indexOf("\n") + 1) : text;
   } finally {
-    closeSync2(fd);
+    closeSync3(fd);
   }
 }
 function readStdin2() {
   if (process.stdin.isTTY) return "";
   try {
-    return readFileSync20(0, "utf8");
+    return readFileSync22(0, "utf8");
   } catch {
     return "";
   }
@@ -14083,7 +14714,7 @@ function run2(args) {
   if (!a) return "";
   const path = transcript ?? (typeof input.transcript_path === "string" ? input.transcript_path : "");
   if (!path) return note("no transcript given; not checked");
-  if (!existsSync21(path)) return note(`no transcript at ${path}; not checked`);
+  if (!existsSync22(path)) return note(`no transcript at ${path}; not checked`);
   const { last, previous, operatorTyped } = replies(tail2(path), loopPromptForms(s.loop.prompt));
   if (!last) return "";
   const tells = compileTells(a.tells);
@@ -14186,130 +14817,8 @@ var init_outage = __esm({
   }
 });
 
-// src/opsbot-core/runtime.ts
-import { appendFileSync as appendFileSync2, readFileSync as readFileSync21 } from "node:fs";
-import { homedir as homedir14 } from "node:os";
-import { join as join26 } from "node:path";
-function normStatus(s) {
-  return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
-}
-function herdrError(out) {
-  for (const line of out.split("\n")) {
-    try {
-      const v = JSON.parse(line);
-      if (v && typeof v === "object" && v.error && typeof v.error === "object") {
-        return { code: String(v.error.code ?? "error"), message: String(v.error.message ?? "") };
-      }
-    } catch {
-    }
-  }
-  return { code: "error", message: (out.split("\n").find((l) => l.trim()) ?? "no output").trim() };
-}
-function pickAgent(agents, agent, root) {
-  if (!Array.isArray(agents)) return null;
-  const rows = agents.filter((a) => a && typeof a === "object");
-  const hit = (row, by) => {
-    const out = { pane: String(row.pane_id ?? "?"), status: row.agent_status, by };
-    const log = sessionLogPath(row);
-    if (log) out.log = log;
-    return out;
-  };
-  const byName = rows.find((a) => a.name === agent);
-  if (byName) return hit(byName, "name");
-  const norm2 = (p) => String(p ?? "").replace(/\/+$/, "");
-  const byCwd = rows.filter((a) => norm2(a.cwd) === norm2(root));
-  if (byCwd.length === 1) return hit(byCwd[0], "cwd");
-  return null;
-}
-function projectSlug(cwd) {
-  return cwd.replace(/[^A-Za-z0-9]/g, "-");
-}
-function sessionLogPath(row) {
-  const sess = row.agent_session;
-  const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
-  const cwd = typeof row.cwd === "string" ? row.cwd : null;
-  if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
-  return join26(homedir14(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
-}
-function herdrResolve(agent) {
-  const r = run("herdr", ["agent", "list"]);
-  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
-  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}
-${r.stdout}`) };
-  let list;
-  try {
-    list = JSON.parse(r.stdout)?.result?.agents;
-  } catch {
-    list = void 0;
-  }
-  const root = process.env.OPSBOT_ROOT || process.cwd();
-  const hit = pickAgent(list, agent, root);
-  if (!hit) return { ok: false, code: "agent_not_found", message: `no herdr agent named ${agent} and no single agent running in ${root}` };
-  return { ok: true, pane: hit.pane, status: normStatus(hit.status), by: hit.by, ...hit.log ? { log: hit.log } : {} };
-}
-function fakeAdapter(file) {
-  const state = () => {
-    try {
-      return JSON.parse(readFileSync21(file, "utf8"));
-    } catch {
-      return {};
-    }
-  };
-  return {
-    name: "fake",
-    get() {
-      const s = state();
-      const e = s.error;
-      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
-      const log = typeof s.session_log === "string" ? s.session_log : void 0;
-      return { ok: true, status: normStatus(s.status), pane: String(s.pane ?? "p1"), ...log ? { log } : {} };
-    },
-    prompt(_agent, text) {
-      const e = state().prompt_error;
-      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
-      appendFileSync2(`${file}.prompts`, `${JSON.stringify(text)}
-`);
-      return { ok: true };
-    }
-  };
-}
-function runtimeFor(s) {
-  const fake = process.env.OPSBOT_RUNTIME_FAKE;
-  if (fake) return fakeAdapter(fake);
-  switch (s.runtime.adapter) {
-    case "herdr":
-    default:
-      return herdrAdapter;
-  }
-}
-var herdrAdapter;
-var init_runtime = __esm({
-  "src/opsbot-core/runtime.ts"() {
-    "use strict";
-    init_repo();
-    herdrAdapter = {
-      name: "herdr",
-      get(agent) {
-        const h = herdrResolve(agent);
-        if (!h.ok) return h;
-        return { ok: true, status: h.status, pane: h.pane, ...h.log ? { log: h.log } : {} };
-      },
-      prompt(agent, text) {
-        const h = herdrResolve(agent);
-        if (!h.ok) return h;
-        const target = h.pane;
-        const r = run("herdr", ["agent", "prompt", target, text, "--wait", "--until", "working", "--until", "blocked", "--timeout", "15000"]);
-        if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
-        if (r.code === 0) return { ok: true };
-        return { ok: false, ...herdrError(`${r.stderr}
-${r.stdout}`) };
-      }
-    };
-  }
-});
-
 // src/opsbot-core/commands/liveness.ts
-import { existsSync as existsSync22, readFileSync as readFileSync22, rmSync as rmSync8, statSync as statSync7, writeFileSync as writeFileSync15 } from "node:fs";
+import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync9, statSync as statSync8, writeFileSync as writeFileSync16 } from "node:fs";
 function watchdogCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"] }, "watchdog [--dry-run]");
   const dry = flags["dry-run"] === true;
@@ -14345,7 +14854,7 @@ function watchdogCommand(args) {
     return { watchdog: `alive \xB7 last cycle ${last}, ${Math.floor(gap / 6e4)} min ago` };
   }
   const started = last ?? "never";
-  if (existsSync22(told) && readFileSync22(told, "utf8").split("\n")[0] === started) {
+  if (existsSync23(told) && readFileSync23(told, "utf8").split("\n")[0] === started) {
     return { watchdog: `stopped since ${started} \xB7 the operator already told` };
   }
   const seen = [];
@@ -14380,7 +14889,7 @@ function watchdogCommand(args) {
     setExit(1);
     return { watchdog: `stopped since ${started} \xB7 cannot tell the operator: every escalation script failed`, escalations: results };
   }
-  writeFileSync15(told, `${started}
+  writeFileSync16(told, `${started}
 `);
   if (blocked) {
     return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage not recorded while ${blocked}`, escalations: results };
@@ -14447,13 +14956,13 @@ function claimMarker(marker) {
   const f = `${marker}.claim`;
   for (let i = 0; i < 2; i++) {
     try {
-      writeFileSync15(f, `${process.pid}
+      writeFileSync16(f, `${process.pid}
 `, { flag: "wx" });
-      return () => rmSync8(f, { force: true });
+      return () => rmSync9(f, { force: true });
     } catch {
       try {
-        if (Date.now() - statSync7(f).mtimeMs > 6e4) {
-          rmSync8(f, { force: true });
+        if (Date.now() - statSync8(f).mtimeMs > 6e4) {
+          rmSync9(f, { force: true });
           continue;
         }
       } catch {
@@ -14501,8 +15010,8 @@ function nudgeReply(args) {
 }
 function nudgeClaimed(root, settings, o) {
   const { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake } = o;
-  if (existsSync22(marker) && !firstWake) {
-    const [prev2, why] = readFileSync22(marker, "utf8").split("\n");
+  if (existsSync23(marker) && !firstWake) {
+    const [prev2, why] = readFileSync23(marker, "utf8").split("\n");
     if (prev2 && /^\d+$/.test(prev2) && now - Number(prev2) * 1e3 < cooldown * 6e4) {
       const ago = Math.floor((now - Number(prev2) * 1e3) / 6e4);
       return { nudge: wake2 ? `nothing \xB7 woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing \xB7 nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
@@ -14527,11 +15036,11 @@ ${reason}
     writeSleep(root, { ...asleep, woken: { at, reason: `nudge --now${reason ? `: ${reason}` : ""}`, event_at: at, sent: true } });
   }
   if (!r.ok) {
-    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync15(marker, stamp);
+    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync16(marker, stamp);
     setExit(1);
     return { nudge: `cannot \xB7 ${rt.name} prompt ${agent}: ${r.code}: ${r.message}` };
   }
-  writeFileSync15(marker, stamp);
+  writeFileSync16(marker, stamp);
   return { nudge: `${wake2 ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
 }
 var init_liveness = __esm({
@@ -14547,492 +15056,6 @@ var init_liveness = __esm({
     init_coldstart();
     init_sleep();
     init_state();
-  }
-});
-
-// src/opsbot-core/unitpath.ts
-import { accessSync as accessSync4, closeSync as closeSync3, constants as constants6, openSync as openSync3, readSync as readSync3, realpathSync as realpathSync6, statSync as statSync8 } from "node:fs";
-import { dirname as dirname13, isAbsolute as isAbsolute4, join as join27 } from "node:path";
-function headOf(file) {
-  let fd;
-  try {
-    fd = openSync3(file, "r");
-    const buf = Buffer.alloc(8192);
-    const n = readSync3(fd, buf, 0, buf.length, 0);
-    return buf.subarray(0, n).toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== void 0) closeSync3(fd);
-  }
-}
-function scriptNeeds(file) {
-  const text = headOf(file);
-  if (!text.startsWith("#!")) return [];
-  const lines = text.split("\n").slice(0, HEAD_LINES);
-  const out = [];
-  const words = lines[0].slice(2).trim().split(/\s+/).filter(Boolean);
-  const interp = words[0];
-  if (interp) {
-    if (interp.endsWith("/env")) {
-      out.push(interp);
-      const rest = words.slice(1);
-      for (let i = 0; i < rest.length; i++) {
-        const w = rest[i];
-        if (w === "-u" || w === "--unset" || w === "-C" || w === "--chdir") {
-          i++;
-          continue;
-        }
-        if (w.startsWith("-") || w.includes("=")) continue;
-        out.push(w);
-        break;
-      }
-    } else out.push(interp);
-  }
-  for (const l of lines.slice(1)) {
-    const m = l.match(REQUIRES_RE);
-    if (!m) continue;
-    for (const n of m[1].split(/[\s,]+/).filter(Boolean)) {
-      if (!NAME_RE2.test(n)) break;
-      out.push(n);
-    }
-  }
-  return [...new Set(out)];
-}
-function addNeeds(needs, commands, who) {
-  for (const c of commands) {
-    if (!needs.has(c)) needs.set(c, /* @__PURE__ */ new Set());
-    needs.get(c).add(who);
-  }
-}
-function executable(p) {
-  try {
-    if (!statSync8(p).isFile()) return false;
-    accessSync4(p, constants6.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function pathDirs(path) {
-  return path.split(":").filter((d) => d && isAbsolute4(d));
-}
-function resolveOn(command, path) {
-  if (command.includes("/")) return executable(command) ? command : null;
-  for (const d of pathDirs(path)) {
-    const p = join27(d, command);
-    if (executable(p)) return p;
-  }
-  return null;
-}
-function real2(p) {
-  try {
-    return realpathSync6(p);
-  } catch {
-    return p;
-  }
-}
-function judgeNeeds(needs, rendered, refs) {
-  const dirs = new Set(pathDirs(rendered));
-  return needs.map((n) => {
-    const r = resolveOn(n.command, rendered);
-    const base2 = { command: n.command, by: n.by, rendered: r };
-    if (n.command.includes("/")) return { ...base2, state: r ? "ok" : "missing" };
-    let changed = null;
-    let found2 = false;
-    for (const ref2 of refs) {
-      const was = resolveOn(n.command, ref2.path);
-      if (!was) continue;
-      found2 = true;
-      const same = r !== null && real2(r) === real2(was);
-      if (!dirs.has(dirname13(was)) && !same) return { ...base2, state: "lost", now: was, ref: ref2.label };
-      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label };
-    }
-    if (changed) return changed;
-    return { ...base2, state: r ? "ok" : found2 ? "lost" : "missing" };
-  });
-}
-function pathDelta(from, to) {
-  const a = pathDirs(from);
-  const b = pathDirs(to);
-  return { gained: b.filter((d) => !a.includes(d)), lost: a.filter((d) => !b.includes(d)) };
-}
-function tilde(p, home) {
-  return home && (p === home || p.startsWith(`${home}/`)) ? `~${p.slice(home.length)}` : p;
-}
-function deltaText(d, home) {
-  return [...d.gained.map((x) => `+${tilde(x, home)}`), ...d.lost.map((x) => `-${tilde(x, home)}`)].join(" ");
-}
-function verdictLine(v, home) {
-  const by = v.by.join(", ");
-  const t = (p) => p ? tilde(p, home) : "";
-  switch (v.state) {
-    case "lost":
-      return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname13(v.now))} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
-    case "changed":
-      return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
-    case "missing":
-      return `${v.command} (${by}): not found on any PATH compared; install it`;
-    default:
-      return `${v.command}: ${t(v.rendered)}`;
-  }
-}
-function lossFixes(lost, home) {
-  const dirs = [...new Set(lost.map((v) => dirname13(v.now)))].map((d) => tilde(d, home));
-  const list = dirs.join(", ");
-  return [
-    `Move the line in ~/.bashrc that puts ${dirs.join(" and ")} on PATH above its interactive guard (\`grep -n PATH ~/.bashrc\`), so every non-interactive shell gets it`,
-    `Or, where the shell files cannot change, add ${list} to host.path_prepend in opsbot.json (a list of directories) and commit it`,
-    "Then run `infra status` again: it recommends `infra install` once nothing would be lost"
-  ];
-}
-var REQUIRES_RE, NAME_RE2, HEAD_LINES;
-var init_unitpath = __esm({
-  "src/opsbot-core/unitpath.ts"() {
-    "use strict";
-    REQUIRES_RE = /^\s*(?:#|\/\/)\s*requires:\s*(.*)$/;
-    NAME_RE2 = /^[A-Za-z0-9._+-]+$/;
-    HEAD_LINES = 30;
-  }
-});
-
-// src/opsbot-core/commands/infra.ts
-import { existsSync as existsSync23, mkdirSync as mkdirSync7, readFileSync as readFileSync23, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync16 } from "node:fs";
-import { homedir as homedir15, userInfo } from "node:os";
-import { isAbsolute as isAbsolute5, join as join28 } from "node:path";
-function unitDir() {
-  const base2 = process.env.XDG_CONFIG_HOME || join28(homedir15(), ".config");
-  return join28(base2, "systemd", "user");
-}
-function templatesDir() {
-  const env = process.env.OPSBOT_TEMPLATES;
-  if (env) return env;
-  return join28(skillDir(), "templates");
-}
-function template(name) {
-  const p = join28(templatesDir(), name);
-  if (!existsSync23(p)) {
-    throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
-      "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
-    ]);
-  }
-  return readFileSync23(p, "utf8");
-}
-function fill(t, vars) {
-  return t.replace(/@([A-Z_]+)@/g, (m, k) => k in vars ? vars[k] : m);
-}
-function prefix(s) {
-  return `opsbot-${s.name}-`;
-}
-function dedupePath(p) {
-  const seen = /* @__PURE__ */ new Set();
-  return p.split(":").filter((d) => d && !seen.has(d) && (seen.add(d), true)).join(":");
-}
-function loginPath() {
-  if (loginCache) return loginCache;
-  const u = userInfo();
-  const shell = process.env.OPSBOT_LOGIN_SHELL || "/bin/bash";
-  const script = `[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 </dev/null; printf '
-${LOGIN_MARK}%s
-' "$PATH"`;
-  const r = run(shell, ["-lc", script], {
-    cwd: u.homedir,
-    env: { HOME: u.homedir, USER: u.username, LOGNAME: u.username, SHELL: u.shell || "/bin/bash", PATH: BASE_PATH },
-    timeoutMs: 2e4
-  });
-  const line = r.stdout.split("\n").reverse().find((l) => l.startsWith(LOGIN_MARK));
-  const path = line ? dedupePath(line.slice(LOGIN_MARK.length).trim()) : "";
-  loginCache = path ? { path, why: "" } : { path: null, why: `${shell} -l exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n")[0]}` : ""}` };
-  return loginCache;
-}
-function prependDirs(s) {
-  const home = userInfo().homedir;
-  return s.unitPath.prepend.map((d) => d.startsWith("~/") ? join28(home, d.slice(2)) : d);
-}
-function unitPathValue(s) {
-  return dedupePath([...prependDirs(s), loginPath().path ?? process.env.PATH ?? BASE_PATH].join(":"));
-}
-function unitPathOf(content) {
-  const m = content.match(/^Environment=PATH=(.*)$/m);
-  return m ? m[1] : null;
-}
-function renderUnits(root, s) {
-  const core = absoluteInvocation();
-  const interval = s.liveness.interval_minutes;
-  const base2 = {
-    NAME: s.name,
-    ROOT: root,
-    PATH: unitPathValue(s),
-    CORE: core,
-    INTERVAL: String(interval).padStart(2, "0"),
-    OFFSET: String(Math.floor(interval / 2)).padStart(2, "0")
-  };
-  const pre = prefix(s);
-  const units = [
-    { file: `${pre}watchdog.service`, content: fill(template("opsbot-watchdog.service"), base2), enable: false },
-    { file: `${pre}watchdog.timer`, content: fill(template("opsbot-watchdog.timer"), base2), enable: true },
-    { file: `${pre}nudge.service`, content: fill(template("opsbot-nudge.service"), base2), enable: false },
-    { file: `${pre}nudge.timer`, content: fill(template("opsbot-nudge.timer"), base2), enable: true }
-  ];
-  if (s.sleep) {
-    const vars = { ...base2, PROBE: String(s.sleep.probe_minutes) };
-    units.push(
-      { file: `${pre}sleep.service`, content: fill(template("opsbot-sleep.service"), vars), enable: false },
-      { file: `${pre}sleep.timer`, content: fill(template("opsbot-sleep.timer"), vars), enable: true }
-    );
-  }
-  const problems = [];
-  for (const sc of discover(root, "monitor").scripts) {
-    const at = sc.name.lastIndexOf("@");
-    const monitor = (at > 0 ? sc.name.slice(0, at) : sc.name).replace(/[^A-Za-z0-9_.-]/g, "-");
-    const vars = { ...base2, SCRIPT: sc.path, SCRIPT_NAME: sc.name, MONITOR: monitor };
-    if (at > 0) {
-      const span = sc.name.slice(at + 1);
-      if (!SPAN_RE.test(span)) {
-        problems.push(`monitor.d/${sc.name}: the interval after @ must look like 30s, 5m or 1h`);
-        continue;
-      }
-      units.push(
-        { file: `${pre}probe-${monitor}.service`, content: fill(template("opsbot-probe.service"), { ...vars, SPAN: span }), enable: false },
-        { file: `${pre}probe-${monitor}.timer`, content: fill(template("opsbot-probe.timer"), { ...vars, SPAN: span }), enable: true }
-      );
-    } else {
-      units.push({ file: `${pre}monitor-${monitor}.service`, content: fill(template("opsbot-monitor.service"), vars), enable: true });
-    }
-  }
-  const extra = Object.entries(streamEnvOf(s)).map(([k, v]) => `Environment=${k}=${v}`);
-  if (extra.length) {
-    for (const u of units) if (u.file.endsWith(".service")) u.content = withEnv(u.content, extra);
-  }
-  return { units, problems };
-}
-function withEnv(content, lines) {
-  const rows = content.split("\n");
-  let at = -1;
-  rows.forEach((r, i) => {
-    if (r.startsWith("Environment=")) at = i;
-  });
-  if (at < 0) at = rows.indexOf("[Service]");
-  if (at < 0) return content;
-  rows.splice(at + 1, 0, ...lines);
-  return rows.join("\n");
-}
-function samePathless(a, b) {
-  const strip2 = (t) => t.replace(/^Environment=PATH=.*$/m, "");
-  return strip2(a) === strip2(b);
-}
-function unitNeeds(root, units) {
-  const needs = /* @__PURE__ */ new Map();
-  for (const u of units) {
-    if (!u.file.endsWith(".service")) continue;
-    const exec = u.content.match(/^ExecStart=(\S+)/m)?.[1];
-    if (!exec) continue;
-    if (exec.startsWith(`${join28(root, "opsbot.d")}/`)) continue;
-    if (isAbsolute5(exec)) addNeeds(needs, scriptNeeds(exec), exec === absoluteInvocation().split(" ")[0] ? "opsbot-core" : u.file);
-    else addNeeds(needs, [exec], u.file);
-  }
-  for (const p of UNIT_POINTS) {
-    for (const sc of discover(root, p).scripts) addNeeds(needs, scriptNeeds(sc.path), `${POINT_DIRS[p]}/${sc.name}`);
-  }
-  addNeeds(needs, ["git"], "opsbot-core");
-  if (!process.env.OPSBOT_RUNTIME_FAKE) addNeeds(needs, ["herdr"], "the nudge, watchdog and sleep timer (runtime herdr)");
-  return [...needs.entries()].map(([command, by]) => ({ command, by: [...by].sort() }));
-}
-function pathReferences(dir, s) {
-  const refs = [];
-  if (process.env.PATH) refs.push({ label: "this shell", path: process.env.PATH });
-  const seen = /* @__PURE__ */ new Set();
-  for (const f of installed(s)) {
-    if (!f.endsWith(".service")) continue;
-    let p = null;
-    try {
-      p = unitPathOf(readFileSync23(join28(dir, f), "utf8"));
-    } catch {
-    }
-    if (p !== null && !seen.has(p)) {
-      seen.add(p);
-      refs.push({ label: `the installed ${f}`, path: p });
-    }
-  }
-  return refs;
-}
-function pathCheck(root, s, units) {
-  const rendered = unitPathValue(s);
-  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
-  return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
-}
-function commandsField(verdicts) {
-  const home = userInfo().homedir;
-  const bad = verdicts.filter((v) => v.state !== "ok");
-  if (!bad.length) return `all ${verdicts.length} commands the units need resolve on the rendered PATH`;
-  return bad.map((v) => `${v.state}: ${verdictLine(v, home)}`);
-}
-function systemctl(args) {
-  const bin = process.env.OPSBOT_SYSTEMCTL || "systemctl";
-  const r = run(bin, ["--user", ...args], { timeoutMs: 6e4 });
-  return { ok: r.code === 0, out: (r.stdout + r.stderr).trim() };
-}
-function installed(s) {
-  const dir = unitDir();
-  if (!existsSync23(dir)) return [];
-  return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
-}
-function infraCommand(args) {
-  const [sub, ...rest] = args;
-  if (sub !== "install" && sub !== "uninstall" && sub !== "status") {
-    throw usageError(sub ? `unknown infra subcommand ${sub}` : "infra needs a subcommand", INFRA_USAGE);
-  }
-  const { flags } = parseArgs(rest, { bool: sub === "status" ? [] : ["dry-run"] }, INFRA_USAGE);
-  const dry = flags["dry-run"] === true;
-  const root = requireRoot();
-  const { settings } = loadSettings(root);
-  const dir = unitDir();
-  if (sub === "status") {
-    const { units, problems } = renderUnits(root, settings);
-    const login = loginPath();
-    const check = pathCheck(root, settings, units);
-    const home = userInfo().homedir;
-    const want = new Set(units.map((u) => u.file));
-    const rows = units.map((u) => {
-      const p = join28(dir, u.file);
-      const have = existsSync23(p) ? readFileSync23(p, "utf8") : null;
-      const havePath = have === null ? null : unitPathOf(have);
-      const pathDiffers = login.path !== null && havePath !== null && havePath !== check.rendered;
-      const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
-      let active = "-";
-      if (u.enable && state !== "missing") {
-        const r = systemctl(["is-active", u.file]);
-        active = firstLine(r.out) || (r.ok ? "active" : "unknown");
-      }
-      const path = pathDiffers ? deltaText(pathDelta(havePath, check.rendered), home) || "reordered" : "-";
-      return { unit: u.file, state, active, path };
-    });
-    for (const f of installed(settings)) {
-      if (!want.has(f)) rows.push({ unit: f, state: "orphaned", active: "-", path: "-" });
-    }
-    const bad = rows.filter((r) => r.state !== "current").length;
-    const blocked = check.lost.length > 0;
-    const out = {
-      infra: !bad ? `all ${rows.length} units current` : blocked ? `${bad} of ${rows.length} units differ from the render, but \`infra install\` would refuse: it would lose ${check.lost.map((v) => v.command).join(", ")}` : `${bad} of ${rows.length} units need \`infra install\``,
-      dir,
-      units: rows
-    };
-    if (problems.length) out.problems = problems;
-    out.commands = commandsField(check.verdicts);
-    if (rows.some((r) => r.state === "path-differs")) {
-      out.path = `path-differs: a service's PATH is not the rendered one (host.path_prepend, then the bot user's login PATH): ${tilde(check.rendered, home)}; the path column says what \`infra install\` would add (+) and drop (-)`;
-    } else if (login.path === null) {
-      out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
-    }
-    if (discover(root, "escalate").scripts.length === 0) {
-      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
-    }
-    out.runtime = runtimeLine(settings);
-    if (settings.sleep) {
-      const st = readSleep(root);
-      out.sleep = st ? sleepStatusLine(settings, st) : "awake";
-    }
-    if (blocked) out.help = lossFixes(check.lost, home);
-    else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
-    return out;
-  }
-  if (sub === "install") {
-    const { units, problems } = renderUnits(root, settings);
-    if (problems.length) {
-      throw new AxiError(`cannot render every unit: ${problems.join("; ")}`, "VALIDATION_ERROR", [
-        "Rename the monitor script, then run infra install again"
-      ]);
-    }
-    const want = new Set(units.map((u) => u.file));
-    const stale2 = installed(settings).filter((f) => !want.has(f));
-    const timers = units.filter((u) => u.enable).map((u) => u.file);
-    const check = pathCheck(root, settings, units);
-    const home = userInfo().homedir;
-    const refusal = `the rendered PATH would lose ${check.lost.length === 1 ? "a command" : "commands"} the units need: ${check.lost.map((v) => verdictLine(v, home)).join("; ")}`;
-    if (dry) {
-      const out = {
-        infra: check.lost.length ? `would refuse: ${refusal}` : `would write ${units.length} units to ${dir}, remove ${stale2.length}, and enable ${timers.join(", ")}`,
-        path: tilde(check.rendered, home),
-        changes: pathReferences(dir, settings).filter((r) => r.label !== "this shell").map((r) => ({ from: r.label, path: deltaText(pathDelta(r.path, check.rendered), home) || "same" })),
-        commands: commandsField(check.verdicts),
-        units: units.map((u) => ({ unit: u.file, content: u.content }))
-      };
-      if (check.lost.length) {
-        out.help = lossFixes(check.lost, home);
-        setExit(1);
-      }
-      return out;
-    }
-    if (check.lost.length) {
-      throw new AxiError(`not installed: ${refusal}`, "PATH_LOSS", lossFixes(check.lost, home));
-    }
-    mkdirSync7(dir, { recursive: true });
-    if (stale2.length) {
-      systemctl(["disable", "--now", ...stale2]);
-      for (const f of stale2) rmSync9(join28(dir, f), { force: true });
-    }
-    for (const u of units) writeFileSync16(join28(dir, u.file), u.content);
-    const steps = [];
-    const reload2 = systemctl(["daemon-reload"]);
-    steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
-    const en = systemctl(["enable", "--now", ...timers]);
-    steps.push({ step: `enable --now ${timers.join(" ")}`, ok: en.ok, detail: firstLine(en.out) });
-    const w = markWriter(root);
-    if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
-    if (!reload2.ok || !en.ok) setExit(1);
-    const login = loginPath();
-    if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
-    for (const v of check.verdicts) {
-      if (v.state === "changed") steps.push({ step: `PATH ${v.command}`, ok: true, detail: verdictLine(v, home) });
-      if (v.state === "missing") steps.push({ step: `PATH ${v.command}`, ok: false, detail: verdictLine(v, home) });
-    }
-    return {
-      infra: `${reload2.ok && en.ok ? "installed" : "written, but systemctl failed"} \xB7 ${units.length} units in ${dir}${stale2.length ? ` \xB7 removed ${stale2.length} no longer wanted` : ""}`,
-      steps,
-      note: "the timers run while logged out only with lingering (loginctl enable-linger)"
-    };
-  }
-  const files = installed(settings);
-  if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
-  if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
-  const dis = systemctl(["disable", "--now", ...files]);
-  for (const f of files) rmSync9(join28(dir, f), { force: true });
-  const reload = systemctl(["daemon-reload"]);
-  if (!reload.ok) setExit(1);
-  return {
-    infra: `removed ${files.length} units from ${dir}`,
-    steps: [
-      { step: "disable --now", ok: dis.ok, detail: firstLine(dis.out) },
-      { step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) }
-    ]
-  };
-}
-function runtimeLine(settings) {
-  const rt = runtimeFor(settings);
-  const found2 = rt.get(settings.runtime.agent);
-  if (found2.ok) return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it`;
-  return `${rt.name} cannot find the session (${found2.code}: ${found2.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
-}
-var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_POINTS, UNIT_SUFFIXES;
-var init_infra = __esm({
-  "src/opsbot-core/commands/infra.ts"() {
-    "use strict";
-    init_dist2();
-    init_args();
-    init_invocation();
-    init_lifecycle();
-    init_repo();
-    init_settings();
-    init_sleep();
-    init_runtime();
-    init_logbranch();
-    init_unitpath();
-    INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
-    SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
-    LOGIN_MARK = "__OPSBOT_LOGIN_PATH__=";
-    BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
-    UNIT_POINTS = ["monitor", "escalate", "due", "heartbeat"];
-    UNIT_SUFFIXES = [".service", ".timer"];
   }
 });
 
@@ -15204,6 +15227,7 @@ var init_init = __esm({
     DEFAULT_MARK = "\u{1F916}";
     CLAUDE_SECTIONS = [
       { title: "Routine operations", heading: /^#+\s*Routine operations\b/im, template: "claude/routine-operations.md" },
+      { title: "What is in your context", heading: /^#+\s*What is in your context\b/im, template: "claude/context.md" },
       { title: "Skills and specs", heading: /^#+\s*Skills and specs\b/im, template: "claude/skills-and-specs.md" }
     ];
     SURFACES = ["slack", "whatsapp", "google-chat", "discord", "none"];
@@ -17494,6 +17518,7 @@ function settingsCommand(args) {
     if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
       problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`${siblingInvocation("opsbot-host")} bootstrap\` installs it`);
     }
+    if (!resolveOn(RECALL, process.env.PATH ?? "")) problems.push(`${RECALL} is not on this PATH, and \`start\` refuses without it (a bot that cannot read its own past sessions cannot recover what a compaction or a restart took); install it and its session hook: \`${RECALL_INSTALL}\`, or \`${siblingInvocation("opsbot-host")} bootstrap\``);
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
   }
@@ -17532,6 +17557,8 @@ var init_simple = __esm({
     init_record();
     init_state();
     init_treehouse();
+    init_start();
+    init_unitpath();
     LOCK_USAGE = "lock status | lock release [--abandon]";
   }
 });
