@@ -1,7 +1,7 @@
 # Manual setup: the short form
 
 This is the setup by hand, step by step, with the commands. It is the path an agent follows when
-you start from the prompt in the [README](../README.md#quick-start); read it if you would rather
+you start from the prompt in the [README](../README.md#quick-start-for-humans); read it if you would rather
 type the steps yourself. For what each step prints and why, see the full walk-through in
 [getting-started.md](getting-started.md).
 

@@ -23,10 +23,46 @@ It is a set of [agent skills](https://skills.sh/) you install into the bot's own
 not a hosted service, a chatbot framework, or a way to run a bot on a person's chat accounts.
 You run the bot on your own Linux host, as its own Linux user, with its own accounts.
 
-## Quick start
+## Quick start for humans
 
-Hand this to a coding agent (Claude Code or similar) on the machine you work from. Paste it as
-is:
+Two agents take part. You paste the prompt below into a **setup agent**: a coding agent that
+interviews you, walks the steps with you, and is done when the bot runs. The **bot** is a
+different, long-running Claude Code session under its own Linux user, which you start yourself
+near the end. What you tell the setup agent goes into the bot's rule card and settings.
+
+```mermaid
+flowchart LR
+  you["You"] -->|answers, sign-ins, yes| setup["Setup agent<br/>(this prompt)"]
+  setup -->|user, repo, rule card, settings| bot["The bot's own session"]
+  you -->|start it in herdr| bot
+```
+
+**Where to paste it:** a coding agent (Claude Code or similar) running on the host the bot will
+live on, or one that reaches it by ssh, as a user who can use sudo there, in a new empty
+folder. Step 1 needs root once, to make the bot's user.
+
+**Have ready** (the interview asks for each):
+
+- what the bot is for, and who may direct it ([interview](docs/agent-bootstrap.md#1-interview-the-person), questions 1 and 2);
+- which chat, and the rights to create an app there (question 3);
+- the host (question 7);
+- where its private repo will live (question 5);
+- an email address for the bot's own accounts: GitHub, and its Claude Code sign-in (question 6);
+- a gate word (question 8) and a name (question 10).
+
+**What happens, in order:**
+
+1. The interview, one question at a time.
+2. Your yes on its summary.
+3. The bot's Linux user (your root command) and its tools.
+4. The bot's sign-ins to Claude Code and GitHub, which you do.
+5. The repo and the rule card, which you approve.
+6. The chat app, which you create, and its tokens.
+7. You start the bot's session.
+8. A test message to the bot.
+9. The setup agent hands over, with a list of open items.
+
+Paste this as is:
 
 ```text
 I want to set up my own ops bot with the opsbots kit: https://github.com/JarvusInnovations/opsbots
@@ -37,11 +73,6 @@ myself, the order of the steps, and where to stop.
 
 Do not create accounts, install apps or post anywhere without my go-ahead.
 ```
-
-The agent interviews you, tells you what only you can do (the bot's Linux user, its chat
-identity, its GitHub account and Claude Code sign-in, a private git repo, and starting its
-session from your terminal), then walks the setup with you and drafts the bot's rule card from
-your answers. What it reads is [docs/agent-bootstrap.md](docs/agent-bootstrap.md).
 
 To do it by hand instead: [manual setup](docs/manual-setup.md) is the short form with the
 commands, and [getting started](docs/getting-started.md) is the full walk-through with what
