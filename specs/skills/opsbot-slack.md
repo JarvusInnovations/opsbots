@@ -448,11 +448,9 @@ the key so an existing `opsbot.json` validates, reads nothing from it, and logs 
 can be removed; `opsbot-slack status` shows one `ok listen_channels` row saying it is no longer
 needed and changes nothing.
 
-**What changes for a bot already running.** A bot with `listen_to: "operators"` now hears any
-person who tags it in a channel, and everyone in that thread, marked not from its operator. A
-peer is heard in a tagged thread in any channel. Another app in a tagged thread is heard, marked
-`from_bot`, where it was dropped. The post command's loop guard follows them
-([Peer bots](#peer-bots)).
+**A bot already running** hears more after it takes these rules (tagged people, peers and other
+apps in a tagged thread); what changes for it is in the skill
+([SKILL.md § What each piece does](../../skills/opsbot-slack/SKILL.md#what-each-piece-does)).
 
 ## Peer bots
 
@@ -463,9 +461,9 @@ a peer is heard from any channel like anyone there ([Tagged threads](#tagged-thr
 approved: a peer reaching this bot outside such a thread.
 
 So two bots that work in the same channels need not list each other's channels for the threads
-people tag them into (since v0.21.0). A peer's `channels` are only the channels where the two
-reach each other with no person in the thread. Before v0.21.0 each bot had to add the other's
-channels on its own side to hear it in a tagged thread, and two bots made the same change twice.
+people tag them into. A peer's `channels` are only the channels where the two reach each other
+with no person in the thread (what to do with a list from before v0.21.0 is in the skill,
+[SKILL.md § Peer bots](../../skills/opsbot-slack/SKILL.md#peer-bots)).
 
 ```json
 "peers": [

@@ -14,16 +14,13 @@ skills/opsbot-host/
   scripts/bootstrap.sh      plain bash; runs before node exists; also `opsbot-host bootstrap`
 ```
 
-## Before it runs (root's steps, in the skill's SKILL.md)
+## Before it runs (root's steps)
 
-```sh
-sudo useradd --create-home --shell /bin/bash <bot>
-sudo loginctl enable-linger <bot>          # user services and timers run while logged out
-echo '<operator> ALL=(<bot>) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/<bot>-operator
-sudo usermod -aG docker <bot>              # only where Docker is installed and host.docker is not false
-sudo install -d -o <bot> -g <bot> -m 700 /mnt/data/<bot>   # only when the worktree root is on another disk
-```
-
+A few steps need root and come before this CLI runs, once, by someone with sudo: the bot's
+user with a home and bash, lingering for it, the operator's sudo rule to act as it, its `docker`
+group where Docker is installed and `host.docker` is not `false`, and a worktree root on another
+disk when there is one. The commands are in the skill
+([SKILL.md § Before it runs: root's steps](../../skills/opsbot-host/SKILL.md#before-it-runs-roots-steps)).
 Then the operator works as the bot (`sudo -u <bot> -i`), clones the bot's repo, and runs this
 CLI from the checkout.
 

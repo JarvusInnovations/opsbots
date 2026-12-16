@@ -141,6 +141,10 @@ before it is recorded, in this order. None of them calls a model.
   give the gate word.
 - `listen_channels` is no longer needed: every channel now hears a person who tags the bot. The
   key is still accepted, changes nothing, and `status` says to remove it.
+- **A bot already running** hears more once it takes these rules: with `listen_to: "operators"`,
+  any person who tags it in a channel, and everyone in that thread, marked not from its operator;
+  a peer in a tagged thread in any channel; another app in a tagged thread, marked `from_bot`,
+  where it was dropped. The post command's loop guard follows them (Peer bots, below).
 - `files: {"save": true}` downloads the message's files through `slack-axi download` to
   `.scratch/slack-files/<conv>/<ts>/<safe name>` and puts `path` on each file of the item. A file
   over `max_bytes` (25 MiB), of a type not in `types` (`image/*`, `application/pdf`, `text/*`), from

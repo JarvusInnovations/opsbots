@@ -821,25 +821,11 @@ most once a day and no other cycle pays for the look. The cold-start pack's cycl
 carries the same line every time. Neither fetches nor calls treehouse; both read git and the
 last fetch.
 
-**Moving an existing bot.** In order:
-
-1. Choose the root. On a host whose `/` is short of space and which has a data disk, a root
-   person makes the bot's directory there (`sudo install -d -o <bot> -g <bot> -m 700
-   /mnt/data/<bot>`), and the operator sets `"host": {"worktrees": {"root":
-   "/mnt/data/<bot>"}}` in `opsbot.json` and commits it. Otherwise leave it unset (`~`).
-2. As the bot's user, from the checkout: update the kit skills, then `opsbot-host worktrees
-   install` and `opsbot-host status` until the worktree rows are `ok` (and the docker rows,
-   unless `host.docker` is `false`; the docker group is a root step and needs a new login).
-3. Restart the session with `start --continue`, so it carries the hooks and `TREEHOUSE_ROOT`.
-   `cycle begin` says so once if it did not.
-4. `opsbot-core worktrees`: the old worktrees under `.claude/worktrees/` and elsewhere are now
-   strays. `--prune` removes the safe ones. The rest (open pull requests, uncommitted or
-   unpushed work, a live lock) are listed with the reason; the bot finishes or hands over that
-   work, then removes each with `git worktree remove`, or a person does. A temporary clone is
-   listed, never removed. New work goes into the pool from here on.
-5. Take out of the bot's own rule card, `CLAUDE.md` and any routine every line that names
-   another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
-   to run `git worktree add`; the pack's section is the rule.
+**Moving an existing bot.** A bot that kept worktrees elsewhere moves to the pool once: the root
+chosen (a root person makes a data-disk directory), the host side installed, the session
+restarted with the hooks, the old worktrees cleared as strays, and every line that names another
+place for worktrees taken out of its own rule card, `CLAUDE.md` and routines. The steps are in the
+skill ([SKILL.md § Worktrees](../../skills/opsbot-core/SKILL.md#worktrees)).
 
 ## The log client library
 
@@ -1223,10 +1209,9 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   closing line (`cycle begin`'s on exit 0, its check line on 10 or 20, and `cycle end`'s) says
   `records pushed` or `records not pushed: <why>`. Nothing is added when there was nothing to
   push.
-- **What a bridge hook did.** A bot that wrote its own `cycle.d/` hook to push its program
-  branch deletes it and sets `"repo_sync": "sync"` (and `repo_sync_paths` when its records live
-  outside the recalled sheets' roots). A bot that wrote its own hook to reset the index after
-  gitsheets' writes deletes that too.
+- **What a bridge hook did.** A bot's own `cycle.d/` hook that pushed its program branch or reset
+  the index after gitsheets' writes is retired when it takes `repo_sync`; the skill says how
+  ([SKILL.md § Settings](../../skills/opsbot-core/SKILL.md#settings-opsbotjson)).
 
 `pull` and `never` are unchanged.
 

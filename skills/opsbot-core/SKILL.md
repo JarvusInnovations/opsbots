@@ -385,6 +385,26 @@ scripts/opsbot-core worktrees [--prune]                               # the pool
   running in a `monitor.d/` unit. When anything is due, `cycle end` says so in one `worktrees`
   line (it looks once a day) and the cold-start pack carries the same line.
 
+**Moving an existing bot to the pool**, in order:
+
+1. Choose the root. On a host whose `/` is short of space and which has a data disk, a root
+   person makes the bot's directory there (`sudo install -d -o <bot> -g <bot> -m 700
+   /mnt/data/<bot>`), and the operator sets `"host": {"worktrees": {"root":
+   "/mnt/data/<bot>"}}` in `opsbot.json` and commits it. Otherwise leave it unset (`~`).
+2. As the bot's user, from the checkout: update the kit skills, then `opsbot-host worktrees
+   install` and `opsbot-host status` until the worktree rows are `ok` (and the docker rows,
+   unless `host.docker` is `false`; the docker group is a root step and needs a new login).
+3. Restart the session with `start --continue`, so it carries the hooks and `TREEHOUSE_ROOT`.
+   `cycle begin` says so once if it did not.
+4. `scripts/opsbot-core worktrees`: the old worktrees under `.claude/worktrees/` and elsewhere
+   are now strays. `--prune` removes the safe ones. The rest (open pull requests, uncommitted or
+   unpushed work, a live lock) are listed with the reason; finish or hand over that work, then
+   remove each with `git worktree remove`, or a person does. A temporary clone is listed, never
+   removed. New work goes into the pool from here on.
+5. Take out of the bot's own rule card, `CLAUDE.md` and any routine every line that names
+   another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
+   to run `git worktree add`; the pack's section is the rule.
+
 ## The console, and the record
 
 Nobody reads a bot's terminal unless something is broken; people read its channels and its
