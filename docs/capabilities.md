@@ -114,7 +114,27 @@ each skill's command.
 - **Add it when:** always, for `bootstrap` and `status`. The rest when the bot needs a browser,
   builds code, or the root disk is small.
 - **Steps:** [skills/opsbot-host/SKILL.md](../skills/opsbot-host/SKILL.md), *How to use it*.
-- **Check:** `opsbot-host status` until every row is `ok`.
+- **Check:** `opsbot-host status` until every row is `ok`, except the rows of pieces the bot
+  does not use.
+
+`status` has no setting to mark a piece as chosen off, so a bot without a desktop, a browser or
+a worktree pool reads "N of M to fix" for good. These rows are optional:
+
+- **The desktop:** `unit xvfb`, `unit openbox`, `unit x11vnc`, `vnc password`.
+- **The browser:** `chrome`, `browser mcp`, `tool chrome-devtools-axi`, and the `env DISPLAY`
+  and `env CHROME_DEVTOOLS_AXI_…` rows.
+- **The worktree pool:** `treehouse`, `treehouse config`, `treehouse resolves`, the
+  `worktree …` rows and the `env TREEHOUSE_ROOT` rows.
+- **Tools for channels the bot does not use:** `tool gws-axi` without Google, `tool slack-axi`
+  without Slack, `tool jq` without GitHub.
+
+Docker is the one piece with an off setting: `"host": {"docker": false}` in `opsbot.json` drops
+the docker rows.
+
+A piece chosen off shows `missing`, with `not installed`, `absent` or `not on PATH`. A row that
+says `differs` is never "chosen off": that piece was set up and no longer matches. Every other
+row is needed by every bot. Write down in the bot's setup notes which pieces were chosen off,
+so the next person reading `status` knows.
 
 Membership in the `docker` group is root on the host. Give it only to a bot's own user, on
 purpose.
@@ -205,3 +225,20 @@ purpose.
   gitsheets configs, `bots`, `hosts`, `incidents` and `lessons`. Copy them to `.gitsheets/` and
   commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
   The mechanic that examines bots from outside is not built yet.
+
+## Not in the kit yet
+
+Things operators have asked for that the kit does not do today. Check this list and the
+[open issues](https://github.com/JarvusInnovations/opsbots/issues) before building one into a
+bot: ask the maintainers first, because a local fix diverges from the kit and is lost or
+conflicts at the next update.
+
+- **One bot in two Slack workspaces.** A bot has one Slack stream and one listener, for one
+  workspace.
+- **Attaching a file through the guarded Slack post.** `opsbot-slack post` sends text only. The
+  manifest asks for `files:write`, so a bot can attach a file with `slack-axi`, outside the
+  guarded post ([#222](https://github.com/JarvusInnovations/opsbots/issues/222)).
+- **Being told when the bot is added to a Slack channel.** The listener gets no event for it.
+  To follow a channel, a person adds its id to `streams.slack.watch`, or @mentions the bot there
+  so it hears the request; a routine can also list the bot's channels with `slack-axi channels`
+  and add the new ones.
