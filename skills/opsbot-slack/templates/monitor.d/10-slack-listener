@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: slack-axi
 // monitor.d: the Slack listener, installed by the opsbot-slack skill. `opsbot-core infra install`
 // runs it as a user service. It holds a Socket Mode connection on the app-level token and, the
 // moment a DM to the bot, an @mention, a message in a thread it was tagged into or started, a

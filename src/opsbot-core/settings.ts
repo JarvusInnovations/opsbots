@@ -181,6 +181,9 @@ export interface Settings {
   /** `host.worktrees` (opsbot-host's block, which the core also reads): the treehouse root as
    * written, `~/` unexpanded; null when unset (the home directory). */
   worktrees: { root: string | null };
+  /** `host.path_prepend` (opsbot-host's block, which the core also reads): directories put first
+   * on every unit's PATH, as written, `~/` unexpanded; empty when unset. */
+  unitPath: { prepend: string[] };
 }
 
 /** `log` in opsbot.json. `ledgers` and `state` map each name a bot declares to the fields a
@@ -237,6 +240,25 @@ function isObj(v: unknown): v is Json {
 
 function keysOf(o: Json): string[] {
   return Object.keys(o).filter((k) => k !== "//");
+}
+
+/** A `host.path_prepend` entry: absolute or under `~/`, nothing systemd's `Environment=` or a
+ * PATH would read another way (`:`, whitespace, `%` specifiers, `$`, quotes, backslash). */
+const PATH_ENTRY_RE = /^(?:\/|~\/)[^:\s%$"'\\]*$/;
+
+/** Problems with `host.path_prepend`; empty when it is unset or valid. */
+export function pathPrependProblems(host: unknown): string[] {
+  if (!isObj(host) || host.path_prepend === undefined) return [];
+  const v = host.path_prepend;
+  if (!Array.isArray(v)) return ["host.path_prepend must be a list of directories (strings)"];
+  return v
+    .filter((d) => typeof d !== "string" || !PATH_ENTRY_RE.test(d))
+    .map((d) => `host.path_prepend: ${JSON.stringify(d)} must be an absolute directory or one under ~/, with no ':', whitespace, '%', '$', quote or backslash`);
+}
+
+function pathPrepend(host: unknown): string[] {
+  if (!isObj(host) || !Array.isArray(host.path_prepend)) return [];
+  return host.path_prepend.filter((d): d is string => typeof d === "string" && PATH_ENTRY_RE.test(d));
 }
 
 function worktreesRoot(host: unknown): string | null {
@@ -424,7 +446,7 @@ export function validateSettings(raw: unknown): string[] {
   // `host` belongs to opsbot-host (display, ports); it is checked there, not here, except
   // `host.worktrees`, which the core reads too (worktree get, start)
   const host = obj(raw, "host", "", false);
-  if (host) problems.push(...hostWorktreesProblems(host));
+  if (host) problems.push(...hostWorktreesProblems(host), ...pathPrependProblems(host));
   const wake = obj(raw, "wake", "", false);
   if (wake) {
     allow(wake, "wake.", ["files"]);
@@ -698,6 +720,7 @@ export function withDefaults(raw: Json, root?: string): Settings {
     references: { repos: referenceRepos(raw.references) },
     console: { ask_check: askCheckOf(raw.console) },
     worktrees: { root: worktreesRoot(raw.host) },
+    unitPath: { prepend: pathPrepend(raw.host) },
   };
 }
 

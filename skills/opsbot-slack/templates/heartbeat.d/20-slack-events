@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: slack-axi
 // heartbeat.d: the Slack events the listener recorded (monitor.d/10-slack-listener), as check
 // items, installed by the opsbot-slack skill. Prints one NDJSON item per event recorded at or
 // after $OPSBOT_SINCE less streams.slack.lookback_minutes:

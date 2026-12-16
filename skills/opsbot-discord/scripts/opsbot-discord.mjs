@@ -878,7 +878,7 @@ import { appendFileSync, closeSync, mkdirSync as mkdirSync2, openSync, readFileS
 import { dirname as dirname3, join as join3 } from "node:path";
 
 // src/opsbot-discord/version.ts
-var VERSION = true ? "v0.24.0-84-gd92dd9b" : "dev";
+var VERSION = true ? "v0.24.0-128-ge415e15" : "dev";
 
 // src/opsbot-discord/rest.ts
 var API_URL = "https://discord.com/api/v10";

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gws-axi
 // heartbeat.d: the mail the bot's mailboxes sent (each account with sent: true in
 // streams.gmail.accounts), as check items, installed by the opsbot-google skill. Context only: an
 // item says that something was sent, so whatever waited on that send can be closed. It is never an

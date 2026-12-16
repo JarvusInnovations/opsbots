@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: node slack-axi
 # escalate.d: reach the operator in Slack, installed by the opsbot-slack skill. The core pipes
 # the message on stdin (the watchdog's outage notice, for one). It is posted once, opening
 # with the bot's mark, to the DM named in streams.slack.escalate_dm, through slack-axi's

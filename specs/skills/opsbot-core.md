@@ -83,7 +83,7 @@ The bot's own files the skill reads and writes:
 | `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
 | `repo_sync` | `pull` (default), `sync`, `push` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `push` pushes the bot's own commits as `sync` does and never fetch-merges, fast-forwards or rebases (*Push only*, there). `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
 | `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/` or `.scratch/`), except that `.claude/CLAUDE.md` and `.claude/skills` (any `.claude/` path but the settings files) are allowed; none may be or hold a path a person merges: `bin/`, `.github/`, `.claude/settings.json`, `.claude/settings.local.json` (so not `.claude` itself). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
-| `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*) |
+| `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*); and `host.path_prepend`, which the core reads too: a list of directories put first on every unit's `PATH`, each a string that is absolute or starts with `~/`, with no `:`, whitespace, `%`, `$`, quote or backslash ([The units' PATH](#the-units-path)) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
 | `merge` | optional; `{repos, authors, ignore_checks, required_checks}`, the scope of `opsbot-github merge`: other repositories it may merge in, the logins whose pull requests it merges, checks that need not pass, and checks that must be present and succeed (per repository, with a `"*"` default). Validated here with the command's own code: `repos` a list of `owner/repo`, `authors` a list of GitHub logins, `ignore_checks` a list of non-empty names, `required_checks` an object from `owner/repo` or `"*"` to a list of non-empty names, none of them also in `ignore_checks`, no other key ([opsbot-github](opsbot-github.md#settings-merge-in-opsbotjson)). A change to it is a person's merge |
@@ -169,7 +169,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `worktree guard` | the `PreToolUse` body on `Bash`: refuses a command that would run `git worktree add`, naming what to run instead; see *Worktrees* | 0 · 2 refused |
 | `worktree create-hook` / `worktree remove-hook` | the `WorktreeCreate` and `WorktreeRemove` bodies: Claude Code's own worktrees become leases from the pool; see *Worktrees* | 0 · 1 |
 | `worktrees [--prune] [--json-out <path>]` | the pool (who holds each worktree), the strays (a worktree outside the pool, a clone of the bot's repository in a temporary place) and the processes left running; `--prune` removes the safe strays and runs treehouse's prune on the pool, and stops no process; see *Worktrees* | 0 |
-| `infra install | uninstall | status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. `status` also prints a `runtime` line: whether the adapter finds the bot's session now (herdr's pane and status), or, when it does not (herdr missing, or no herdr agent by that name or in the checkout), that the nudge cannot reach the session and the session should run in herdr; it is information, not a unit problem, and changes no exit code. Every service carries `Environment=PATH=` with the bot user's login `PATH`: `bash -l` run with an empty environment but `HOME`, `USER`, `LOGNAME` and `SHELL` (the user's, from the password database), plus what `~/.bashrc` exports above its interactive guard (where the host bootstrap puts the tools), duplicates dropped, first kept; this is what `sudo -u <bot> -i` sees, whoever runs `install`. When that cannot be read, `install` uses its own `PATH` and says so in a note. `status` marks a service whose `PATH` is not that one `path-differs` (counted with the stale ones, fixed by `install`); a unit written before this rule keeps running until then. `status` also prints an `escalate` field when `opsbot.d/escalate.d/` holds no script: the watchdog and the sleep timer then cannot tell anyone the loop stopped, with the fix (a channel skill's `install` adds one; `opsbot-slack` and `opsbot-whatsapp` do). Neither changes the exit code. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
+| `infra install | uninstall | status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. `status` also prints a `runtime` line: whether the adapter finds the bot's session now (herdr's pane and status), or, when it does not (herdr missing, or no herdr agent by that name or in the checkout), that the nudge cannot reach the session and the session should run in herdr; it is information, not a unit problem, and changes no exit code. Every service carries `Environment=PATH=` with the rendered `PATH`: `host.path_prepend`, then the bot user's login `PATH` ([The units' PATH](#the-units-path)). Before writing, `install` checks every command the units need against it and refuses (exit 1, nothing written) when one that resolves now would be lost; `--dry-run` prints the same check, the directories each installed `PATH` would gain and lose, and exits 1 when `install` would refuse. `status` marks a service whose `PATH` differs from the rendered one `path-differs`, with the directories it would gain and lose; it recommends `install` only when the check passes, and otherwise names the commands that would be lost and the fix instead. A `commands` field says whether every needed command resolves. `status` also prints an `escalate` field when `opsbot.d/escalate.d/` holds no script: the watchdog and the sleep timer then cannot tell anyone the loop stopped, with the fix (a channel skill's `install` adds one; `opsbot-slack` and `opsbot-whatsapp` do). Neither changes the exit code. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
 | `hook install | uninstall | status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks in a settings file, project scope by default, for a bot that wants them there (every session in the repo then gets them); without it `start` passes them. `status` lists all five hooks: each cold-start hook `installed` (or `differs`) in this file, `in <file>` when another settings file the session loads carries it, else `start`; each worktree hook `installed` or `start`; and, run inside a session, whether this session carries `start`'s marks | 0 |
 | `hooks list [--point P]` | every script that will run at each lifecycle point, in order, with its source | 0 |
 | `log tail [--n N]` | the last N cycle lines, one per row | 0 |
@@ -267,6 +267,9 @@ still reported. The core drops an item whose key is already seen, so a script ma
 over-report its window. A `monitor.d/` unit also gets `OPSBOT_CORE`, the absolute path of the core's
 shim, so it can run `$OPSBOT_CORE wake backstop`; its `OPSBOT_CONFIG` is the working-tree
 file, since a unit outlives any one commit.
+A script declares the commands it runs from `PATH` on a `requires:` line in a comment among its
+first 30 lines (`# requires: gh jq`, `// requires: slack-axi`); its shebang's interpreter is
+declared by the shebang itself. `infra install` checks both ([The units' PATH](#the-units-path)).
 
 | Directory | When | Contract |
 | --- | --- | --- |
@@ -885,6 +888,71 @@ land in `ledgers/<name>.jsonl` or `posts/<channel>.jsonl`, reads come from the s
 test writes its fixtures there first), a baseline is `state/<name>.json`, `seen` looks in
 `seen.jsonl`, and every call is a line of `calls.jsonl` (`{argv, stdin}`).
 `OPSBOT_FAKE_CORE_FAIL=1` fails every call; `OPSBOT_FAKE_WRITER=0` answers "not the writer".
+
+## The units' PATH
+
+The units run under systemd, which gives them no shell and no `PATH` of its own, so
+`infra install` writes one into every service. What it writes, and what it checks before
+writing, are the rules below.
+
+**The rule.** The rendered `PATH` is `host.path_prepend` (each `~/` expanded to the bot user's
+home), then the bot user's login `PATH`: `bash -l` run with an empty environment but `HOME`,
+`USER`, `LOGNAME` and `SHELL` (the user's, from the password database), plus what `~/.bashrc`
+exports above its interactive guard; duplicates dropped, first kept. When the login `PATH`
+cannot be read, `install` uses its own `PATH` in its place and says so in a step.
+
+**Why this source.** The units must not depend on who runs `install`: a unit that carried the
+invoking shell's `PATH` started its listeners under an older system Node when it was run from
+a shell that lacked the session's paths, and they all failed. The installed units cannot be the
+source either: they are a past render, there are none on a fresh host, and copying them would
+keep a wrong entry for ever. The interactive part of `~/.bashrc` (below its guard) is not read:
+the guard is the file's own statement that what follows is for a terminal (prompts, aliases,
+completions, sometimes an `exec` into another shell), it can hang or print without one, and no
+unit, cron job or `ssh host cmd` ever runs it. So the login files are the one source, and they
+are the host's: the host bootstrap writes its `PATH` block at the top of `~/.bashrc`, above the
+guard, so a bootstrapped host passes as it is. A host set up by hand, where a version manager's
+installer appended its line at the end of `~/.bashrc` (below the guard, where asdf, nvm and pyenv
+put it by default), does not; for it the fix is to move that line above the guard, which also
+fixes cron and `ssh`, or, where the shell files cannot change, to name the directories in
+`host.path_prepend`. A rule this simple is only safe with the check below.
+
+**What the units need.** The commands the units run from `PATH`, each with who needs it:
+
+- the program each service runs (`ExecStart`): a bare name is a need; an absolute file is
+  read for the two lines below;
+- every executable in `monitor.d/`, `escalate.d/`, `due.d/` and `heartbeat.d/` (the units run
+  them: the monitors directly, the watchdog the escalation scripts, the sleep timer the
+  checks and the due scripts): its shebang's interpreter (`#!/usr/bin/env node` needs `node`;
+  `env -S` and other options are skipped; an absolute interpreter must exist), and the names
+  on its `requires:` lines;
+- the core's own: `git`, and the runtime adapter's command (`herdr`). The core's shim
+  declares `node`, which it execs.
+
+The kit's own scripts declare what they call (`gh`, `slack-axi`, `whatsapp-axi`, `gws-axi`,
+`agent-recall-axi`, `node`); a bot's own script declares its own.
+
+**The check.** Each need is resolved on the rendered `PATH` and on each reference `PATH`: every
+distinct `PATH` of the services installed now, and the `PATH` of the process running
+`install`. A need is:
+
+| State | When | `install` |
+| --- | --- | --- |
+| `ok` | it resolves on the rendered `PATH`, and from a directory every reference that resolves it also has | writes |
+| `changed` | it resolves on the rendered `PATH` to another file, because a directory the render puts earlier shadows it; the directory it came from is still there | writes, and names the change |
+| `lost` | a reference resolves it from a directory the rendered `PATH` does not have, and the rendered `PATH` does not reach the same file another way (`/bin` and `/usr/bin` on a merged `/usr` are one): it would not be found, or would fall through to another file (a system Node in place of the version manager's) | refuses, naming the command, where it resolves now, and the fix |
+| `missing` | it resolves on no `PATH` compared | writes, and names it in a failed step: no render can make it worse, and the fix is to install the tool |
+
+So `install` never writes units that lose a command the units in place, or the shell running
+it, can find. Its refusal names each lost command, the directory it comes from (home as `~`),
+and the two fixes: move the line that puts that directory on `PATH` above the interactive
+guard in `~/.bashrc`, or add the directory to `host.path_prepend`.
+
+**What `status` says.** A service whose `PATH` differs from the rendered one is
+`path-differs`, and its row names the directories `install` would add (`+`) and drop (`-`).
+When the check passes, `status` counts it with the stale units and recommends `install`. When a
+need would be lost, `status` does not recommend `install`: it says how many units differ, that
+`install` would refuse, which commands would be lost and from where, and the fix. The `commands`
+field lists every need that is not `ok` (or says all resolve). Neither changes the exit code.
 
 ## Rules the commands enforce
 

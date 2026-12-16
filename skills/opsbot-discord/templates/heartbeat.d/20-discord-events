@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: node
 # heartbeat.d: the Discord events the listener recorded, as check items, installed by the
 # opsbot-discord skill. One NDJSON item per line recorded since $OPSBOT_SINCE less
 # streams.discord.lookback_minutes, in the Slack reader's shape: {key, at, conv, kind, from, text,

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gh
 // heartbeat.d: failed GitHub Actions runs as check items, installed by the opsbot-github skill.
 // Reads only, through `gh api`. Repos are streams.github.actions_repos, a list of its own, so
 // watching a repo's runs does not read its issues and PRs.
