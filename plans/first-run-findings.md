@@ -1,6 +1,7 @@
 ---
 status: done
 done: 2026-12-16
+pr: 225
 depends: [readme-getting-started, first-run-init]
 specs: []
 ---
