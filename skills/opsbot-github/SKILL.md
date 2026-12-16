@@ -57,8 +57,9 @@ Spec: `specs/skills/opsbot-github.md` in the kit repository.
    a failure unless it repeats with no progress.
 7. **Merge only through `opsbot-github merge`**, never `gh pr merge` or the API. Pass the head
    SHA your reviewer passed (`--head <sha>`); if the head moved, review again. A refusal is the
-   answer: say it, and hand the PR to a person when it names a guarded place, the kit's code, the
-   merge scope or a release. Never work around it.
+   answer and is final for you: split the pull request, fix the cause, or say it and hand the PR
+   to a person when it names a guarded place, the kit's code, the merge scope or a release. Never
+   merge another way.
 
 ## Items
 

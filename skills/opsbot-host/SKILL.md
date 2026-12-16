@@ -31,7 +31,7 @@ The CLI never needs root. These steps come first, run once by someone with sudo:
 sudo useradd --create-home --shell /bin/bash <bot>
 sudo loginctl enable-linger <bot>          # user services and timers run while logged out
 echo '<operator> ALL=(<bot>) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/<bot>-operator
-sudo usermod -aG docker <bot>              # where Docker is installed, so the bot can run containers
+sudo usermod -aG docker <bot>              # only where Docker is installed and host.docker is not false
 sudo install -d -o <bot> -g <bot> -m 700 /mnt/data/<bot>   # only for a worktree root on a data disk
 ```
 

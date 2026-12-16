@@ -323,8 +323,6 @@ wakes it when there is something to do, and tells the operator once about a wake
 match `opsbot.json`, and with `sleep` set, the sleep state. The session must run as a named agent in the runtime (herdr) for the
 nudge to reach it.
 
-## Commands
-
 ## What the kit puts in every cold start
 
 `references/pack/*.md` ship with this skill and are read into the reground pack right
@@ -386,6 +384,26 @@ scripts/opsbot-core worktrees [--prune]                               # the pool
   Neither stops a process: stop those yourself (`kill <pid>`), and put anything that must keep
   running in a `monitor.d/` unit. When anything is due, `cycle end` says so in one `worktrees`
   line (it looks once a day) and the cold-start pack carries the same line.
+
+**Moving an existing bot to the pool**, in order:
+
+1. Choose the root. On a host whose `/` is short of space and which has a data disk, a root
+   person makes the bot's directory there (`sudo install -d -o <bot> -g <bot> -m 700
+   /mnt/data/<bot>`), and the operator sets `"host": {"worktrees": {"root":
+   "/mnt/data/<bot>"}}` in `opsbot.json` and commits it. Otherwise leave it unset (`~`).
+2. As the bot's user, from the checkout: update the kit skills, then `opsbot-host worktrees
+   install` and `opsbot-host status` until the worktree rows are `ok` (and the docker rows,
+   unless `host.docker` is `false`; the docker group is a root step and needs a new login).
+3. Restart the session with `start --continue`, so it carries the hooks and `TREEHOUSE_ROOT`.
+   `cycle begin` says so once if it did not.
+4. `scripts/opsbot-core worktrees`: the old worktrees under `.claude/worktrees/` and elsewhere
+   are now strays. `--prune` removes the safe ones. The rest (open pull requests, uncommitted or
+   unpushed work, a live lock) are listed with the reason; finish or hand over that work, then
+   remove each with `git worktree remove`, or a person does. A temporary clone is listed, never
+   removed. New work goes into the pool from here on.
+5. Take out of the bot's own rule card, `CLAUDE.md` and any routine every line that names
+   another place for worktrees (`.claude/worktrees/`, `.scratch/`, a temp clone) or tells it
+   to run `git worktree add`; the pack's section is the rule.
 
 ## The console, and the record
 
@@ -529,6 +547,8 @@ section carries their short form. When a request changes how the bot works:
    (`specs/skills/<name>.md`, from `templates/specs/skill.md`). The spec never gets steps.
 4. A routine for the workflow names the skill and holds no steps.
 5. Where the rules do not decide a case, the skill says "not defined".
+
+## Commands
 
 <!-- BEGIN GENERATED: command-reference -->
 

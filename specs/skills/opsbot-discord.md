@@ -1,5 +1,9 @@
 # Skill: opsbot-discord
 
+> The skill is [`SKILL.md`](../../skills/opsbot-discord/SKILL.md), with its
+> [README](../../skills/opsbot-discord/README.md) for a person: they say how the work is done.
+> This spec holds what stays constant and the contract the code is built to.
+
 The bot in Discord, as its own bot user: a listener on the Discord Gateway that hears events the
 moment they land, a heartbeat reader that turns them into check items, an escalation sink, one
 command that installs and checks them, and the one command a bot posts with. It is the fifth
@@ -14,7 +18,8 @@ with Discord's names.
 ```
 skills/opsbot-discord/
   SKILL.md                                 when to use it, setup in order, the pieces, the rules
-  README.md                                for a person: the application, the token, the intents
+  README.md                                for a person: what the bot sees, the options; the
+                                           setup with every click is docs/surfaces/discord.md
   scripts/opsbot-discord                   bash shim: runs the bundle beside it
   scripts/opsbot-discord.mjs               the bundle (built from src/opsbot-discord/), Node 22,
                                            no dependencies at run time
@@ -148,12 +153,13 @@ through an app with a person's token, so Slack's "operator through an app" has n
 Each recorded event is one line in `events_file`:
 `{key, at, event, kind, conv, guild?, thread?, parent?, from, from_name?, text, id, reply_to?,
 reaction?, files?, from_peer?, from_bot?, from_operator?, from_trusted?, trusted_by?, heard_as,
-tagged_late?, recorded_at}`. `event` is `message` or `reaction`; `kind` `dm` or `group`; `conv`
+tagged_late?, empty_content?, recorded_at}`. `event` is `message` or `reaction`; `kind` `dm` or `group`; `conv`
 the channel the message is in (the thread's id for a thread message); `thread` that same id and
 `parent` its channel when the message is in a thread; `id` the message id; `reply_to` the
 message it replied to. Keys: `discord:<conv>:<id>:msg` and
 `discord:<conv>:<id>:<emoji>:<user>`. `files` is
-`[{id, name, mimetype?, size, url}]` from the message's attachments.
+`[{id, name, mimetype?, size, url}]` from the message's attachments. `empty_content: true` marks a
+message that arrived with no text, files, embeds or stickers (the Message Content intent off).
 
 On a message it reacts `receipt_emoji` (`peer_receipt_emoji` on a peer's or another bot's),
 gives the session's own monitor `wake_grace_seconds` through `$OPSBOT_CORE wake backstop` (the
@@ -216,7 +222,8 @@ Prints one item per line recorded at or after `OPSBOT_SINCE` less `lookback_minu
 
 `{key, at, conv, kind, from, text, id, thread?, parent?, guild?, reply, event, reaction?,
 files?, permalink, from_discord?, from_peer?, peer_note?, from_bot?, bot_note?, from_operator?,
-listen_note?, from_trusted?, trusted_by?, gate_word_void?, watch_note?, joined_late?}`
+listen_note?, from_trusted?, trusted_by?, gate_word_void?, watch_note?, joined_late?,
+content_note?}`
 
 - `reply` is `<conv> --reply <id>`, the arguments `opsbot-discord post` takes before the text.
   The loop answers there and nowhere else.
@@ -228,6 +235,9 @@ listen_note?, from_trusted?, trusted_by?, gate_word_void?, watch_note?, joined_l
   `gate_word: present, does not count: <why>`.
 - `joined_late` on a late tag says the earlier messages were never items and how to read them
   (`opsbot-discord read <thread>`).
+- `content_note`, on an event marked `empty_content`, says Discord delivered the message with no
+  content because the Message Content intent is off, to read it with `opsbot-discord read`, and to
+  ask the operator to switch the intent on.
 
 Exit 0 with no lines is nothing new. Exit 1, after every item is printed, when the events file
 does not exist (the listener creates it on start) or `watch` is set and the watch file does not
