@@ -61,6 +61,7 @@ $core hook status                                      # the session's hooks
 | `slack-axi: signed in, but not in bot mode` | slack-axi holds a user token | `slack-axi auth login --token xoxb-...` with the Bot User OAuth Token |
 | `identity differs: posts as <someone>, not bot_user` | slack-axi on this Linux user holds a person's login | Sign the bot's own token in, or set `streams.slack.config_dir` to a store of the bot's own and sign in there: `SLACK_AXI_CONFIG_DIR=<dir> slack-axi auth login --token xoxb-...` |
 | `opsbot-slack post` exits 5 | The same check, at post time | As above. Never post another way |
+| A post with a file fails with `missing_scope` | The app was created before `files:write` was in the manifest | Add `files:write` under **OAuth & Permissions**, bot token scopes (or update the app from the current manifest), reinstall the app, and log `slack-axi` in again with the new bot token |
 | No 👀 on an @mention | The `app_mentions:read` scope or the `app_mention` event is missing, or the bot is not in the channel | Check the listener's journal for `app_mention` lines; update the manifest, reinstall the app; `/invite @<bot>` |
 | A message in a channel thread is not heard | Nobody tagged the bot in that thread | @mention the bot in the thread once; it then hears the whole thread for 90 days. For a whole channel, add it to `watch` |
 | `opsbot-slack post` exits 6 (`peer_guard`) | Six bot-to-bot turns with no person, or 20 posts to bots in an hour | A person posts in the thread; tune `peer_turns`, `peer_posts_per_hour` |

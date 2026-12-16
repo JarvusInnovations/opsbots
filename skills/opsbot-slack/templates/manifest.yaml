@@ -11,7 +11,6 @@
 # update the app, reinstall, and log slack-axi in again with the new bot token:
 #   users:read.email   the bot must match Slack members to another system by email address
 #                      (a sender_lookup script that checks a directory, for example)
-#   files:write        the bot uploads files (slack-axi draft --file / --snippet)
 #   channels:join      the bot joins a public channel itself; without it a person adds it
 #   chat:write.public  the bot posts in a public channel it has not been added to
 #
@@ -57,6 +56,7 @@ oauth_config:
       - reactions:write      # the receipt and read reactions the listener adds
       - users:read           # names for the people it reads; no email addresses
       - files:read           # attachments in the conversations it reads; streams.slack.files saves them
+      - files:write          # attach a file or a snippet to what it posts (slack-axi draft --file / --snippet)
 settings:
   event_subscriptions:
     bot_events:
