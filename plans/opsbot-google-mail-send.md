@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-16
+pr: 218
 depends: [opsbot-google-gmail-readers]
 specs:
   - specs/skills/opsbot-google.md
@@ -73,25 +75,33 @@ Out:
 
 ## Validation
 
-- [ ] Address rules: display names, brackets, quotes, spaces, control characters, line breaks,
+- [x] Address rules: display names, brackets, quotes, spaces, control characters, line breaks,
       lookalike and non-ASCII domains, trailing dots, subdomains of an allowed domain, `+tag`
       allowed only when exactly listed, the mailbox and its aliases, To and Cc together, the cap.
-- [ ] Settings: unknown keys, bad `allow` entries, a name for an address not allowed, a gated kind
+- [x] Settings: unknown keys, bad `allow` entries, a name for an address not allowed, a gated kind
       without `gate_word`, no `mail-sends` ledger declared; `settings validate` reports them.
-- [ ] Keep labels (and a label under one), keep addresses, a sign-in code subject; a draft; a
+- [x] Keep labels (and a label under one), keep addresses, a sign-in code subject; a draft; a
       message not in the mailbox; a copy-in on a message id.
-- [ ] The bot's text: caps, controls, bidi, a fake forwarded separator, a fake attribution line,
+- [x] The bot's text: caps, controls, bidi, a fake forwarded separator, a fake attribution line,
       the note file confined to `.scratch/`, a flag in a value's place.
-- [ ] MIME: a forward of a plain message, of HTML with an inline image and an attachment (shape
+- [x] MIME: a forward of a plain message, of HTML with an inline image and an attachment (shape
       and nesting, the image inline with its Content-ID, the attachment re-attached), with a note
       in both parts; `--no-attach`; a copy-in's quote and recipients; a note's single plain part.
-- [ ] Dry run is the default and sends nothing; `--check` with `--apply` is usage.
-- [ ] The gate word: a gated kind refused without it and with a wrong one; a repeat send gated.
-- [ ] The screen: called with the text and the class; a block or a failure refuses; unset is
+- [x] Dry run is the default and sends nothing; `--check` with `--apply` is usage.
+- [x] The gate word: a gated kind refused without it and with a wrong one; a repeat send gated.
+- [x] The screen: called with the text and the class; a block or a failure refuses; unset is
       `skipped`.
-- [ ] The token: not 0600, another account's, without `gmail.send`: refused, nothing sent.
-- [ ] The ledger: the record's shape holds no text; a failed record after a send is exit 3.
-- [ ] `mail-login` writes nothing for another account and a 0600 file for the right one.
-- [ ] The merge command and the sync refuse a change to `streams.gmail.send`.
-- [ ] `bun run check`, `bun run type-check`, full `bun test`.
-- [ ] The rebuilt bundles are their own commit, from `bun install --frozen-lockfile`.
+- [x] The token: not 0600, another account's, without `gmail.send`: refused, nothing sent.
+- [x] The ledger: the record's shape holds no text; a failed record after a send is exit 3.
+- [x] `mail-login` writes nothing for another account and a 0600 file for the right one.
+- [x] The merge command and the sync refuse a change to `streams.gmail.send`.
+- [x] `bun run check`, `bun run type-check`, full `bun test`.
+- [x] The rebuilt bundles are their own commit, from `bun install --frozen-lockfile`.
+
+## Left unverified
+
+- Tested only against stand-ins (a stand-in `gws-axi`, a stand-in Google, the core's test
+  double): no mail sent, `mail-login` not run against Google.
+- The shape of `gws-axi gmail read --raw --out`'s output and its search table's `labels` column
+  come from the source bots, not re-checked against a live `gws-axi`.
+- `--gate-word` cannot prove who typed the word; the rule card and the check's flag judge that.
