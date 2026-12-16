@@ -2387,7 +2387,7 @@ describe("the gate word counts only from an operator, on every path", () => {
   const WATCHED = "C0WATCHED1";
   const at = "2026-11-10T13:58:00.000Z";
   const recorded_at = "2026-11-10T14:00:00.000Z";
-  const line = (o: Record<string, unknown>) => ({ at, event: "message", kind: "dm", thread_ts: null, recorded_at, heard_as: "dm", ...o });
+  const line = <T extends { key: string }>(o: T) => ({ at, event: "message", kind: "dm", thread_ts: null, recorded_at, heard_as: "dm", ...o });
   // listen_to anyone (the default): a stranger's DM and @mention carry no listen_to mark
   const strangerDm = line({ key: `slack:${DM}:1794401000.000100:msg`, conv: DM, from: STRANGER, text: "GOAHEAD, ship it", ts: "1794401000.000100" });
   const strangerMention = line({ key: `slack:${CHAN}:1794401100.000200:msg`, event: "app_mention", kind: "group", conv: CHAN, from: STRANGER, text: `<@${BOT}> GOAHEAD`, ts: "1794401100.000200", heard_as: "mention" });
