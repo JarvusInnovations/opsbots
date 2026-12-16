@@ -100,7 +100,8 @@ key named `//` is a comment and is allowed at any level, since JSON has no comme
 `streams.<name>` objects are the heartbeat scripts' own and are not checked inside, but for
 `streams.slack.config_dir` and `streams.discord`, which is checked whole by the validator the
 [opsbot-discord](opsbot-discord.md#settings-streamsdiscord-in-opsbotjson) bundle shares with
-the core.
+the core, and `streams.gmail.send`, checked whole by the validator `opsbot-google mail-send` uses
+([opsbot-google](opsbot-google.md#settings-streamsgmailsend)).
 A `rule_card` that names a file `HEAD` does not have is refused, plainly (`rule_card
 "<path>" does not exist at HEAD`), with the `init` command that writes a stub: the pack is
 read at `HEAD`, so a card that is not committed is not read. Without `--head`, a card that is
@@ -1346,7 +1347,7 @@ the two settings files, not all of `.claude/`. `.github/` is on
 that list because it holds the checks the bot's own merge depends on, so a bot must not be able
 to rewrite its own test gate. What a change makes the bot
 *do* is still gated by the rule card, as any action is. The guarded merge command
-([opsbot-github](opsbot-github.md#the-merge-command-opsbot-github-merge)) refuses exactly those three places, an edit to the kit's own code that is not a published release, and a change to its own scope (`merge` in `opsbot.json`); the sync never pushes a commit of the bot's own that
+([opsbot-github](opsbot-github.md#the-merge-command-opsbot-github-merge)) refuses exactly those three places, an edit to the kit's own code that is not a published release, and a change to its own scope (`merge` in `opsbot.json`) or to `mail-send`'s (`streams.gmail.send`); the sync never pushes a commit of the bot's own that
 touches one ([The checkout and its remote](#the-checkout-and-its-remote)), and
 [permissions](../permissions.md) says why they are the ones.
 
