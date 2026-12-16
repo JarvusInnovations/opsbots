@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-152-ge8cfc00" : "dev";
+    VERSION = true ? "v0.24.0-160-gd648a2f" : "dev";
   }
 });
 
@@ -2051,7 +2051,7 @@ var init_reference = __esm({
           },
           {
             usage: "infra install|uninstall|status [--dry-run]",
-            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with `host.path_prepend` then the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it. Before writing it checks every command the units need (shebang interpreters, `requires:` lines, `git`, `herdr`, the shim's `node`) and refuses (exit 1, nothing written) when one the installed units or this shell can find would be lost, naming the directory and the fix; `--dry-run` prints the same check. `status` names stale units, a service whose `PATH` differs (`path-differs`, with the directories install would add and drop), a `commands` field, and recommends `install` only when it would not refuse; also the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it."
+            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with `host.path_prepend` then the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it. Before writing it checks every command the units need (shebang interpreters, `requires:` lines, `git`, `herdr`, the shim's `node`) and refuses (exit 1, nothing written) when one the installed units or this shell can find would be lost, naming the directory and the fix (for a command found through a version manager such as asdf, its `shims` directory, never a versioned install, which a process asdf ran carries on its `PATH` and which counts as found through the shim); `--dry-run` prints the same check. `status` names stale units, a service whose `PATH` differs (`path-differs`, with the directories install would add and drop), a `commands` field, and recommends `install` only when it would not refuse; also the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it; and a `warnings` field for each versioned install directory in `host.path_prepend` (it goes stale on the tool's next upgrade), naming the shims directory to use instead."
           }
         ]
       },
@@ -2068,7 +2068,7 @@ var init_reference = __esm({
           },
           { usage: "ask-check [--hook] [--transcript PATH]", summary: "With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0." },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice; and no `agent-recall-axi` on this `PATH`, which `start` refuses without. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
+          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice; and no `agent-recall-axi` on this `PATH`, which `start` refuses without. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal). An entry of `host.path_prepend` that is a version manager's versioned install directory gets a `warnings` line naming the shims directory to use instead (not a refusal)." }
         ]
       }
     ];
@@ -4121,6 +4121,9 @@ function pathPrependProblems(host) {
   const v = host.path_prepend;
   if (!Array.isArray(v)) return ["host.path_prepend must be a list of directories (strings)"];
   return v.filter((d) => typeof d !== "string" || !PATH_ENTRY_RE.test(d)).map((d) => `host.path_prepend: ${JSON.stringify(d)} must be an absolute directory or one under ~/, with no ':', whitespace, '%', '$', quote or backslash`);
+}
+function pathPrependEntries(host) {
+  return pathPrepend(host);
 }
 function pathPrepend(host) {
   if (!isObj4(host) || !Array.isArray(host.path_prepend)) return [];
@@ -13641,6 +13644,44 @@ function real2(p) {
     return p;
   }
 }
+function shimFor(file) {
+  const m = file.match(/^(.+)\/installs\/[^/]+\/[^/]+\/(?:.*\/)?([^/]+)$/) ?? file.match(/^(.+)\/plugins\/[^/]+\/shims\/([^/]+)$/);
+  if (!m) return null;
+  const shims = join26(m[1], "shims");
+  try {
+    if (!statSync7(shims).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  const shim = join26(shims, m[2]);
+  return { shims, shim, present: executable(shim) };
+}
+function managerRoot(d) {
+  const base2 = d.split("/").pop() ?? "";
+  if (base2 === ".asdf" || base2 === "asdf" || base2 === "mise") return true;
+  return [process.env.ASDF_DATA_DIR, process.env.MISE_DATA_DIR].some((x) => x && x.replace(/\/+$/, "") === d);
+}
+function versionedEntry(entry, home) {
+  const m = entry.match(/^(.+)\/installs\/[^/]+\/[^/]+(?:\/.*)?$/);
+  if (!m) return null;
+  const d = m[1];
+  const abs = d.startsWith("~/") ? join26(home, d.slice(2)) : d === "~" ? home : d;
+  let onDisk = false;
+  try {
+    onDisk = statSync7(join26(abs, "shims")).isDirectory();
+  } catch {
+    onDisk = false;
+  }
+  return onDisk || managerRoot(d) || managerRoot(abs) ? `${d}/shims` : null;
+}
+function prependWarnings(entries, home) {
+  const out = [];
+  for (const e of entries) {
+    const shims = versionedEntry(e, home);
+    if (shims) out.push(`host.path_prepend has ${e}, a version manager's versioned install directory: it goes stale when that tool is upgraded, and the units then lose what it held. Put ${shims} there in its place (the shims run whichever version is set)`);
+  }
+  return out;
+}
 function judgeNeeds(needs, rendered, refs) {
   const dirs = new Set(pathDirs(rendered));
   return needs.map((n) => {
@@ -13653,9 +13694,12 @@ function judgeNeeds(needs, rendered, refs) {
       const was = resolveOn(n.command, ref2.path);
       if (!was) continue;
       found2 = true;
-      const same = r !== null && real2(r) === real2(was);
-      if (!dirs.has(dirname13(was)) && !same) return { ...base2, state: "lost", now: was, ref: ref2.label };
-      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label };
+      const via = shimFor(was);
+      const same = r !== null && (real2(r) === real2(was) || via !== null && via.present && real2(r) === real2(via.shim));
+      const from = via ? via.shims : dirname13(was);
+      const extra = via ? { shims: via.shims, ...via.present ? {} : { reshim: true } } : {};
+      if (!same && (!dirs.has(from) || via !== null && !via.present)) return { ...base2, state: "lost", now: was, ref: ref2.label, ...extra };
+      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label, ...extra };
     }
     if (changed) return changed;
     return { ...base2, state: r ? "ok" : found2 ? "lost" : "missing" };
@@ -13677,6 +13721,10 @@ function verdictLine(v, home) {
   const t = (p) => p ? tilde(p, home) : "";
   switch (v.state) {
     case "lost":
+      if (v.shims && v.reshim) return `${v.command} (${by}): ${v.ref} has ${t(v.now)}, a version manager's versioned install, but ${t(join26(v.shims, v.command))} does not exist; run \`asdf reshim\``;
+      if (v.shims) {
+        return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)} through a version manager; the rendered PATH lacks ${t(v.shims)} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)} through a version manager; the rendered PATH lacks ${t(v.shims)}`;
+      }
       return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname13(v.now))} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
     case "changed":
       return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
@@ -13687,9 +13735,11 @@ function verdictLine(v, home) {
   }
 }
 function lossFixes(lost, home) {
-  const dirs = [...new Set(lost.map((v) => dirname13(v.now)))].map((d) => tilde(d, home));
+  const dirs = [...new Set(lost.map((v) => v.shims ?? dirname13(v.now)))].map((d) => tilde(d, home));
   const list = dirs.join(", ");
+  const reshim = [...new Set(lost.filter((v) => v.reshim).map((v) => v.command))];
   return [
+    ...reshim.length ? [`Run \`asdf reshim\` as the bot user, so the shims for ${reshim.join(", ")} exist (a tool installed with npm -g needs one)`] : [],
     `Move the line in ~/.bashrc that puts ${dirs.join(" and ")} on PATH above its interactive guard (\`grep -n PATH ~/.bashrc\`), so every non-interactive shell gets it`,
     `Or, where the shell files cannot change, add ${list} to host.path_prepend in opsbot.json (a list of directories) and commit it`,
     "Then run `infra status` again: it recommends `infra install` once nothing would be lost"
@@ -14063,6 +14113,8 @@ function infraCommand(args) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
     }
+    const stale2 = prependWarnings(settings.unitPath.prepend, home);
+    if (stale2.length) out.warnings = stale2;
     if (blocked) out.help = lossFixes(check.lost, home);
     else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
     return out;
@@ -17616,6 +17668,7 @@ var init_migrate = __esm({
 // src/opsbot-core/commands/simple.ts
 import { existsSync as existsSync29, readFileSync as readFileSync27 } from "node:fs";
 import { join as join32 } from "node:path";
+import { userInfo as userInfo3 } from "node:os";
 function nextDelayCommand(args) {
   parseArgs(args, {}, "next-delay");
   const root = requireRoot();
@@ -17833,9 +17886,10 @@ function settingsCommand(args) {
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
   }
+  const warnings = raw ? prependWarnings(pathPrependEntries(raw.host), userInfo3().homedir) : [];
   if (problems.length) {
     setExit(1);
-    return { settings: `invalid \xB7 ${where} \xB7 ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems };
+    return { settings: `invalid \xB7 ${where} \xB7 ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems, ...warnings.length ? { warnings } : {} };
   }
   if (raw) {
     const st = withDefaults(raw, root);
@@ -17844,7 +17898,7 @@ function settingsCommand(args) {
       if (st.loop.prompt.trim() !== built) notes.push(`loop.prompt differs from the standard prompt the kit would build: ${JSON.stringify(built)}. Remove loop.prompt to use it (set display_name or loop.prompt_suffix for the parts that vary), or keep yours`);
     }
   }
-  return { settings: `valid \xB7 ${where}`, ...notes.length ? { notes } : {} };
+  return { settings: `valid \xB7 ${where}`, ...notes.length ? { notes } : {}, ...warnings.length ? { warnings } : {} };
 }
 function isLogObj(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
