@@ -5,7 +5,7 @@
 | [skills/opsbot-core/](skills/opsbot-core/) | The loop: cycle, check, log branch, cold start, liveness, routines, memory, records, worktrees ([README](skills/opsbot-core/README.md), [SKILL.md](skills/opsbot-core/SKILL.md)) |
 | [skills/opsbot-host/](skills/opsbot-host/) | The bot's Linux user: bootstrap, status, desktop, browser, worktree pool ([README](skills/opsbot-host/README.md), [SKILL.md](skills/opsbot-host/SKILL.md)) |
 | [skills/opsbot-slack/](skills/opsbot-slack/) | Slack ([README](skills/opsbot-slack/README.md), [SKILL.md](skills/opsbot-slack/SKILL.md)) |
-| [skills/opsbot-google/](skills/opsbot-google/) | Gmail, Meet and Chat push, and the Gmail readers ([README](skills/opsbot-google/README.md), [SKILL.md](skills/opsbot-google/SKILL.md)) |
+| [skills/opsbot-google/](skills/opsbot-google/) | Gmail, Meet and Chat push, the Gmail readers, and the guarded mail send ([README](skills/opsbot-google/README.md), [SKILL.md](skills/opsbot-google/SKILL.md)) |
 | [skills/opsbot-github/](skills/opsbot-github/) | GitHub activity, the watch list, the merge command ([README](skills/opsbot-github/README.md), [SKILL.md](skills/opsbot-github/SKILL.md)) |
 | [skills/opsbot-whatsapp/](skills/opsbot-whatsapp/) | WhatsApp ([README](skills/opsbot-whatsapp/README.md), [SKILL.md](skills/opsbot-whatsapp/SKILL.md)) |
 | [skills/opsbot-discord/](skills/opsbot-discord/) | Discord ([README](skills/opsbot-discord/README.md), [SKILL.md](skills/opsbot-discord/SKILL.md)) |

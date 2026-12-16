@@ -101,7 +101,7 @@ each one is, when to add it, the steps and how to check it.
 | `opsbot-host` | Its Linux user set up: tools, a desktop and a signed-in browser, status checks |
 | `opsbot-slack` | Slack as itself: a listener, a reader, a guarded post command, a DM when the loop stops ([guide](docs/surfaces/slack.md)) |
 | `opsbot-whatsapp` | Its own WhatsApp number ([guide](docs/surfaces/whatsapp.md)) |
-| `opsbot-google` | Gmail, Meet and Chat pushes, and the Gmail readers ([guide](docs/surfaces/google-chat.md)) |
+| `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
 | `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md); built against a stand-in, not yet run live) |
 | `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
 | `mothership` | Fleet sheets, when you run several bots |

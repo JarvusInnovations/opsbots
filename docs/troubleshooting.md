@@ -80,6 +80,12 @@ $core hook status                                      # the session's hooks
 | `10-gmail-inbox` fails | gws-axi is not signed in, or hit a quota | `gws-axi auth` for that account |
 | A `resync` line | Google dropped the cursor | The inbox reader reads back further once; nothing else to do |
 | A `write` problem | The disk is full | Free disk space ([operations.md](operations.md#when-the-disk-fills)) |
+| `mail-send` says `no streams.gmail.send` | Sending is not set up | Add the block it prints, with `mail-sends` in `log.ledgers`, by a pull request you merge |
+| `mail-send` says `not in streams.gmail.send.allow` | The address is not allowed, or has a name, brackets or a `+tag` | Send to an allowed address, or add it to `allow` yourself; the bot cannot |
+| `mail-send` says `no send token` or `not <mailbox>'s` | The send-only grant is missing, or was minted for another account | `opsbot-google mail-login --client <client.json>`, signed in as the mailbox |
+| `mail-send` says `waits for the operator's gate word` | The kind is not marked unasked, or the same mail already went to that person | Type the gate word for that send if you want it sent |
+| `mail-send` exits 3, `SENT, NOT LOGGED` | The mail went out; its record did not | Do not resend. Append the printed record with `opsbot-core log append mail-sends` |
+| `mail-send` says Gmail `may or may not have taken it` | The connection failed during the send | Look in the mailbox's Sent mail before trying again |
 
 ## GitHub
 
