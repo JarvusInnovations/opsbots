@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-160-gd648a2f" : "dev";
+    VERSION = true ? "v0.24.0-162-g8fe4522" : "dev";
   }
 });
 
@@ -2051,7 +2051,7 @@ var init_reference = __esm({
           },
           {
             usage: "infra install|uninstall|status [--dry-run]",
-            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with `host.path_prepend` then the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it. Before writing it checks every command the units need (shebang interpreters, `requires:` lines, `git`, `herdr`, the shim's `node`) and refuses (exit 1, nothing written) when one the installed units or this shell can find would be lost, naming the directory and the fix (for a command found through a version manager such as asdf, its `shims` directory, never a versioned install, which a process asdf ran carries on its `PATH` and which counts as found through the shim); `--dry-run` prints the same check. `status` names stale units, a service whose `PATH` differs (`path-differs`, with the directories install would add and drop), a `commands` field, and recommends `install` only when it would not refuse; also the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it; and a `warnings` field for each versioned install directory in `host.path_prepend` (it goes stale on the tool's next upgrade), naming the shims directory to use instead."
+            summary: "Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with `host.path_prepend` then the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it. Before writing it checks every command the units need (shebang interpreters, `requires:` lines, `git`, `herdr`, the shim's `node`) and refuses (exit 1, nothing written) only when one the installed units or this shell can find would not resolve at all, naming the directory and the fix (for a version manager such as asdf, its `shims` directory, never a versioned install); one that resolves to another file is a `changed` note (`now \u2026, was \u2026`), and a system copy in place of a managed install a loud `DOWNGRADE` warning, neither a refusal; `--dry-run` prints the same check. `status` names stale units, a service whose `PATH` differs (`path-differs`, with the directories install would add and drop), a `commands` field, and recommends `install` only when it would not refuse; also the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it; and a `warnings` field for each versioned install directory in `host.path_prepend` (it goes stale on the tool's next upgrade), naming the shims directory to use instead."
           }
         ]
       },
@@ -13682,8 +13682,12 @@ function prependWarnings(entries, home) {
   }
   return out;
 }
-function judgeNeeds(needs, rendered, refs) {
-  const dirs = new Set(pathDirs(rendered));
+function managed(file, home) {
+  if (shimFor(file) !== null) return true;
+  if (dirname13(file).split("/").pop() === "shims") return true;
+  return home !== "" && file.startsWith(`${home}/`);
+}
+function judgeNeeds(needs, rendered, refs, home = "") {
   return needs.map((n) => {
     const r = resolveOn(n.command, rendered);
     const base2 = { command: n.command, by: n.by, rendered: r };
@@ -13695,11 +13699,13 @@ function judgeNeeds(needs, rendered, refs) {
       if (!was) continue;
       found2 = true;
       const via = shimFor(was);
-      const same = r !== null && (real2(r) === real2(was) || via !== null && via.present && real2(r) === real2(via.shim));
-      const from = via ? via.shims : dirname13(was);
       const extra = via ? { shims: via.shims, ...via.present ? {} : { reshim: true } } : {};
-      if (!same && (!dirs.has(from) || via !== null && !via.present)) return { ...base2, state: "lost", now: was, ref: ref2.label, ...extra };
-      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label, ...extra };
+      if (r === null) return { ...base2, state: "lost", now: was, ref: ref2.label, ...extra };
+      if (real2(r) === real2(was)) continue;
+      if (!changed) {
+        changed = { ...base2, state: "changed", now: was, ref: ref2.label, ...extra };
+        if (managed(was, home) && !managed(r, home)) changed.downgrade = true;
+      }
     }
     if (changed) return changed;
     return { ...base2, state: r ? "ok" : found2 ? "lost" : "missing" };
@@ -13726,8 +13732,11 @@ function verdictLine(v, home) {
         return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)} through a version manager; the rendered PATH lacks ${t(v.shims)} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)} through a version manager; the rendered PATH lacks ${t(v.shims)}`;
       }
       return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname13(v.now))} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
-    case "changed":
-      return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
+    case "changed": {
+      const line = `${v.command} (${by}): now ${t(v.rendered)}, was ${t(v.now)} (${v.ref})`;
+      if (!v.downgrade) return line;
+      return `${line}. WARNING: a system copy in place of a managed install, so the units may run an older version; put ${t(v.shims ?? dirname13(v.now))} on the units' PATH (above the guard in ~/.bashrc, or in host.path_prepend)`;
+    }
     case "missing":
       return `${v.command} (${by}): not found on any PATH compared; install it`;
     default:
@@ -14039,8 +14048,11 @@ function pathReferences(dir, s) {
 }
 function pathCheck(root, s, units) {
   const rendered = unitPathValue(s);
-  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
+  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s), userInfo().homedir);
   return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
+}
+function downgradeWarnings(verdicts, home) {
+  return verdicts.filter((v) => v.downgrade).map((v) => `DOWNGRADE ${verdictLine(v, home)}`);
 }
 function commandsField(verdicts) {
   const home = userInfo().homedir;
@@ -14113,8 +14125,8 @@ function infraCommand(args) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
     }
-    const stale2 = prependWarnings(settings.unitPath.prepend, home);
-    if (stale2.length) out.warnings = stale2;
+    const warnings = [...downgradeWarnings(check.verdicts, home), ...prependWarnings(settings.unitPath.prepend, home)];
+    if (warnings.length) out.warnings = warnings;
     if (blocked) out.help = lossFixes(check.lost, home);
     else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
     return out;
@@ -14140,6 +14152,8 @@ function infraCommand(args) {
         commands: commandsField(check.verdicts),
         units: units.map((u) => ({ unit: u.file, content: u.content }))
       };
+      const warnings = [...downgradeWarnings(check.verdicts, home), ...prependWarnings(settings.unitPath.prepend, home)];
+      if (warnings.length) out.warnings = warnings;
       if (check.lost.length) {
         out.help = lossFixes(check.lost, home);
         setExit(1);
