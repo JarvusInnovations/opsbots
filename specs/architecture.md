@@ -304,9 +304,12 @@ accounts, clips, tasks) are its own.
   arrival and again only when the check has reported the item, so the second reaction means
   read.
 - **Unit environment.** The units run as the bot's user with the `PATH` of that user's
-  login environment, read when they are rendered, never the `PATH` of the shell that ran
-  `infra install`: run from a person's shell (`sudo -u <bot>` without `-i`, or a session that
-  set its own paths), the units would carry that person's directories.
+  login environment, read when they are rendered, after any directories `host.path_prepend`
+  names, never the `PATH` of the shell that ran `infra install`: run from a person's shell
+  (`sudo -u <bot>` without `-i`, or a session that set its own paths), the units would carry
+  that person's directories. `infra install` checks the commands the units need before it
+  writes and refuses a render that would lose one the installed units or its own shell can
+  find ([The units' PATH](skills/opsbot-core.md#the-units-path)).
 - **Watchdog** (system timer, every 10 minutes): if no cycle has logged within the limit,
   escalates once per outage with what it can see (rebase, lock held, agent missing),
   records the outage, and records its end when cycles resume.
