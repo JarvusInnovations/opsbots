@@ -36,3 +36,8 @@ export function kitCmd(tool: string): string {
 export function installedCmd(tool: string): string {
   return `.agents/skills/${tool}/scripts/${tool}`;
 }
+
+/** A file of a kit skill, found the same way: `skills/<skill>/<rel…>` beside the running file's skill. */
+export function kitFile(skill: string, ...rel: string[]): string {
+  return resolve(skillsDir(), skill, ...rel);
+}
