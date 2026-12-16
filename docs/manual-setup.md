@@ -73,7 +73,7 @@ dealings with the example.org support desk team.
 2. You draft. A person sends anything in example.org's name.
 3. Change nothing outside this repo until the operator writes GOAHEAD for that request.
 4. Never post a customer's email address, phone number or account number in a channel.
-5. When a check is degraded, tell the operator what could not be read.
+5. When a check says to tell (`tell: yes` on a failed input), tell the operator what could not be read.
 ```
 
 **6. Commit, validate, and look at the launch line** (the `git add` line is the one `init`

@@ -84,6 +84,21 @@ The watchdog tells you once, through `opsbot.d/escalate.d/`, when no cycle has l
 `liveness.watchdog_minutes` (60). The nudge tries first: every 10 minutes it types the loop
 prompt into an idle session that has been quiet for `nudge_minutes`.
 
+What the watchdog counts as alive, so it does not page you for a bot that is working:
+
+- **After a sleep.** Silence counts from the wake, not from the last cycle before the sleep, so
+  the bot gets the full 60 minutes after it wakes. Time asleep is never recorded as an outage.
+- **A cycle in progress.** A cycle that holds the checkout is alive (`alive · a cycle holds the
+  checkout since …`). A hold whose process is gone, or older than `lock_max_minutes`, is not.
+- **A long turn.** A session that is mid-turn (on your own long request, say) is alive up to
+  `liveness.working_minutes` (180). Past that the watchdog says `working · working for N
+  minutes without a cycle` and sends you one note, marked `OPSBOT_ESCALATE_LEVEL=note` for
+  the escalation scripts, not a page. No outage is recorded. If the turn ends and still no
+  cycle runs, the next watchdog run pages as for a stop.
+
+A page (`OPSBOT_ESCALATE_LEVEL=urgent`) records a `stopped` outage from the start of the
+silence: after a wake, from the wake.
+
 1. `$core` shows the last cycle, the lock and the next wake.
 2. `$core nudge --dry-run` says what the nudge would do and why (`outcome: refused`,
    `cannot`…).
@@ -96,8 +111,13 @@ prompt into an idle session that has been quiet for `nudge_minutes`.
 
 ## When a check is degraded
 
-`cycle begin` exits 20 and names each failed input with its reason. The bot is told to say so
-in your channel; it never reports "nothing new" over an input it could not read.
+`cycle begin` exits 20 and names each failed input with its reason. It never reports "nothing
+new" over an input it could not read. Each failed input carries `tell`: the bot says so in your
+channel only on `yes`, once the input has failed `check.tell_after` checks in a row (2 by
+default). A single failed read, usually a timeout, is logged and read again at the next check,
+which is soon, since a degraded check never sleeps. Failures of the core's own (the log cannot
+be written, no stream is installed) are told at once. Set `"check": {"tell_after": 1}` in
+`opsbot.json` to hear about every failure.
 
 1. Read the reason. A channel's reason usually names its fix (`is the listener running?`).
 2. Run that skill's `status` (`opsbot-slack status`, `opsbot-google status --source gmail`, …)

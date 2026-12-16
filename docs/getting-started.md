@@ -389,7 +389,7 @@ Each guide ends with `$core infra install`, which writes systemd user units to
 
 | Unit | What it does |
 | --- | --- |
-| `opsbot-mybot-watchdog.timer` | Every 10 minutes: if no cycle has logged for 60 minutes, tells you once, through `opsbot.d/escalate.d/` |
+| `opsbot-mybot-watchdog.timer` | Every 10 minutes: if no cycle has logged for 60 minutes (counted from the wake after a sleep), and no cycle holds the checkout and the session is not mid-turn, tells you once, through `opsbot.d/escalate.d/` |
 | `opsbot-mybot-nudge.timer` | Every 10 minutes, offset by 5: if the loop has been quiet for 50 minutes (35 with `schedule: monitor`) and the session is idle, types the loop prompt into it |
 | `opsbot-mybot-monitor-10-slack-listener.service` | The Slack listener, always on. Each surface has its own listener unit |
 

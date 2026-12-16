@@ -2,10 +2,14 @@
  * watchdog and nudge — run outside the session, with no model, from system
  * timers. Neither commits: the next cycle's commit carries what they append.
  *
- * watchdog: under watchdog_minutes since the last cycle, quiet (and records
- * the end of an open outage once cycles resume). Past it, escalates once per
- * outage through every opsbot.d/escalate.d/ script (the message on stdin) and
- * records a `stopped` outage. The told-once marker is kept in the git
+ * watchdog (specs/skills/opsbot-core.md, The watchdog): silence counts from the
+ * later of the last cycle and the last wake from sleep. Under watchdog_minutes,
+ * quiet (and records the end of an open outage once cycles resume). Past it: a
+ * cycle holding the checkout is alive; a session mid-turn is alive up to
+ * working_minutes, then noted once (OPSBOT_ESCALATE_LEVEL=note, no outage);
+ * otherwise it escalates once per outage through every opsbot.d/escalate.d/
+ * script (the message on stdin, level urgent) and records a `stopped` outage
+ * from the start of the silence. The told-once marker is kept in the git
  * directory; if no escalation script succeeds, nothing is kept, exit 1, and
  * the next run tries again. While a rebase or merge is in progress it writes
  * nothing to the logs and says so.
@@ -27,10 +31,13 @@ import { loadSettings, type Settings } from "../settings.js";
 import { runtimeFor, type Found } from "../runtime.js";
 import { readEvents, turnEnded } from "../transcript.js";
 import { sessionPointer } from "./coldstart.js";
-import { activeSleep, sleepStatusLine, writeSleep } from "../sleep.js";
+import { activeSleep, lastWakeLine, readWoke, sleepStatusLine, writeSleep } from "../sleep.js";
 import { CYCLE_OUTCOMES, judgeLock, lastCycleTime, openOutage, readCycleLog, readLock, recordOutage, recordOutageEnd, type LogLine } from "../state.js";
 
 // --------------------------------------------------------------- watchdog
+
+/** The later of two ISO times, either of which may be missing. */
+const later = (a: string | null, b: string | null): string | null => (!a ? b : !b ? a : a > b ? a : b);
 
 export function watchdogCommand(args: string[]): Record<string, unknown> {
   const { flags } = parseArgs(args, { bool: ["dry-run"] }, "watchdog [--dry-run]");
@@ -39,39 +46,101 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
   const { settings, text } = loadSettings(root);
   const now = nowMs();
   const watch = settings.liveness.watchdog_minutes;
+  const working = settings.liveness.working_minutes;
   const told = gitPath(root, "opsbot-watchdog");
+  const toldWorking = gitPath(root, "opsbot-watchdog-working");
   const blocked = blockedBy(root);
   // the last cycle: on the log branch, from the tip's trailers alone; the lines only when needed
   const last = lastCycleTime(root);
   let linesRead: LogLine[] | null = null;
   const lines = () => (linesRead ??= readCycleLog(root));
   const open = openOutage(root);
+  const resumedAt = () => lines().find((l) => CYCLE_OUTCOMES.includes(l.outcome) && l.at > open!)?.at ?? last!;
   // asleep, the silence is intended; the sleep timer is the clock and escalates a wake left
   // unanswered. An outage that cycles ended before this sleep is still closed here.
   const asleep = activeSleep(root, settings);
   if (asleep) {
     const said = `asleep · ${sleepStatusLine(settings, asleep)}; the sleep timer watches`;
     if (open && last && last > open && !blocked && !dry) {
-      const resumed = lines().find((l) => CYCLE_OUTCOMES.includes(l.outcome) && l.at > open)?.at ?? last;
+      const resumed = resumedAt();
       recordOutageEnd(root, open, resumed);
       return { watchdog: `${said} · outage from ${open} ended ${resumed}` };
     }
     return { watchdog: said };
   }
-  const gap = last ? now - (parseIso(last) ?? now) : null;
+
+  // silence starts at the later of the last cycle and the last wake from sleep: a bot gets the
+  // whole limit after it wakes, and time asleep is never silence (The watchdog)
+  const sinceMs = (t: string | null) => (t ? now - (parseIso(t) ?? now) : null);
+  let woke = readWoke(root)?.at ?? null;
+  let from = later(last, woke);
+  let gap = sinceMs(from);
+  if (gap !== null && gap >= watch * 60_000 && !woke) {
+    // no wake file (a checkout from before it was written): the log's last wake line
+    woke = lastWakeLine(lines());
+    from = later(last, woke);
+    gap = sinceMs(from);
+  }
+  const fromWake = !!woke && from === woke && woke !== last;
+  const quietFor = gap !== null ? Math.floor(gap / 60_000) : 0;
+
+  // cycles resumed: the end of an open outage is recorded at the first cycle after it
+  const closeOutage = (said: string): Record<string, unknown> | null => {
+    if (!(open && last && last > open)) return null;
+    const resumed = resumedAt();
+    if (blocked) return { watchdog: `${said} · the outage from ${open} ended at ${resumed}; not recorded while ${blocked}` };
+    if (dry) return { watchdog: `${said} · would record the end of the outage from ${open} at ${resumed}` };
+    recordOutageEnd(root, open, resumed);
+    return { watchdog: `${said} · outage from ${open} ended ${resumed}` };
+  };
 
   if (gap !== null && gap < watch * 60_000) {
-    if (open && last! > open) {
-      const resumed = lines().find((l) => CYCLE_OUTCOMES.includes(l.outcome) && l.at > open)?.at ?? last!;
-      if (blocked) return { watchdog: `alive · last cycle ${last} · the outage from ${open} ended at ${resumed}; not recorded while ${blocked}` };
-      if (dry) return { watchdog: `alive · would record the end of the outage from ${open} at ${resumed}` };
-      recordOutageEnd(root, open, resumed);
-      return { watchdog: `alive · last cycle ${last} · outage from ${open} ended ${resumed}` };
-    }
-    return { watchdog: `alive · last cycle ${last}, ${Math.floor(gap / 60_000)} min ago` };
+    const said = fromWake && (!last || woke! > last)
+      ? `alive · woke from sleep ${woke}, ${quietFor} min ago; no cycle logged since yet`
+      : `alive · last cycle ${last}`;
+    return closeOutage(said) ?? { watchdog: fromWake ? said : `${said}, ${quietFor} min ago` };
   }
 
-  const started = last ?? "never";
+  // past the limit. A cycle that holds the checkout is alive, by the nudge's own judgment of the
+  // lock: an abandoned hold (its process gone, too old, unreadable, this session's) is not.
+  const v = judgeLock(root, settings.lock_max_minutes);
+  if (v.state === "held") {
+    return closeOutage(`alive · a cycle holds the checkout since ${v.hold.started}`) ?? { watchdog: `alive · a cycle holds the checkout since ${v.hold.started}` };
+  }
+
+  const started = from ?? "never";
+  // the session: mid-turn is alive up to working_minutes, then a note, never a stop
+  const found = runtimeFor(settings).get(settings.runtime.agent);
+  const turn = found.ok && found.status === "working" ? sessionIdle(root, settings.runtime.agent, found) : null;
+  const midTurn = turn && !turn.idle && turn.since ? turn.since : null;
+  if (midTurn) {
+    const since = `mid-turn since ${midTurn.slice(11, 16)}Z`;
+    if (gap !== null && gap < working * 60_000) {
+      return { watchdog: `alive · ${since}; no cycle for ${quietFor} min (working limit ${working})` };
+    }
+    const said = `working · working for ${quietFor} minutes without a cycle (${since})`;
+    if (existsSync(toldWorking) && readFileSync(toldWorking, "utf8").split("\n")[0] === started) {
+      return { watchdog: `${said} · the operator already told` };
+    }
+    const message = [
+      `${settings.mark} ${settings.name} has been working for ${quietFor} minutes without logging a cycle (last ${fromWake ? "woke from sleep" : "cycle"} ${humanTime(parseIso(started) ?? now, settings.timezone)}).`,
+      `The session is busy, not stopped: it is mid-turn, most likely on a long request. Nothing new is read or answered until the turn ends.`,
+      "This is a note, not an outage. The watchdog will not repeat it for the same stretch, and pages if the turn ends with no cycle.",
+    ].join("\n");
+    if (dry) return { watchdog: `${said} · would note it to the operator`, message: message.split("\n") };
+    const results = escalate(root, settings, text, message, "note");
+    if (results === null) {
+      setExit(1);
+      return { watchdog: `${said} · cannot tell the operator: no script in opsbot.d/escalate.d/` };
+    }
+    if (!results.some((r) => r.ok)) {
+      setExit(1);
+      return { watchdog: `${said} · cannot tell the operator: every escalation script failed`, escalations: results };
+    }
+    writeFileSync(toldWorking, `${started}\n`);
+    return { watchdog: `${said} · the operator noted`, escalations: results };
+  }
+
   if (existsSync(told) && readFileSync(told, "utf8").split("\n")[0] === started) {
     return { watchdog: `stopped since ${started} · the operator already told` };
   }
@@ -84,7 +153,6 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
     const h = parseIso(hold.started);
     seen.push(`A cycle took hold of the checkout${h !== null ? ` at ${humanTime(h, settings.timezone)}` : ""} and has not let go.`);
   }
-  const found = runtimeFor(settings).get(settings.runtime.agent);
   if (found.ok) {
     if (found.status === "blocked") seen.push("The bot's session is waiting at a permission or question dialog.");
   } else if (found.code === "agent_not_found") {
@@ -95,14 +163,16 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
   if (hook) seen.push(`The last cycle to begin stopped at its hook: ${hook}.`);
   if (seen.length === 0) seen.push("Nothing outside the session shows why.");
 
-  const first = last
-    ? `${settings.mark} ${settings.name} has logged no cycle since ${humanTime(parseIso(last)!, settings.timezone)}, over ${watch} minutes ago, so nothing is being read or answered.`
-    : `${settings.mark} ${settings.name} has never logged a cycle in this checkout, so nothing is being read or answered.`;
+  const first = !from
+    ? `${settings.mark} ${settings.name} has never logged a cycle in this checkout, so nothing is being read or answered.`
+    : fromWake
+      ? `${settings.mark} ${settings.name} woke from sleep at ${humanTime(parseIso(from)!, settings.timezone)} and has logged no cycle since, over ${watch} minutes ago, so nothing is being read or answered.`
+      : `${settings.mark} ${settings.name} has logged no cycle since ${humanTime(parseIso(from)!, settings.timezone)}, over ${watch} minutes ago, so nothing is being read or answered.`;
   const message = [first, ...seen, "The watchdog will not repeat this for the same stop."].join("\n");
 
   if (dry) return { watchdog: `stopped since ${started} · would tell the operator`, message: message.split("\n") };
 
-  const results = escalate(root, settings, text, message);
+  const results = escalate(root, settings, text, message, "urgent");
   if (results === null) {
     setExit(1);
     return {
@@ -121,10 +191,11 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
     return { watchdog: `stopped since ${started} · the operator told · outage not recorded while ${blocked}`, escalations: results };
   }
   if (!open) {
+    // from the start of the silence: after a wake, the wake, never the last cycle before the sleep
     recordOutage(root, {
       kind: "stopped",
-      started: last ?? nowIso(),
-      note: `no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`,
+      started: from ?? nowIso(),
+      note: `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`,
     });
   }
   return { watchdog: `stopped since ${started} · the operator told · outage recorded`, escalations: results };
@@ -144,13 +215,16 @@ export function lastHookFailure(lines: LogLine[]): string | null {
   return null;
 }
 
-/** Run every escalate.d/ script with the message on stdin; null when there is none. */
-export function escalate(root: string, settings: Settings, text: string, message: string): Array<{ script: string; ok: boolean; error: string }> | null {
+export type EscalateLevel = "urgent" | "note";
+
+/** Run every escalate.d/ script with the message on stdin and OPSBOT_ESCALATE_LEVEL (`urgent`, or
+ * `note` for what is worth knowing and is not a stop); null when there is none. */
+export function escalate(root: string, settings: Settings, text: string, message: string, level: EscalateLevel = "urgent"): Array<{ script: string; ok: boolean; error: string }> | null {
   const scripts = discover(root, "escalate").scripts;
   if (scripts.length === 0) return null;
   const configPath = configSnapshot(root, text);
   return scripts.map((s) => {
-    const r = runScript(s, root, baseEnv(root, settings, configPath, "escalate"), `${message}\n`);
+    const r = runScript(s, root, baseEnv(root, settings, configPath, "escalate", { OPSBOT_ESCALATE_LEVEL: level }), `${message}\n`);
     return { script: s.name, ok: r.code === 0, error: r.code === 0 ? "" : `exit ${r.code}: ${firstLine(r.stderr) || "no message"}` };
   });
 }
@@ -163,7 +237,7 @@ export function escalate(root: string, settings: Settings, text: string, message
  * the herdr adapter reads the terminal title, which keeps its spinner while background work runs
  * after the turn ended, so the session log decides. Shared by the nudge and the sleep timer.
  */
-export function sessionIdle(root: string, agent: string, found: Extract<Found, { ok: true }>): { idle: true; via: string } | { idle: false; why: string; blocked: boolean } {
+export function sessionIdle(root: string, agent: string, found: Extract<Found, { ok: true }>): { idle: true; via: string } | { idle: false; why: string; blocked: boolean; since?: string } {
   switch (found.status) {
     case "idle":
     case "done":
@@ -175,7 +249,8 @@ export function sessionIdle(root: string, agent: string, found: Extract<Found, {
       // a log tail with no assistant entry in it (one enormous line) says nothing about the turn
       if (!evs.some((e) => e.type === "assistant")) return { idle: false, why: `${agent} is working (mid-turn; the session log's tail shows no turn)`, blocked: false };
       const t = turnEnded(evs);
-      if (!t.ended) return { idle: false, why: `${agent} is working (mid-turn since ${t.since.slice(11, 16)}Z)`, blocked: false };
+      // mid-turn, as the session log shows it: the watchdog counts this as alive (`since`)
+      if (!t.ended) return { idle: false, why: `${agent} is working (mid-turn since ${t.since.slice(11, 16)}Z)`, blocked: false, since: t.since };
       return { idle: true, via: ` · the runtime said working, but the session log shows the turn ended${t.at ? ` at ${t.at.slice(11, 16)}Z` : ""} (background work only)` };
     }
     case "blocked":

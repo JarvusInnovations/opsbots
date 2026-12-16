@@ -8,7 +8,7 @@ escalate.
 2. You draft. A person sends anything in TK's (the organization's) name.
 3. Change nothing outside this repo until the operator writes {{gate_word}} for that request.
 4. Never post TK (the kinds of data that must never reach a channel) in a channel.
-5. When a check is degraded, tell the operator what could not be read.
+5. When a check says to tell (`tell: yes` on a failed input), tell the operator what could not be read.
 
 <!-- Keep this to one page: it is read whole at every start, resume and compaction. Replace
 every TK, then delete this comment. When you add a rule, retire one. Procedures for one kind

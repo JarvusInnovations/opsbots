@@ -30,7 +30,8 @@ npx skills add JarvusInnovations/opsbots -s opsbot-slack -y
 1. Copy `.agents/skills/opsbot-slack/templates/manifest.yaml` to `slack/manifest.yaml`. Replace
    the placeholders in angle brackets: the bot's name, one line on what it does, and who is
    responsible for it. Commit it. The manifest asks for the scopes and events the listener
-   needs, and leaves `users:read.email` out on purpose.
+   needs, including `files:write` so the bot can attach a file to a post, and leaves
+   `users:read.email` out on purpose.
 2. Open <https://api.slack.com/apps?new_app=1>, choose **From a manifest**, pick the
    workspace, paste the file, and create the app.
 3. On the app's **Install App** page, install it to the workspace and approve the scopes.

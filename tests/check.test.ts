@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, git, logOf, logSubjects, makeBot, seenOf as seenKeys, watermarkOf, writeStream, type Bot } from "./helpers";
-import { gateWordIn } from "../src/opsbot-core/commands/check";
+import { BASE_SETTINGS, cli, git, logOf, logSubjects, makeBot, seenOf as seenKeys, setSettings, watermarkOf, writeStream, type Bot } from "./helpers";
+import { failureRun, gateWordIn, tellLine } from "../src/opsbot-core/commands/check";
+import { validateSettings, withDefaults } from "../src/opsbot-core/settings";
 
 // every cycle writes through gitsheets-axi (the log branch): a test of several takes seconds
 setDefaultTimeout(120_000);
@@ -265,5 +266,77 @@ describe("check items: keys and report: false", () => {
     expect(r.out).toContain("chat:conv-a:msg-3");
     expect(seenOf(bot)).toBe("chat:conv-a:msg-1\nchat:conv-a:msg-2\nchat:conv-a:msg-3\n");
     expect(log(bot).at(-1)!.inputs).toMatchObject({ "10-file-stream": { ok: true, new: 2, quiet: 1 } });
+  });
+});
+
+describe("a failed input: told on its second failure in a row (issue 220)", () => {
+  const at = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const tellOf = (out: string) => out.split("\n").filter((l) => l.includes("10-file-stream")).join("\n");
+
+  test("one failed read is logged, not told; the second in a row is told; a clean read starts again", () => {
+    bot = makeBot();
+    cli(bot, ["check"], { now: T0 });
+    bot.env.FIXTURE_STREAM_EXIT = "3";
+    const first = cli(bot, ["check"], { now: at(10) });
+    expect(first.code).toBe(20);
+    expect(tellOf(first.out)).toContain("not yet · failed 1 of 2 checks in a row; logged, and read again at the next check");
+    // still degraded, still recorded, the watermark held
+    expect(log(bot).at(-1)!.outcome).toBe("degraded");
+    expect(wm(bot)).toBe(T0);
+
+    const second = cli(bot, ["check"], { now: at(20) });
+    expect(second.code).toBe(20);
+    expect(tellOf(second.out)).toContain("yes · failed 2 checks in a row");
+    expect(tellOf(cli(bot, ["check"], { now: at(30) }).out)).toContain("yes · failed 3 checks in a row");
+
+    // a clean check ends the run
+    delete bot.env.FIXTURE_STREAM_EXIT;
+    expect(cli(bot, ["check"], { now: at(40) }).code).toBe(0);
+    bot.env.FIXTURE_STREAM_EXIT = "3";
+    expect(tellOf(cli(bot, ["check"], { now: at(50) }).out)).toContain("not yet · failed 1 of 2");
+  });
+
+  test("check.tell_after 1 tells at the first failure; the core's own failures are told at once", () => {
+    bot = makeBot();
+    setSettings(bot, { check: { tell_after: 1 } });
+    bot.env.FIXTURE_STREAM_EXIT = "3";
+    expect(tellOf(cli(bot, ["check"], { now: T0 }).out)).toContain("yes · failed 1 check in a row");
+    expect(tellLine("heartbeat.d", 1, 2)).toBe("yes · failed 1 check in a row");
+    expect(tellLine("commit", 1, 2)).toStartWith("yes");
+    expect(tellLine("10-file-stream", 1, 2)).toStartWith("not yet");
+  });
+
+  test("the run: a fast check that did not run the input and a failed begin hook are passed over; a quiet full check ends it", () => {
+    const check = (min: number, outcome: string, failed: string[], inputs: string[], extra: Record<string, unknown> = {}) => ({
+      at: at(min),
+      outcome,
+      inputs: Object.fromEntries(inputs.map((i) => [i, { ok: !failed.includes(i), new: 0 }])),
+      new: 0,
+      failed: failed.map((input) => ({ input, error: "exit 3" })),
+      ...extra,
+    });
+    const both = ["10-mail", "20-chat"];
+    const failMail = check(0, "degraded", ["10-mail"], both);
+    // a fast check for the chat only, a begin hook that stopped the cycle, a finish: passed over
+    const fastChat = check(1, "nothing-new", [], [], { fast: true, check: "fast" });
+    const fastChatNew = check(2, "new", [], ["20-chat"], { fast: true });
+    const hook = check(3, "degraded", ["cycle.d/begin/10-sync"], []);
+    const finished = { at: at(4), outcome: "finished", records: 0 };
+    expect(failureRun([failMail, fastChat, fastChatNew, hook, finished], "10-mail")).toBe(2);
+    // a quiet full check, or a check that read the input cleanly, ends the run
+    expect(failureRun([failMail, check(5, "nothing-new", [], [])], "10-mail")).toBe(1);
+    expect(failureRun([failMail, check(5, "new", [], both)], "10-mail")).toBe(1);
+    // the other input's failures are its own
+    expect(failureRun([failMail, failMail], "20-chat")).toBe(1);
+    expect(failureRun([], "10-mail")).toBe(1);
+  });
+
+  test("settings: tell_after defaults to 2 and must be a whole number, 1 or more", () => {
+    expect(withDefaults(BASE_SETTINGS).check).toEqual({ full_minutes: 10, tell_after: 2 });
+    expect(withDefaults({ ...BASE_SETTINGS, check: { tell_after: 3 } }).check.tell_after).toBe(3);
+    expect(validateSettings({ ...BASE_SETTINGS, check: { tell_after: 1 } })).toEqual([]);
+    for (const bad of [0, 1.5, "2"]) {
+      expect(validateSettings({ ...BASE_SETTINGS, check: { tell_after: bad } })).toContain("check.tell_after must be a whole number of checks, 1 or more (1 tells the operator at the first failure)");
+    }
   });
 });
