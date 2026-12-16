@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BASE_SETTINGS, cli, git, logOf, logSubjects, makeBot, makeExecutable, outagesOf, setSettings, writeStream, type Bot } from "./helpers";
+import { BASE_SETTINGS, ENTRY, cli, git, logOf, logSubjects, makeBot, makeExecutable, outagesOf, setSettings, writeStream, type Bot } from "./helpers";
 import { validateSettings, withDefaults } from "../src/opsbot-core/settings";
 import { lastOperatorAt } from "../src/opsbot-core/sleep";
 import { readEvents } from "../src/opsbot-core/transcript";
@@ -254,6 +254,85 @@ describe("asleep: the nudge and the watchdog stand down", () => {
   });
 });
 
+
+describe("the watchdog after a wake (issue 220)", () => {
+  /**
+   * A heartbeat script that runs the watchdog in the middle of the first cycle after a wake: the
+   * sleep file is gone, the cycle holds the lock, and no check of this cycle is logged yet. Each
+   * run's time and environment come from the lines of `$WD_RUNS` (`<now> [rm-woke]`); the output
+   * goes to `$WD_OUT`.
+   */
+  function watchdogMidCycle(b: Bot, runs: string[]): string {
+    const out = join(b.home, "watchdog.out");
+    const list = join(b.home, "watchdog.runs");
+    writeFileSync(list, `${runs.join("\n")}\n`);
+    makeExecutable(
+      join(b.root, "opsbot.d", "heartbeat.d", "05-watchdog-probe"),
+      `#!/usr/bin/env bash
+while read -r now flag; do
+  [ -z "$now" ] && continue
+  [ "$flag" = rm-woke ] && rm -f "$(git rev-parse --git-dir)/opsbot-woke"
+  echo "== $now" >>"$WD_OUT"
+  OPSBOT_TEST_NOW="$now" "$WD_BUN" "$WD_ENTRY" watchdog >>"$WD_OUT" 2>&1
+done <"$WD_RUNS"
+exit 0
+`,
+    );
+    Object.assign(b.env, { WD_OUT: out, WD_RUNS: list, WD_BUN: process.execPath, WD_ENTRY: ENTRY });
+    return out;
+  }
+  const runOut = (out: string, now: string): string => readFileSync(out, "utf8").split(`== ${now}\n`)[1]!.split("\n== ")[0]!;
+
+  test("woken, then the watchdog before the first cycle logs: alive from the wake; past the limit from the wake, a stop recorded from the wake", () => {
+    // a lock is abandoned after 30 minutes here, so the cycle's own hold stops counting in time
+    bot = sleepyBot({}, ["heartbeat.d", "escalate.d"]);
+    setSettings(bot, { lock_max_minutes: 30 });
+    const f = fakeRuntime(bot, { status: "idle" });
+    const sink = join(bot.home, "sink.txt");
+    bot.env.FIXTURE_SINK = sink;
+    putToSleep(bot);
+    // eight hours asleep, then a wake: the last cycle before the sleep is at(61)
+    cli(bot, ["nudge", "--now", "--reason", "a DM"], { now: at(540) });
+    expect(prompts(f)).toHaveLength(1);
+    const out = watchdogMidCycle(bot, [at(546), at(560), `${at(580)} rm-woke`, at(605)]);
+    expect(cli(bot, ["cycle", "begin"], { now: at(545) }).code).toBe(0);
+
+    // a minute after the wake, the cycle still checking: alive
+    expect(runOut(out, at(546))).toContain(`alive · woke from sleep ${at(545)}, 1 min ago; no cycle logged since yet`);
+    // 15 minutes on: still alive, counting from the wake, not from at(61)
+    expect(runOut(out, at(560))).toContain(`alive · woke from sleep ${at(545)}, 15 min ago; no cycle logged since yet`);
+    // with no wake file, the log's wake line says the same
+    expect(runOut(out, at(580))).toContain(`alive · woke from sleep ${at(545)}, 35 min ago`);
+    // the whole limit after the wake, with the cycle's hold abandoned: a real stop, paged once
+    const stop = runOut(out, at(605));
+    expect(stop).toContain(`stopped since ${at(545)} · the operator told · outage recorded`);
+    expect(readFileSync(sink, "utf8")).toContain("🧪 testbot woke from sleep at Tue Mar 3, 12:05 AM UTC");
+    expect(readFileSync(sink, "utf8").split("---").length - 1).toBe(1);
+    // the outage starts at the wake: the eight hours asleep are not in it
+    const o = outagesOf(bot);
+    expect(o).toHaveLength(1);
+    expect(o[0]).toMatchObject({ kind: "stopped", started: at(545) });
+    expect(existsSync(join(bot.root, ".git", "opsbot-woke"))).toBe(false);
+  });
+
+  test("cycle begin records the wake for the watchdog in the git directory; a stop after the wake's cycle counts from it", () => {
+    bot = sleepyBot({}, ["heartbeat.d", "escalate.d"]);
+    fakeRuntime(bot, { status: "idle" });
+    bot.env.FIXTURE_SINK = join(bot.home, "sink.txt");
+    putToSleep(bot);
+    cli(bot, ["nudge", "--now"], { now: at(300) });
+    cli(bot, ["cycle", "begin"], { now: at(301) });
+    expect(JSON.parse(readFileSync(join(bot.root, ".git", "opsbot-woke"), "utf8"))).toEqual({ at: at(301), woken_at: at(300), reason: "nudge --now" });
+    // the cycle went back to sleep; the operator ends it by hand (no wake recorded), and the
+    // session stops: the watchdog counts from that wake
+    rmSync(stateFile(bot));
+    const w = cli(bot, ["watchdog"], { now: at(350) });
+    expect(w.out).toContain(`alive · last cycle ${at(301)}, 49 min ago`);
+    const s = cli(bot, ["watchdog"], { now: at(362) });
+    expect(s.out).toContain(`stopped since ${at(301)}`);
+    expect(outagesOf(bot)[0]).toMatchObject({ kind: "stopped", started: at(301) });
+  });
+});
 
 describe("what counts as the operator writing", () => {
   const P = MON_LOOP.prompt;

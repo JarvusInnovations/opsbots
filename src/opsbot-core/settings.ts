@@ -62,6 +62,8 @@ export interface Cadence {
 
 export interface Liveness {
   watchdog_minutes: number;
+  /** How long a session that is mid-turn may go without a cycle before the watchdog notes it. */
+  working_minutes: number;
   nudge_minutes: number;
   nudge_cooldown_minutes: number;
   wake_cooldown_minutes: number;
@@ -130,7 +132,7 @@ export function wakeEntries(v: unknown): WakeEntry[] {
   return out;
 }
 
-export const DEFAULT_CHECK = { full_minutes: 10 };
+export const DEFAULT_CHECK = { full_minutes: 10, tell_after: 2 };
 
 export const DEFAULT_SLEEP: Sleep = { after_minutes: 60, probe_minutes: 10, max_minutes: 480, compact: true };
 
@@ -163,7 +165,9 @@ export interface Settings {
    * it (null: it names none), as `wakeEntries` normalises them. */
   wake: { files: string[]; entries: WakeEntry[] };
   /** How long after a full check a wake from a wake file may run a fast check; 0: never. */
-  check: { full_minutes: number };
+  /** full_minutes: how long a full check lets a wake run a fast one; tell_after: how many checks in a
+   * row an input must fail before the check says to tell the operator (A failed input). */
+  check: { full_minutes: number; tell_after: number };
   /** Null when `sleep` is absent: the bot never sleeps. */
   sleep: Sleep | null;
   /** Null when `memory: false`: auto memory is off. Never Claude Code's default location. */
@@ -215,6 +219,7 @@ export const DEFAULT_CADENCE: Cadence = {
 
 export const DEFAULT_LIVENESS: Liveness = {
   watchdog_minutes: 60,
+  working_minutes: 180,
   nudge_minutes: 50,
   nudge_cooldown_minutes: 50,
   wake_cooldown_minutes: 10,
@@ -417,6 +422,10 @@ export function validateSettings(raw: unknown): string[] {
     for (const k of LIVENESS_KEYS) posInt(liveness, k, "liveness.");
     const iv = liveness.interval_minutes;
     if (typeof iv === "number" && iv > 60) problems.push("liveness.interval_minutes must be 60 or less");
+    // unset, working_minutes follows a longer watchdog_minutes (withDefaults); set, it must not be shorter
+    const wm = typeof liveness.watchdog_minutes === "number" ? liveness.watchdog_minutes : DEFAULT_LIVENESS.watchdog_minutes;
+    const wk = liveness.working_minutes;
+    if (typeof wk === "number" && wk < wm) problems.push(`liveness.working_minutes (${wk}) must be at least liveness.watchdog_minutes (${wm})`);
   }
 
   const runtime = obj(raw, "runtime", "", true);
@@ -467,7 +476,11 @@ export function validateSettings(raw: unknown): string[] {
   }
   const check = obj(raw, "check", "", false);
   if (check) {
-    allow(check, "check.", ["full_minutes"]);
+    allow(check, "check.", ["full_minutes", "tell_after"]);
+    const ta = check.tell_after;
+    if (ta !== undefined && (typeof ta !== "number" || !Number.isInteger(ta) || ta < 1)) {
+      problems.push("check.tell_after must be a whole number of checks, 1 or more (1 tells the operator at the first failure)");
+    }
     const fm = check.full_minutes;
     if (fm !== undefined && (typeof fm !== "number" || !Number.isInteger(fm) || fm < 0)) {
       problems.push("check.full_minutes must be a whole number of minutes, 0 or more (0 turns fast checks off)");
@@ -661,6 +674,8 @@ export function withDefaults(raw: Json, root?: string): Settings {
   const liveness = Object.fromEntries(
     LIVENESS_KEYS.map((k) => [k, pick(lv[k], DEFAULT_LIVENESS[k])]),
   ) as unknown as Liveness;
+  // An unset working limit is never shorter than the stop limit.
+  if (lv.working_minutes === undefined) liveness.working_minutes = Math.max(liveness.working_minutes, liveness.watchdog_minutes);
   // A monitor schedule tightens the backstop's unset values; explicit values always win.
   if (schedule === "monitor") {
     if (lv.nudge_minutes === undefined) liveness.nudge_minutes = MONITOR_NUDGE_MINUTES;
@@ -696,7 +711,10 @@ export function withDefaults(raw: Json, root?: string): Settings {
     repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
-    check: { full_minutes: isObj(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
+    check: {
+      full_minutes: isObj(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes,
+      tell_after: isObj(raw.check) && typeof raw.check.tell_after === "number" ? raw.check.tell_after : DEFAULT_CHECK.tell_after,
+    },
     sleep: isObj(raw.sleep)
       ? {
           after_minutes: pick(raw.sleep.after_minutes, DEFAULT_SLEEP.after_minutes),

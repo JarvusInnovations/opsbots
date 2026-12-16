@@ -1,8 +1,9 @@
 import { pickAgent } from "../src/opsbot-core/runtime";
 import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, cliAsync, makeBot, outagesOf, type Bot } from "./helpers";
+import { BASE_SETTINGS, cli, cliAsync, makeBot, outagesOf, type Bot } from "./helpers";
+import { validateSettings, withDefaults } from "../src/opsbot-core/settings";
 
 // every cycle writes through gitsheets-axi (the log branch): a test of several takes seconds
 setDefaultTimeout(120_000);
@@ -87,6 +88,95 @@ describe("watchdog", () => {
     const r = cli(bot, ["watchdog", "--dry-run"], { now: "2026-03-02T16:10:00Z" });
     expect(r.out).toContain("would tell the operator");
     expect(outagesOf(bot)).toHaveLength(0);
+  });
+});
+
+describe("watchdog: a held lock and a turn in progress (issue 220)", () => {
+  const at = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const lockFile = (b: Bot) => join(b.root, ".git", "opsbot-cycle.lock");
+  const assistant = (when: string) => JSON.stringify({ type: "assistant", timestamp: when, message: { content: [{ type: "text", text: "working" }] } });
+  const turnDone = (when: string) => JSON.stringify({ type: "system", subtype: "turn_duration", durationMs: 1000, timestamp: when });
+
+  test("a cycle that holds the checkout past the limit is alive; an abandoned hold is not", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    fakeRuntime(bot, { status: "idle" });
+    const sink = join(bot.home, "sink.txt");
+    bot.env.FIXTURE_SINK = sink;
+    cli(bot, ["check"], { now: T0 });
+    // a live process took the lock 65 minutes in and is still checking
+    writeFileSync(lockFile(bot), JSON.stringify({ pid: String(process.pid), session: "s1", started: at(65) }));
+    const held = cli(bot, ["watchdog"], { now: at(70) });
+    expect(held.code).toBe(0);
+    expect(held.out).toContain(`alive · a cycle holds the checkout since ${at(65)}`);
+    expect(existsSync(sink)).toBe(false);
+    expect(outagesOf(bot)).toHaveLength(0);
+
+    // the same hold, its process gone: abandoned, so it is a stop
+    writeFileSync(lockFile(bot), JSON.stringify({ pid: "999999999", session: "s1", started: at(65) }));
+    const gone = cli(bot, ["watchdog"], { now: at(71) });
+    expect(gone.out).toContain(`stopped since ${T0} · the operator told · outage recorded`);
+    expect(readFileSync(sink, "utf8")).toContain("A cycle took hold of the checkout");
+
+    // a live hold older than lock_max_minutes is abandoned too
+    rmSync(join(bot.root, ".git", "opsbot-watchdog"));
+    writeFileSync(lockFile(bot), JSON.stringify({ pid: String(process.pid), session: "s1", started: at(5) }));
+    expect(cli(bot, ["watchdog", "--dry-run"], { now: at(71) }).out).toContain("would tell the operator");
+  });
+
+  test("mid-turn is alive up to working_minutes, then a note told once and no outage; a turn that ends with no cycle pages", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    const sessionLog = join(bot.home, "session.jsonl");
+    writeFileSync(sessionLog, `${assistant(at(20))}\n`);
+    const f = fakeRuntime(bot, { status: "working", session_log: sessionLog });
+    const sink = join(bot.home, "sink.txt");
+    const levels = join(bot.home, "levels.txt");
+    bot.env.FIXTURE_SINK = sink;
+    bot.env.FIXTURE_LEVEL_SINK = levels;
+    cli(bot, ["check"], { now: T0 });
+
+    // past the stop limit, under the working limit (180 by default)
+    const busy = cli(bot, ["watchdog"], { now: at(70) });
+    expect(busy.code).toBe(0);
+    expect(busy.out).toContain("alive · mid-turn since 15:20Z; no cycle for 70 min (working limit 180)");
+    expect(existsSync(sink)).toBe(false);
+
+    // past the working limit: its own state and wording, a note, once
+    const long = cli(bot, ["watchdog"], { now: at(181) });
+    expect(long.code).toBe(0);
+    expect(long.out).toContain("working · working for 181 minutes without a cycle (mid-turn since 15:20Z) · the operator noted");
+    expect(long.out).not.toContain("stopped");
+    const note = readFileSync(sink, "utf8");
+    expect(note).toContain("🧪 testbot has been working for 181 minutes without logging a cycle");
+    expect(note).toContain("busy, not stopped");
+    expect(readFileSync(levels, "utf8").trim().split("\n")).toEqual(["note"]);
+    expect(outagesOf(bot)).toHaveLength(0);
+    expect(cli(bot, ["watchdog"], { now: at(190) }).out).toContain("· the operator already told");
+    expect(readFileSync(sink, "utf8").split("---").length - 1).toBe(1);
+
+    // the turn ends, and still no cycle: now it is a stop, paged as urgent, from the last cycle
+    writeFileSync(sessionLog, `${assistant(at(20))}\n${turnDone(at(195))}\n`);
+    writeFileSync(f, JSON.stringify({ status: "idle" }));
+    const stop = cli(bot, ["watchdog"], { now: at(200) });
+    expect(stop.out).toContain(`stopped since ${T0} · the operator told · outage recorded`);
+    expect(readFileSync(levels, "utf8").trim().split("\n")).toEqual(["note", "urgent"]);
+    expect(outagesOf(bot)).toHaveLength(1);
+    expect(outagesOf(bot)[0]).toMatchObject({ kind: "stopped", started: T0 });
+  });
+
+  test("a working the session log cannot confirm is not mid-turn", () => {
+    bot = makeBot({ points: ["heartbeat.d", "escalate.d"] });
+    fakeRuntime(bot, { status: "working" });
+    bot.env.FIXTURE_SINK = join(bot.home, "sink.txt");
+    cli(bot, ["check"], { now: T0 });
+    expect(cli(bot, ["watchdog", "--dry-run"], { now: at(70) }).out).toContain("would tell the operator");
+  });
+
+  test("working_minutes: defaults to 180, follows a longer watchdog_minutes, and may not be set shorter", () => {
+    expect(withDefaults(BASE_SETTINGS).liveness.working_minutes).toBe(180);
+    expect(withDefaults({ ...BASE_SETTINGS, liveness: { watchdog_minutes: 240 } }).liveness.working_minutes).toBe(240);
+    expect(withDefaults({ ...BASE_SETTINGS, liveness: { working_minutes: 90 } }).liveness.working_minutes).toBe(90);
+    expect(validateSettings({ ...BASE_SETTINGS, liveness: { watchdog_minutes: 240 } })).toEqual([]);
+    expect(validateSettings({ ...BASE_SETTINGS, liveness: { working_minutes: 30 } })).toContain("liveness.working_minutes (30) must be at least liveness.watchdog_minutes (60)");
   });
 });
 

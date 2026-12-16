@@ -139,8 +139,9 @@ watermark, without the model. "Whole or not at all."
   watermark); `10` something new (digest printed; ids recorded as seen at report time;
   watermark held); `20` degraded (named failed inputs, then whatever could be read); `2`
   cannot run.
-- A degraded input never produces "nothing new." The window stays open and the operator
-  is told.
+- A degraded input never produces "nothing new." The window stays open, and the operator
+  is told once the input has failed `check.tell_after` checks in a row (2 by default; the
+  core's own failures at once).
 - Output is full bodies, never slices; every message tagged with its conversation and
   `GROUP` or `DM`; an unmapped sender stays unnamed; a gate word is flagged as present
   but not judged here.
