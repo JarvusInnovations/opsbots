@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AxiError } from "axi-sdk-js";
-import { isGuardedPath, kitEntriesChanged, kitSkillOfPath, LOCK_FILE, mergeScopeChanged, parseLock, SETTINGS_FILE_NAME } from "../shared/guard.js";
+import { isGuardedPath, kitEntriesChanged, kitSkillOfPath, LOCK_FILE, mergeScopeChanged, parseLock, sendScopeChanged, SETTINGS_FILE_NAME } from "../shared/guard.js";
 
 export interface RunResult {
   code: number;
@@ -152,8 +152,8 @@ export interface GuardedCommit {
   commit: string;
   subject: string;
   path: string;
-  /** Why the path waits: a guarded place, the kit's own code, or the merge command's scope. */
-  kind: "guarded" | "kit" | "merge-scope";
+  /** Why the path waits: a guarded place, the kit's own code, the merge command's scope, or mail-send's. */
+  kind: "guarded" | "kit" | "merge-scope" | "send-scope";
 }
 
 /** A file at a commit, or null when the commit has no such file. */
@@ -184,7 +184,12 @@ export function guardedChange(root: string, commit: string, files: string[]): { 
     if (changed.length) return { path: lock, kind: "kit" };
   }
   const cfg = files.find((p) => p === SETTINGS_FILE_NAME);
-  if (cfg !== undefined && mergeScopeChanged(parent ? showAt(root, parent, cfg) : null, showAt(root, commit, cfg))) return { path: cfg, kind: "merge-scope" };
+  if (cfg !== undefined) {
+    const before = parent ? showAt(root, parent, cfg) : null;
+    const after = showAt(root, commit, cfg);
+    if (mergeScopeChanged(before, after)) return { path: cfg, kind: "merge-scope" };
+    if (sendScopeChanged(before, after)) return { path: cfg, kind: "send-scope" };
+  }
   return null;
 }
 
@@ -210,6 +215,7 @@ export function guardedReason(g: { commit: string; subject: string; path: string
   const base = `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
   if (g.kind === "kit") return `${base} unless it is a kit release: land a kit update by pull request through opsbot-github merge`;
   if (g.kind === "merge-scope") return `${base} when it changes the merge scope (merge in opsbot.json)`;
+  if (g.kind === "send-scope") return `${base} when it changes mail-send's scope (streams.gmail.send in opsbot.json)`;
   return base;
 }
 
