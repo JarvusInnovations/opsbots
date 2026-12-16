@@ -1,7 +1,7 @@
 # Skill: opsbot-whatsapp
 
-The bot in WhatsApp, as its own account: a waker that nudges the session when a message is
-kept, a heartbeat reader that turns kept events into check items, an escalation sink, one
+The bot in WhatsApp, as its own account: a waker that wakes the session (through the core's
+`wake backstop`) when a message is kept, a heartbeat reader that turns kept events into check items, an escalation sink, one
 command that installs and checks them, and the one command a bot posts with. It is the second
 channel skill (`opsbot-<channel>` in [architecture](../architecture.md#the-composition)) and
 follows [opsbot-slack](opsbot-slack.md) wherever the two surfaces allow.
@@ -60,7 +60,8 @@ In the repo:
 | `peer_turns`, `peer_posts_per_hour` | the loop guard's limits, as in opsbot-slack | `6`, `20` |
 | `screen` | the screen, same keys and contract as opsbot-slack | unset: nothing is screened |
 | `post_log` | read only by `opsbot-core log migrate`: the file the decision log was kept in before the log branch. The log is now `posts/whatsapp` on the log branch, written with `opsbot-core log append posts/whatsapp` and counted for the loop guard with `opsbot-core log read`. A record that cannot be written after the send is a warning on stderr and the post still reports what happened | `logs/whatsapp-posts.jsonl` |
-| `wake_grace_seconds` | how long the waker waits for the session's own monitor before it nudges; `0` nudges at once | `20` |
+| `wake_grace_seconds` | the grace the waker passes to `wake backstop`: how long the session's own monitor gets before the nudge; `0` nudges at once | `20` |
+| `ack_timeout_minutes` | how long the waker waits for an item's key to be seen before it gives up marking it read | `30` |
 | `lookback` | how many events before the cursor the reader re-reads | `200` |
 
 `OPSBOT_WHATSAPP_AXI` in the environment names another whatsapp-axi binary for every piece.
@@ -79,12 +80,14 @@ the operator set that. The README states this, and that the daemon receives ever
 group it is in and discards the rest unwritten.
 
 **`monitor.d/20-whatsapp-waker`.** Follows the wake file. For each new line it gives the session's own
-monitor the first chance, exactly as the Slack listener does (`wake_grace_seconds`, default 20;
-no wait while the bot is asleep), and then runs
-`$OPSBOT_CORE nudge --now --reason whatsapp`, again every 10 seconds while the nudge reports
-the agent busy, until it wakes or `ack_timeout_minutes` (30) pass. With `mark_read: seen` it
-then waits until `$OPSBOT_CORE log seen <key>` says the event's key is seen (the keys are on the
-log branch) and runs `whatsapp-axi mark-read`
+monitor the first chance, exactly as the Slack listener does: it runs
+`$OPSBOT_CORE wake backstop --key <key> --at <time> --grace <wake_grace_seconds> --reason
+whatsapp`, detached, one at a time (lines arriving while one is pending join it), the core's one
+wake routine ([opsbot-core](opsbot-core.md#commands), default grace 20, no wait while the bot is
+asleep), and never nudges on its own. A line it cannot resolve to a key still gets a wake, under
+`whatsapp:seq:<seq>`. With `mark_read: seen` it then waits, up to `ack_timeout_minutes` (30),
+until `$OPSBOT_CORE log seen <key>` says the event's key is seen (the keys are on the log branch)
+and runs `whatsapp-axi mark-read`
 for that message: the blue ticks mean the session has the item, by construction, as the second
 reaction does in Slack. It logs `read` only when the answer's `failed` is 0 and at least one
 message was `marked` or `already_marked`: an exit 0 alone is not a mark. Otherwise it logs

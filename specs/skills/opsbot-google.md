@@ -394,8 +394,8 @@ Listeners do not carry their own copy of the wake logic. `opsbot-core wake backs
 event or for the key to be seen, waits out a cycle already running, nudges at once when the
 bot is asleep, and then nudges until the outcome is `woke` or `cooldown`, a newer check begins,
 or 30 minutes pass. It prints one line saying which happened and exits 0. A listener runs it
-detached, at most one at a time, and logs its line. The Slack and WhatsApp listeners move to
-it too.
+detached, at most one at a time, and logs its line. The Slack listener and the WhatsApp waker
+run it the same way.
 
 ## Commands (`scripts/opsbot-google`)
 

@@ -14,7 +14,7 @@ skills/opsbot-host/
   scripts/bootstrap.sh      plain bash; runs before node exists; also `opsbot-host bootstrap`
 ```
 
-## Before it runs (root's steps, in the skill's README section)
+## Before it runs (root's steps, in the skill's SKILL.md)
 
 ```sh
 sudo useradd --create-home --shell /bin/bash <bot>

@@ -261,13 +261,13 @@ watermark itself (empty with none). During `check --peek` a heartbeat script als
 first stderr line reported as the reason; the items it printed before failing are
 still reported. The core drops an item whose key is already seen, so a script may
 over-report its window. A `monitor.d/` unit also gets `OPSBOT_CORE`, the absolute path of the core's
-shim, so it can run `$OPSBOT_CORE nudge --now`; its `OPSBOT_CONFIG` is the working-tree
+shim, so it can run `$OPSBOT_CORE wake backstop`; its `OPSBOT_CONFIG` is the working-tree
 file, since a unit outlives any one commit.
 
 | Directory | When | Contract |
 | --- | --- | --- |
 | `heartbeat.d/` | every `check` | a stream adapter: prints NDJSON items `{key, at, conv, kind: "group"\|"dm", from, text, ...}`; `key` is the typed seen key; optional `keys` is an array of more seen keys the item stands for (one digest row for a group of events); optional `report: false` marks the item's keys seen without showing it (the bot's own messages); optional `gate_word_void: "<why>"` says the item's author cannot give the gate word: a gate word in its text is flagged `gate_word: present, does not count: <why>` instead of `present`, and the field itself is not printed; exit 0 with no lines = nothing new; non-zero = this input failed, reported as degraded by the script's name |
-| `monitor.d/` | always on | a long-running watcher or a timed probe; `infra install` renders it as a user service (`monitor.d/<name>`) or timer (`monitor.d/<name>@<interval>`); it appends one line per event to a file named in `wake.files` (the session's monitor wakes on it) and also runs `<core> nudge --now` (the backstop) |
+| `monitor.d/` | always on | a long-running watcher or a timed probe; `infra install` renders it as a user service (`monitor.d/<name>`) or timer (`monitor.d/<name>@<interval>`); it appends one line per event to a file named in `wake.files` (the session's monitor wakes on it) and also runs `<core> wake backstop` for it (the backstop, which nudges only when the monitor has not started a cycle within the grace) |
 | `cycle.d/begin/` | after the lock, before `check` | housekeeping that must run first (a repo sync, a cache warm); non-zero aborts the cycle as degraded; each is timed, and one can be skipped for a cycle ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)) |
 | `cycle.d/end/` | after records, before the commit | what to show at the close: due promises, fixes not yet told, anything the operator should see this cycle; stdout is appended to the closing line |
 | `wake.d/` | every cold start | one section of the reground pack each (what is owed, open escalations, …); each capped to its share of the byte budget |
@@ -439,22 +439,22 @@ there are any, for trying a reply by hand.
 ```json
 "record": { "recall": [
   { "sheet": "work", "filter": "status=open", "at": "cold-start", "title": "In progress" },
-  { "sheet": "promises", "filter": "status=open due<=today", "at": "cycle-end", "title": "Due" }
+  { "sheet": "promises", "filter": ["status=open", "due<=today"], "at": "cycle-end", "title": "Due" }
 ] }
 ```
 
 | Key | Meaning |
 | --- | --- |
 | `sheet` | a sheet in the repo's `.gitsheets/` |
-| `filter` | a `gitsheets-axi` filter expression; `today` is the date in the bot's timezone |
+| `filter` | one `gitsheets-axi` filter clause as a string, or several as a list (all must hold); a clause whose value is `today` gets the date in the bot's timezone. Two clauses in one string are refused: a list holds them |
 | `at` | `cold-start` (a section of the pack, inside the `wake.d` budget), `cycle-end` (printed with the closing lines), or `item` (added to a check item whose `from` or `conv` matches the row's `match` field) |
 | `title` | the section's heading |
 | `fields` | the columns to print; default the sheet's first four |
 | `limit` | most rows shown; default 20, with "… N more" |
 
 The core runs each recall with `gitsheets-axi query` and prints the rows; a recall whose sheet
-is missing or whose query fails is one line saying so, and `settings validate` reports it. A
-recall never writes. `opsbot-core record status` lists each sheet in the repo, whether a recall
+is missing or whose query fails is one line saying so, and `settings validate` refuses it (exit
+1), as it refuses a malformed recall. A recall never writes. `opsbot-core record status` lists each sheet in the repo, whether a recall
 names it, and its open-row count by the recall's filter; a sheet no recall names is flagged.
 When paths under a sheet root hold what gitsheets left in the index (*The checkout and its
 remote*), it adds a `stale` line with their count, why they are there, and that `cycle end` or
@@ -949,7 +949,7 @@ other, in this order:
    become a loop that re-arms itself; the pack's rules are: arm it again at the end of every
    cycle when it is not armed and when it reports an expiry with nothing delivered, never two
    on one file, never a longer deadline, never a different command.
-2. **Out-of-band, the backstop.** The listener's `nudge --now`, which survives the session
+2. **Out-of-band, the backstop.** The listener's `wake backstop`, whose `nudge --now` survives the session
    and covers a session that never armed (a fresh start, a compaction that dropped the rule).
    **The monitor is armed from where the last check read to, never from "now".** `cycle
    begin` records each wake file's size as its check starts, and the arm call it prints starts
@@ -1042,7 +1042,8 @@ Otherwise it runs the full check, as before. A fast check:
   ran; a failed input makes the cycle degraded and the next check full;
 - runs `cycle.d/begin/` scripts only if they declare themselves quick (a file name ending
   `.fast`), so a repository sync does not run on every message;
-- prints the digest with one more line, `check: fast (<inputs>); full check due <HH:MMZ>`.
+- prints the digest with one more field, `fast: <inputs>; full check due <HH:MMZ>` (the inputs
+  comma-separated).
 
 `cycle begin --full` forces a full check. The watchdog, the outage record and `next-delay`
 count a fast cycle as a cycle. A quiet deadline (`cycle due`) is never fast.
@@ -1053,8 +1054,8 @@ this cycle's check. When any has grown it prints `arrived: <n> on <file>` and
 The session is awake and holding the context; ending the turn, arming a monitor and being
 woken by it costs three model calls and some seconds to reach the same `cycle begin`.
 
-**The listeners.** A listener whose nudge is refused because the session is mid-turn logs it
-once per wake and keeps waiting; a working session reaches `cycle end`, which reports the
+**The listeners.** A listener's `wake backstop` whose nudge is refused because the session is
+mid-turn notes it once per wake and keeps waiting; a working session reaches `cycle end`, which reports the
 arrival.
 
 ### Sleep
@@ -1083,8 +1084,8 @@ further call, and is woken from outside the model only when there is something t
   hold back the first wake of a sleep. The sleep timer is the only clock. Every
   `probe_minutes` it reads the wake files and runs `check --peek`, which costs no model
   call.
-- **Waking.** Any of: a new line in a wake file (a listener's `nudge --now` wakes at once
-  and is not held back by sleep), a peek that finds something or finds a stream failing,
+- **Waking.** Any of: a new line in a wake file (a listener's `wake backstop` nudges at once
+  while the bot is asleep, with no grace), a peek that finds something or finds a stream failing,
   the recorded due time, `max_minutes`, or the operator typing into the session. The wake
   types `loop.prompt` with the reason. `cycle begin` removes `.git/opsbot-sleep`, logs a
   `wake` entry with the reason and the seconds since the event, and the loop runs as usual.

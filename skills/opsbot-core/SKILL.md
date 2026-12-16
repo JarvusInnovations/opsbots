@@ -323,8 +323,6 @@ wakes it when there is something to do, and tells the operator once about a wake
 match `opsbot.json`, and with `sleep` set, the sleep state. The session must run as a named agent in the runtime (herdr) for the
 nudge to reach it.
 
-## Commands
-
 ## What the kit puts in every cold start
 
 `references/pack/*.md` ship with this skill and are read into the reground pack right
@@ -529,6 +527,8 @@ section carries their short form. When a request changes how the bot works:
    (`specs/skills/<name>.md`, from `templates/specs/skill.md`). The spec never gets steps.
 4. A routine for the workflow names the skill and holds no steps.
 5. Where the rules do not decide a case, the skill says "not defined".
+
+## Commands
 
 <!-- BEGIN GENERATED: command-reference -->
 

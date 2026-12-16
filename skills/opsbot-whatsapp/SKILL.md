@@ -258,7 +258,7 @@ when it is settled. After two disagreements, ask the operator in the same chat w
 | `screen` | the screen (Posting, above) | unset: nothing screened, the class still logged |
 | `post_log` | read only by `opsbot-core log migrate`: the file the decision log was kept in before the log branch; the log is `posts/whatsapp` on the log branch (`opsbot-core log read posts/whatsapp`) | `logs/whatsapp-posts.jsonl` |
 | `lookback` | how many events before the cursor the reader re-reads | `200` |
-| `ack_timeout_minutes` | how long the waker keeps nudging and waiting for the seen key | `30` |
+| `ack_timeout_minutes` | how long the waker waits for an item's key to be seen before it gives up marking it read (the nudging is `wake backstop`'s, with its own 30-minute limit) | `30` |
 | `wake_grace_seconds` | how long the waker waits for the session's own monitor before it nudges; `0` nudges at once (`status` says `differs` for anything but a whole number 0 or more) | `20` |
 
 `OPSBOT_WHATSAPP_AXI` in the environment names another whatsapp-axi binary for every piece.
