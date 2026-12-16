@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-16
+pr: 232
 depends: [slack-tagged-threads, slack-watch, slack-own-threads]
 specs:
   - specs/skills/opsbot-slack.md
@@ -53,19 +55,19 @@ own).
 
 ## Validation
 
-- [ ] The bot replies in a watched thread; a person's follow-up is recorded as `joined thread`,
+- [x] The bot replies in a watched thread; a person's follow-up is recorded as `joined thread`,
       gets the receipt, wakes at once, and is not a watch line.
-- [ ] A thread the bot never posted in stays watch-only, with no reaction; so do the root and
+- [x] A thread the bot never posted in stays watch-only, with no reaction; so do the root and
       the messages before the bot's first reply.
-- [ ] A restart keeps the joined thread (the file alone is enough); a line older than 90 days is
+- [x] A restart keeps the joined thread (the file alone is enough); a line older than 90 days is
       pruned and the thread is no longer joined.
-- [ ] `joined_threads: false` restores today's behaviour and writes no file; a bad value is
+- [x] `joined_threads: false` restores today's behaviour and writes no file; a bad value is
       `differs` in status and treated as off.
-- [ ] Under `listen_to: "operators"`, a non-operator's message in a joined thread is still a
+- [x] Under `listen_to: "operators"`, a non-operator's message in a joined thread is still a
       watch line (dropped outside a watched channel); an operator's is heard.
-- [ ] With `gate_word` set, a non-operator's item from a joined thread carries `gate_word_void`.
-- [ ] A peer's message in a joined thread follows the peer rules (watch or dropped outside its
+- [x] With `gate_word` set, a non-operator's item from a joined thread carries `gate_word_void`.
+- [x] A peer's message in a joined thread follows the peer rules (watch or dropped outside its
       channels); another app's is not heard either.
-- [ ] A group DM thread the bot replied in hears a person's later reply.
-- [ ] The reader adds `joined_note` to a joined-thread item only.
-- [ ] `bun run check`, type-check and the tests pass.
+- [x] A group DM thread the bot replied in hears a person's later reply.
+- [x] The reader adds `joined_note` to a joined-thread item only.
+- [x] `bun run check`, type-check and the tests pass.
