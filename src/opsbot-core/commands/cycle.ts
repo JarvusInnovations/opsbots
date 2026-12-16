@@ -53,7 +53,7 @@ import { kitHooksInFiles, worktreeHooksInFiles } from "./hook.js";
 import { basename, grownFiles, readWakeBase, readWakeRecord, recordWakeBase, scheduleLines, wakeCounts, wakeFiles, wakeLines } from "../wake.js";
 import { decideFast } from "../fast.js";
 import { runRecall } from "../record.js";
-import { clearSleep, decideSleep, readSleep, silenceFrom, sleepFieldLines, sleepLogLine, wakeLogLine, writeSleep, type SleepState } from "../sleep.js";
+import { clearSleep, decideSleep, readSleep, silenceFrom, sleepFieldLines, sleepLogLine, wakeLogLine, writeSleep, writeWoke, type SleepState } from "../sleep.js";
 
 /** A refused log push at `cycle begin`: a failed check, said out loud; the hold is kept so the
  * session ends the cycle as degraded. Nothing is lost: the commits stay on the local branch. */
@@ -204,7 +204,10 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
     }
   }
   if (slept) {
-    // the sleep is over: the file goes, and the log says why and how long the wake took
+    // the sleep is over: the wake is kept for the watchdog first (it counts silence from it), then
+    // the file goes, and the log says why and how long the wake took
+    const endedAt = nowMs();
+    try { writeWoke(root, slept, endedAt); } catch { /* the log's wake line is the watchdog's fallback */ }
     clearSleep(root);
     appendCycleLine(root, wakeLogLine(slept, nowMs()));
   }

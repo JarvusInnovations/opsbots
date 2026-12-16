@@ -293,6 +293,41 @@ export function sleepStatusLine(s: Settings, st: SleepState): string {
   return `asleep since ${hhmm(st.began)}, next look ${hhmm(next)}, wake by ${hhmm(wakeBy(s, st).at)}`;
 }
 
+/** `.git/opsbot-woke`: the last wake from sleep, written by the `cycle begin` that ends a sleep
+ * just before it removes `.git/opsbot-sleep`, so the watchdog counts silence from the wake
+ * (specs/skills/opsbot-core.md, The watchdog). `at` is when the sleep ended; `woken_at` when the
+ * wake was typed, null when none was. */
+export const WOKE_STATE = "opsbot-woke";
+
+export interface WokeState {
+  at: string;
+  woken_at: string | null;
+  reason: string;
+}
+
+export function writeWoke(root: string, st: SleepState, now: number): void {
+  const w: WokeState = { at: iso(now), woken_at: st.woken?.at ?? null, reason: st.woken?.reason ?? "a cycle began with no wake recorded" };
+  writeFileSync(gitPath(root, WOKE_STATE), `${JSON.stringify(w)}\n`);
+}
+
+export function readWoke(root: string): WokeState | null {
+  try {
+    const v = JSON.parse(readFileSync(gitPath(root, WOKE_STATE), "utf8"));
+    return v && typeof v === "object" && typeof v.at === "string" && parseIso(v.at) !== null ? (v as WokeState) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The end of the last sleep on the log: the last `wake` line's `at`, or null. */
+export function lastWakeLine(lines: LogLine[]): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (l.outcome === "wake" && typeof l.at === "string") return l.at;
+  }
+  return null;
+}
+
 export function sleepExists(root: string): boolean {
   return existsSync(sleepFile(root));
 }

@@ -149,7 +149,7 @@ skipped. A kit skill or the bot's own `bin/` extends the loop by dropping a scri
 | `cycle.d/begin/` | after the lock, before the check | housekeeping such as a repo sync; non-zero aborts the cycle as degraded. On a fast cycle only scripts named `*.fast` run. Each is timed; one over 60% of the 300 s limit on three cycles in a row is a `hook-times` item. While one is broken, `cycle begin --skip-hook <name>` runs the cycle without it, said and recorded, rather than running checks by hand |
 | `cycle.d/end/` | before the commit | what to show at the close; its stdout follows the closing line |
 | `wake.d/` | every cold start | one section of the pack each |
-| `escalate.d/` | when the core must reach the operator | the message on stdin; every script runs; at least one must succeed |
+| `escalate.d/` | when the core must reach the operator | the message on stdin, and `OPSBOT_ESCALATE_LEVEL` (`urgent` for a stop or an unanswered wake, `note` for a long turn without a cycle); every script runs; at least one must succeed |
 | `due.d/` | when a sleep is being decided | one line per thing due, `<ISO time> <what>`; the earliest is the sleep's wake time; a failure or a line with no time keeps the bot awake. The core adds the next time each routine becomes due |
 
 Every script gets `OPSBOT_ROOT`, `OPSBOT_CONFIG` (`opsbot.json` as committed at `HEAD`),
@@ -320,7 +320,17 @@ and one unit per `monitor.d/` script. With `sleep` set it adds the **sleep timer
 (`sleep tick` every `probe_minutes`): it compacts a session told to sleep once it is idle,
 wakes it when there is something to do, and tells the operator once about a wake no
 `cycle begin` answered within `watchdog_minutes`. While the bot sleeps, the nudge (without
-`--now`) and the watchdog stand down. `infra status` says which installed units no longer
+`--now`) and the watchdog stand down.
+
+The watchdog counts silence from the later of the last cycle and the last wake from sleep
+(`.git/opsbot-woke`, written by the `cycle begin` that ends a sleep), so a bot gets the whole
+`watchdog_minutes` after it wakes and the time asleep is never an outage. Past the limit it
+decides, in order: a cycle that holds the checkout is alive (`alive · a cycle holds the
+checkout since …`; an abandoned hold is not); a session mid-turn is alive up to
+`liveness.working_minutes` (180), then `working · working for N minutes without a cycle`,
+told to the operator once as a note (`OPSBOT_ESCALATE_LEVEL=note`) with no outage recorded;
+anything else is `stopped`, told once as urgent and recorded as a `stopped` outage from the
+start of the silence (after a wake, from the wake). `infra status` says which installed units no longer
 match `opsbot.json`, and with `sleep` set, the sleep state. The session must run as a named agent in the runtime (herdr) for the
 nudge to reach it.
 
@@ -622,7 +632,7 @@ section carries their short form. When a request changes how the bot works:
 
 ### Liveness (run by system timers)
 
-- `scripts/opsbot-core watchdog [--dry-run]` — When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps.
+- `scripts/opsbot-core watchdog [--dry-run]` — Silence counts from the later of the last cycle and the last wake from sleep. Past `watchdog_minutes`: a cycle holding the checkout is alive; a session mid-turn is alive up to `working_minutes`, then noted to the operator once (level `note`, no outage); otherwise tell the operator once per outage through `escalate.d/` (level `urgent`) and record a `stopped` outage from the start of the silence. Stands down while the bot sleeps.
 - `scripts/opsbot-core nudge [--now [--reason TEXT]] [--dry-run]` — Re-issue `loop.prompt` to the named agent when the loop is quiet, unlocked, past cooldown and idle. `--now` (for listeners) skips the quiet test. A `working` agent whose own session log shows its turn ended (background work only) is prompted anyway, with a note. While the bot sleeps only `--now` acts, and it wakes it. Every reply ends with `outcome:`, the word to test (the prose is for people): `woke` or `nudged` when the prompt was typed, `cooldown` when another nudge typed it moments ago or is typing it now (one nudge at a time holds the marker), `refused` for any other reason not to (lock, mid-turn, blocked, asleep, quiet), `cannot` (exit 1) when the runtime failed, `dry-run`.
 - `scripts/opsbot-core sleep tick [--dry-run]` — The sleep timer's tick (only with `sleep` set; a no-op while awake). Going down: types `/compact` once the session is idle. Asleep: wakes it with `<loop.prompt> (woken: <reason>)` on an operator message (a typed prompt; a slash command such as a hand-typed `/compact`, and the timer's own keystrokes, are not one), a wake-file line, the due time, `max_minutes`, or a `check --peek` exit of 10 or 20. A wake no `cycle begin` answers within `watchdog_minutes` is told once through `escalate.d/`. Exit 1 when the runtime or the operator could not be reached.
 - `scripts/opsbot-core infra install|uninstall|status [--dry-run]` — Render the watchdog and nudge timers, one unit per `monitor.d/` script, and with `sleep` set the sleep timer, from `opsbot.json`, each service with `host.path_prepend` then the bot user's login `PATH` (`bash -l` plus what `~/.bashrc` exports above its interactive guard), whichever shell runs it. Before writing it checks every command the units need (shebang interpreters, `requires:` lines, `git`, `herdr`, the shim's `node`) and refuses (exit 1, nothing written) when one the installed units or this shell can find would be lost, naming the directory and the fix; `--dry-run` prints the same check. `status` names stale units, a service whose `PATH` differs (`path-differs`, with the directories install would add and drop), a `commands` field, and recommends `install` only when it would not refuse; also the sleep state, an `escalate` warning when `opsbot.d/escalate.d/` holds no script, and a `runtime` line: whether the runtime adapter (herdr, the only one) finds the bot's session, or that the nudge cannot reach it.

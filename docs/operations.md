@@ -84,6 +84,21 @@ The watchdog tells you once, through `opsbot.d/escalate.d/`, when no cycle has l
 `liveness.watchdog_minutes` (60). The nudge tries first: every 10 minutes it types the loop
 prompt into an idle session that has been quiet for `nudge_minutes`.
 
+What the watchdog counts as alive, so it does not page you for a bot that is working:
+
+- **After a sleep.** Silence counts from the wake, not from the last cycle before the sleep, so
+  the bot gets the full 60 minutes after it wakes. Time asleep is never recorded as an outage.
+- **A cycle in progress.** A cycle that holds the checkout is alive (`alive · a cycle holds the
+  checkout since …`). A hold whose process is gone, or older than `lock_max_minutes`, is not.
+- **A long turn.** A session that is mid-turn (on your own long request, say) is alive up to
+  `liveness.working_minutes` (180). Past that the watchdog says `working · working for N
+  minutes without a cycle` and sends you one note, marked `OPSBOT_ESCALATE_LEVEL=note` for
+  the escalation scripts, not a page. No outage is recorded. If the turn ends and still no
+  cycle runs, the next watchdog run pages as for a stop.
+
+A page (`OPSBOT_ESCALATE_LEVEL=urgent`) records a `stopped` outage from the start of the
+silence: after a wake, from the wake.
+
 1. `$core` shows the last cycle, the lock and the next wake.
 2. `$core nudge --dry-run` says what the nudge would do and why (`outcome: refused`,
    `cannot`…).

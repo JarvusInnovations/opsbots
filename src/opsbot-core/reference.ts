@@ -175,7 +175,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
   {
     group: "Liveness (run by system timers)",
     commands: [
-      { usage: "watchdog [--dry-run]", summary: "When no cycle has logged within `watchdog_minutes`, tell the operator once per outage through `escalate.d/` and record it. Stands down while the bot sleeps." },
+      { usage: "watchdog [--dry-run]", summary: "Silence counts from the later of the last cycle and the last wake from sleep. Past `watchdog_minutes`: a cycle holding the checkout is alive; a session mid-turn is alive up to `working_minutes`, then noted to the operator once (level `note`, no outage); otherwise tell the operator once per outage through `escalate.d/` (level `urgent`) and record a `stopped` outage from the start of the silence. Stands down while the bot sleeps." },
       {
         usage: "nudge [--now [--reason TEXT]] [--dry-run]",
         summary: "Re-issue `loop.prompt` to the named agent when the loop is quiet, unlocked, past cooldown and idle. `--now` (for listeners) skips the quiet test. A `working` agent whose own session log shows its turn ended (background work only) is prompted anyway, with a note. While the bot sleeps only `--now` acts, and it wakes it. Every reply ends with `outcome:`, the word to test (the prose is for people): `woke` or `nudged` when the prompt was typed, `cooldown` when another nudge typed it moments ago or is typing it now (one nudge at a time holds the marker), `refused` for any other reason not to (lock, mid-turn, blocked, asleep, quiet), `cannot` (exit 1) when the runtime failed, `dry-run`.",
