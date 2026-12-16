@@ -527,6 +527,22 @@ function mergeScopeChanged(before, after) {
   const b = mergeScopeOf(after);
   return a === null || b === null || a !== b;
 }
+function sendScopeOf(text) {
+  if (text === null) return "undefined";
+  try {
+    let v = JSON.parse(text);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    for (const k of SEND_SCOPE_KEY.split(".")) v = v && typeof v === "object" && !Array.isArray(v) ? v[k] : void 0;
+    return canonicalJson(v);
+  } catch {
+    return null;
+  }
+}
+function sendScopeChanged(before, after) {
+  const a = sendScopeOf(before);
+  const b = sendScopeOf(after);
+  return a === null || b === null || a !== b;
+}
 function mergeSettingsProblems(v) {
   if (v === void 0) return [];
   if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
@@ -599,7 +615,7 @@ function requiredCheckProblems(rollup, required) {
   }
   return out;
 }
-var KIT_REPO, RELEASE_TAG_RE, GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
+var KIT_REPO, RELEASE_TAG_RE, GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, SEND_SCOPE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
 var init_guard = __esm({
   "src/shared/guard.ts"() {
     "use strict";
@@ -610,6 +626,7 @@ var init_guard = __esm({
     KIT_SCRIPTS_RE = /^\.agents\/skills\/(opsbot-[^/]+)\/scripts\//i;
     SETTINGS_FILE_NAME = "opsbot.json";
     MERGE_KEY = "merge";
+    SEND_SCOPE_KEY = "streams.gmail.send";
     REPO_RE = /^[\w.-]+\/[\w.-]+$/;
     LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
     MERGE_KEYS = ["repos", "authors", "ignore_checks", "required_checks"];
@@ -1103,6 +1120,8 @@ examples:
   if (paths.some((p) => p === SETTINGS_FILE_NAME)) {
     const changed = mergeScopeChanged(fileAt(repo, SETTINGS_FILE_NAME, pr.baseRefOid), fileAt(repo, SETTINGS_FILE_NAME, pr.headRefOid));
     check("merge-scope", !changed, `${SETTINGS_FILE_NAME} changes, its merge scope does not`, `changes merge in ${SETTINGS_FILE_NAME}, the merge command's scope: a person merges it`);
+    const sendChanged = sendScopeChanged(fileAt(repo, SETTINGS_FILE_NAME, pr.baseRefOid), fileAt(repo, SETTINGS_FILE_NAME, pr.headRefOid));
+    check("send-scope", !sendChanged, `${SETTINGS_FILE_NAME} changes, mail-send's scope does not`, `changes ${SEND_SCOPE_KEY} in ${SETTINGS_FILE_NAME}, mail-send's scope: a person merges it`);
   }
   if (pr.statusCheckRollup.length) {
     const bad = badChecks(pr.statusCheckRollup, ms.ignore_checks);
@@ -1148,7 +1167,7 @@ examples:
   const refused = rows.filter((r) => r.result === "refused");
   const head = { pr: name, url: pr.url, title: pr.title, head: pr.headRefOid, release: self.release, lock_hash: self.lockHash };
   if (refused.length) {
-    const help = guarded.length || rows.some((r) => r.result === "refused" && ["kit-code", "merge-scope", "release"].includes(r.check)) ? [`a person merges ${pr.url}, or the bot splits the change`] : ["fix the cause, then run the command again; --dry-run prints every check"];
+    const help = guarded.length || rows.some((r) => r.result === "refused" && ["kit-code", "merge-scope", "send-scope", "release"].includes(r.check)) ? [`a person merges ${pr.url}, or the bot splits the change`] : ["fix the cause, then run the command again; --dry-run prints every check"];
     print({ merge: { ...head, decision: "refused" }, ...args.dry ? { checks: rows } : { refused: refused.map(({ check: check2, detail }) => ({ check: check2, detail })) }, help });
     return 2;
   }
@@ -1211,7 +1230,7 @@ var init_merge = __esm({
 });
 
 // src/opsbot-github/version.ts
-var VERSION = true ? "v0.24.0-128-ge415e15" : "dev";
+var VERSION = true ? "v0.24.0-134-g78b772d" : "dev";
 
 // src/opsbot-github/bin.ts
 var argv = process.argv.slice(2);
