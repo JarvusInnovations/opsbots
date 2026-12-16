@@ -847,7 +847,8 @@ export function describe(event) {
 
 /**
  * The status rows for the optional settings, `<state> <piece> <detail>` each: listen_to,
- * intercept and files, only those that are set. Reads the file system for the commands'
+ * intercept and files, only those that are set; and `operators` when gate_word is set and no
+ * operator is. Reads the file system for the commands'
  * executability; never the network.
  */
 export function checkRows(cfg, root) {
@@ -861,6 +862,10 @@ export function checkRows(cfg, root) {
     else if (raw.listen_to === "operators") rows.push(`ok listen_to operators: DMs, group DMs and reactions from ${owners()} only; in a channel, any person who tags the bot is heard, and everyone in that thread, marked not from the operator`);
     else if (raw.listen_to === "trusted") rows.push(`ok listen_to trusted: DMs, group DMs and reactions from ${owners()}; and, marked from_trusted, ${s.trusted.length ? `${s.trusted.length} trusted user${s.trusted.length === 1 ? "" : "s"}, ` : ""}anyone in a group DM thread an operator or the bot started or an operator addressed the bot in, and anyone in a group DM an operator posts in; in a channel, any person who tags the bot is heard, and everyone in that thread`);
     else rows.push("ok listen_to anyone");
+  }
+  // the gate word counts only from an operator: with none set, no Slack item can give it
+  if (typeof cfg.gate_word === "string" && cfg.gate_word && s.operators.length === 0 && !s.escalateDm) {
+    rows.push("differs operators gate_word is set, but neither operators nor escalate_dm is: the gate word counts only from an operator, so no Slack message can give it");
   }
   if (raw.trusted !== undefined) {
     const { users, problems } = trustedList(raw.trusted, { botUser: s.botUser, operators: s.operators });

@@ -22,8 +22,8 @@ Inside the boundary, done without asking:
 
 Outside the boundary, or waiting for the operator's {{gate_word}}:
 
-- Sending anything in TK's (the organization's) name, spending, deleting, changing access, or
-  deploying.
+- Sending anything in TK's (the organization's) name, spending, deleting anything outside its
+  own scratch space (`.scratch/`), changing access, or deploying.
 - Changing `bin/`, `.github/`, `.claude/settings.json`, `.claude/settings.local.json`, or the
   kit's installed scripts and `skills-lock.json` other than as a published kit release: a
   person merges those, and the merge command and the sync refuse them.

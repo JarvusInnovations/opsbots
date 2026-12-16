@@ -49,6 +49,9 @@ slack-axi auth login --token xoxb-...
 slack-axi doctor          # the token works and has its scopes
 ```
 
+`doctor` warns that `search:read` is missing. A bot token cannot have that scope, and the bot
+does not need it.
+
 slack-axi keeps it in its own store, which only the bot's user can read. A bot token puts
 slack-axi in bot mode, so every message goes out as the bot.
 
@@ -103,6 +106,12 @@ Merge both blocks into `opsbot.json` and fill in two ids:
 - `escalate_dm`: the id of the bot's DM with you (`D…`). Open a DM with the bot in Slack; the
   id is in the conversation's details, or in the URL in a browser.
 
+If you set a `gate_word`, also add `"operators": ["<your user id, U…>"]`. The gate word counts
+only from an operator: the people in `operators`, and anyone in the `escalate_dm` DM. From
+anyone else, in a DM, a channel or a thread, the check marks it `does not count: not from an
+operator`, whoever may talk to the bot. With `escalate_dm` alone, your gate word counts only in
+that DM; with neither set, it counts nowhere on Slack, and `opsbot-slack status` says so.
+
 If `opsbot.json` already has a `wake.files` list, add the entry to it. Commit `opsbot.json`
 and `opsbot.d/`, then check the committed file:
 
@@ -141,6 +150,11 @@ To bring it into a channel, `/invite @<bot>` there and @mention it. Once a perso
 thread, it hears everyone in that thread for 90 days. It does not hear a channel thread nobody
 tagged it in, unless you list the channel in `streams.slack.watch`.
 
+The bot is not told when it is added to a channel. After you invite it to a channel it should
+follow, @mention it there and ask, or add the channel's id to `watch` yourself. Messages posted
+before the channel is on the list are not recorded; the bot can read them back with
+`slack-axi read <channel>`.
+
 The bot posts through one command, `opsbot-slack post`. It refuses to post as anyone but the
 bot, refuses a mention that would notify nobody, and stops two bots answering each other
 forever. Allow it in `.claude/settings.json` by its path:
@@ -164,6 +178,7 @@ Each is a key under `streams.slack`, described in the skill's
 | What you see | Why | Fix |
 | --- | --- | --- |
 | A cycle is degraded: `no Slack events file at …; is the listener running? (opsbot-core infra status)` | The listener has not run yet | `$core infra install`; then `journalctl --user -u opsbot-mybot-monitor-10-slack-listener` |
+| Your own gate word shows `gate_word: present, does not count: not from an operator` | You are not in `streams.slack.operators`, and the message was not in the `escalate_dm` DM | Add your user id (`U…`) to `operators`, commit, and ask again |
 | `status`: `app-token missing` | No app-level token file | Step 3, the `xapp-` token |
 | The listener will not start | The token file is readable by others | `chmod 600 ~/.config/mybot/slack-app-token` |
 | `slack-axi: signed in, but not in bot mode` | slack-axi holds a user token | `slack-axi auth login --token xoxb-...` with the Bot User OAuth Token |

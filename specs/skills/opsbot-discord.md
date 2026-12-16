@@ -233,6 +233,15 @@ content_note?}`
 - The marks and notes are the Slack reader's, word for word where the rule is the same, so the
   core flags a gate word in a peer's, another bot's or a non-operator's text as
   `gate_word: present, does not count: <why>`.
+- The gate word counts only from an operator, on every path, as in
+  [opsbot-slack](opsbot-slack.md#the-gate-word): with `gate_word` set in `opsbot.json`, every
+  item whose `from` is neither `operator_user_id` nor in `operators` carries `gate_word_void`
+  (`from a peer bot` or `from another app` when one of those applies, else `not from an
+  operator`), whatever `listen_to`, DM, mention, thread or `watch` kept it. An operator's item
+  carries none. An unset `operator_user_id` (which `status` already reports) and an empty
+  `operators` name no one, so then no item can give the word. Through v0.34.0 the mark came
+  only with `from_operator: false`, which the listener sets only under `listen_to` `operators`
+  or `trusted`, so under `anyone` a stranger's DM or @mention carried none.
 - `joined_late` on a late tag says the earlier messages were never items and how to read them
   (`opsbot-discord read <thread>`).
 - `content_note`, on an event marked `empty_content`, says Discord delivered the message with no
