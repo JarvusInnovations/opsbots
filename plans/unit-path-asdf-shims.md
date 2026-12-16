@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-16
+pr: 228
 depends: [unit-path-gate]
 specs:
   - specs/skills/opsbot-core.md
@@ -62,17 +64,17 @@ Out: changing the bootstrap (it is right); reading `environment.d`.
 
 ## Validation
 
-- [ ] The real bootstrap writes its block above the guard, in `~/.bashrc` only; the login
+- [x] The real bootstrap writes its block above the guard, in `~/.bashrc` only; the login
       `PATH` has the shims.
-- [ ] Under asdf exec's `PATH`, `infra install` on that host passes with no `host.path_prepend`
+- [x] Under asdf exec's `PATH`, `infra install` on that host passes with no `host.path_prepend`
       (and fails under the old rule).
-- [ ] The shims below the guard still refuse, and the help names `~/.asdf/shims`, never
+- [x] The shims below the guard still refuse, and the help names `~/.asdf/shims`, never
       `installs/`.
-- [ ] A tool with no shim is lost with `asdf reshim` in the fix.
-- [ ] `host.path_prepend: [shims]` with the versioned directory first on the shell's `PATH`:
+- [x] A tool with no shim is lost with `asdf reshim` in the fix.
+- [x] `host.path_prepend: [shims]` with the versioned directory first on the shell's `PATH`:
       `changed: node … now <shims>/node, was <installs>/node`, no refusal, no help.
-- [ ] A system copy in place of a managed install: installs, with `DOWNGRADE` in the dry run and
+- [x] A system copy in place of a managed install: installs, with `DOWNGRADE` in the dry run and
       in `status`, naming the shims directory.
-- [ ] A versioned `host.path_prepend` entry: a warning in `settings validate` and `infra status`
+- [x] A versioned `host.path_prepend` entry: a warning in `settings validate` and `infra status`
       naming the shims directory; no refusal.
-- [ ] Full suite, `bun run check`, `bun run type-check`.
+- [x] Full suite, `bun run check`, `bun run type-check`.

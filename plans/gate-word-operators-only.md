@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-16
+pr: 228
 depends: []
 specs:
   - specs/skills/opsbot-slack.md
@@ -50,14 +52,14 @@ the kit; a separate question). Unifying WhatsApp's wording (`not an operator`) w
 
 ## Validation
 
-- [ ] Slack: listen_to open, a non-operator's DM, @mention, reaction and watched message are void;
+- [x] Slack: listen_to open, a non-operator's DM, @mention, reaction and watched message are void;
       the operator's DM, anyone's message in `escalate_dm`, and the operator's watched message
       are not.
-- [ ] Slack: a peer's item keeps `from a peer bot`.
-- [ ] Slack: no `operators` (unset or `[]`) and no `escalate_dm` makes every item void, and
+- [x] Slack: a peer's item keeps `from a peer bot`.
+- [x] Slack: no `operators` (unset or `[]`) and no `escalate_dm` makes every item void, and
       `status` shows `differs operators`; `escalate_dm` alone names its DM only.
-- [ ] Slack: without `gate_word`, no mark is added.
-- [ ] Slack: the core's check prints `present, does not count: not from an operator` for the
+- [x] Slack: without `gate_word`, no mark is added.
+- [x] Slack: the core's check prints `present, does not count: not from an operator` for the
       stranger's DM and `present` for the operator's.
-- [ ] Discord: the same for a DM, a mention and a watched message; a listed operator counts.
-- [ ] Full suite, `bun run check`, `bun run type-check`.
+- [x] Discord: the same for a DM, a mention and a watched message; a listed operator counts.
+- [x] Full suite, `bun run check`, `bun run type-check`.
