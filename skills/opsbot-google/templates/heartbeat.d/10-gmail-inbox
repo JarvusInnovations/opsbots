@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gws-axi
 // heartbeat.d: new mail in the bot's Gmail mailboxes (streams.gmail.accounts), as check items,
 // installed by the opsbot-google skill. It reads through `gws-axi gmail search` and `gws-axi gmail
 // read` only, as the bot's own grant there; the library refuses any other gws-axi call, so it never

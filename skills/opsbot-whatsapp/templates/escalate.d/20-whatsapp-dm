@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# requires: node whatsapp-axi
 # escalate.d: reach the operator in WhatsApp, installed by the opsbot-whatsapp skill. The core
 # pipes the message on stdin (the watchdog's outage notice, for one). It is sent once, opening
 # with the bot's mark, to the chat named in streams.whatsapp.escalate_chat (an operator's direct

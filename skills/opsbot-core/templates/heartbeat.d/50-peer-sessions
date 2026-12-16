@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: agent-recall-axi
 // heartbeat.d: a peer session as a stream. Copy into the bot's opsbot.d/heartbeat.d/.
 //
 // A bot that hands work to a long-lived peer session (a dev foreman beside a project lead)

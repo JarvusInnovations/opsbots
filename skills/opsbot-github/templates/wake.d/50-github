@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gh git
 // wake.d: one section of the cold-start pack, installed by the opsbot-github skill: the open pull
 // requests and issues that are the operator's (streams.github.operator is the author, an
 // assignee, or asked to review), and those the bot's own records link to (git grep over

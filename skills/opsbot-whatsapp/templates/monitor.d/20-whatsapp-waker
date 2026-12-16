@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: whatsapp-axi
 // monitor.d: the WhatsApp waker, installed by the opsbot-whatsapp skill. `opsbot-core infra
 // install` runs it as a user service. The account's whatsapp-axi daemon does the listening: it
 // appends one line per kept event to its wake file ({account, seq, kind}, no content), and that

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 # Shim so the bundled CLI can be invoked as `scripts/opsbot-host <command>`.
 # Never run this with node: it is bash. The bundle beside it is the CLI.
+# requires: node
 exec node "$(dirname "$0")/opsbot-host.mjs" "$@"
