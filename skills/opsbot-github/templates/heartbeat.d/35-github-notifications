@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gh
 // heartbeat.d: GitHub notifications as check items, installed by the opsbot-github skill, for a
 // bot that acts for one person and is signed in to gh as that person. GitHub's notifications are
 // the list of what asks for them; this reads it and nothing else.

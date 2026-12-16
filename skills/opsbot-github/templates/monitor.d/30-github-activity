@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gh
 // monitor.d: a person's activity on the bot's GitHub repos wakes the loop, installed by the
 // opsbot-github skill. `opsbot-core infra install` runs it as a user service. Every poll_seconds
 // (60) it reads four lists per repo in streams.github.repos, each with the ETag of its last answer

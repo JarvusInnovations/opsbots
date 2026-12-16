@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// requires: gh git
 // heartbeat.d: GitHub activity as check items, installed by the opsbot-github skill. Reads only,
 // through `gh api graphql` with the login gh is signed in as. Never comments, labels, reviews,
 // merges or marks anything read.
