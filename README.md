@@ -31,15 +31,17 @@ is:
 ```text
 I want to set up my own ops bot with the opsbots kit: https://github.com/JarvusInnovations/opsbots
 
-Read docs/agent-bootstrap.md in that repository first and follow it. It tells you what to ask
-me, what I must do myself, the order of the steps, and where to stop.
+Clone that repository into a scratch directory and check out its latest release tag. Read
+docs/agent-bootstrap.md there first and follow it. It tells you what to ask me, what I must do
+myself, the order of the steps, and where to stop.
 
 Do not create accounts, install apps or post anywhere without my go-ahead.
 ```
 
 The agent interviews you, tells you what only you can do (the bot's Linux user, its chat
-identity, a private git repo), then walks the setup with you and drafts the bot's rule card
-from your answers. What it reads is [docs/agent-bootstrap.md](docs/agent-bootstrap.md).
+identity, its GitHub account and Claude Code sign-in, a private git repo, and starting its
+session from your terminal), then walks the setup with you and drafts the bot's rule card from
+your answers. What it reads is [docs/agent-bootstrap.md](docs/agent-bootstrap.md).
 
 To do it by hand instead: [manual setup](docs/manual-setup.md) is the short form with the
 commands, and [getting started](docs/getting-started.md) is the full walk-through with what
