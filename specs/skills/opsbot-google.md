@@ -11,10 +11,12 @@ with no content to a wake file; a reader then fetches what arrived: the skill's 
 (new mail, and the mail the bot's mailboxes sent) or the bot's. The Chat listener only wakes: the
 bot's own chat reader reads the message. It is the third channel skill
 (`opsbot-<channel>` in [architecture](../architecture.md#the-composition)), and the first that
-**listens and reads, and never sends**: no listener, reader or heartbeat of it sends, drafts,
-labels, archives or deletes mail. The only parts that change a mailbox are the optional
+**listens and reads**: no listener, reader or heartbeat of it sends, drafts, labels, archives or
+deletes mail. The only parts that change a mailbox are the optional
 [mailbox-admin scripts](#mailbox-admin-optional), which no heartbeat runs and which the bot runs
-only on its operator's word, each time.
+only on its operator's word, each time. The only part that sends is
+[`mail-send`](#sending-mail-mail-send): three narrow kinds of mail, to recipients a person
+listed, on a send-only grant of its own.
 
 The three listeners are independent, and the Gmail readers work without the push (they then read at
 each check). A bot installs any of them.
@@ -39,6 +41,7 @@ skills/opsbot-google/
   templates/heartbeat.d/15-gmail-push       health of the Gmail push; prints no items
   templates/heartbeat.d/25-meet-transcripts items for transcripts, and the Meet push's health
   templates/infra/gmail/, meet/, chat/      an OpenTofu module per source for the cloud objects, no defaults
+  scripts/opsbot-google-mail.mjs            GENERATED from src/opsbot-google/: mail-send and mail-login
 ```
 
 Outside the repo, on the bot's user, all created mode 0600 in 0700 directories:
@@ -48,6 +51,7 @@ Outside the repo, on the bot's user, all created mode 0600 in 0700 directories:
 | `~/.config/<bot>/google-push-token.json` (`token_file`) | the listener's own OAuth grant: `{client_id, client_secret, refresh_token, access_token, expires_at, scope}` |
 | `~/.cache/<bot>/gmail-push.jsonl`, `meet-push.jsonl`, `chat-push.jsonl` (`wake_file`) | the wake files; each must be in `wake.files` with its `inputs` |
 | `~/.cache/<bot>/gmail-push-state.json`, `meet-push-state.json`, `chat-push-state.json` | watch or subscription expiry (per space for Chat), the history cursor, standing problems, last pull |
+| `~/.config/<bot>/mail-send-token.json` (`streams.gmail.send.token_file`) | `mail-send`'s own grant, `gmail.send` and `userinfo.email` only: `{client_id, client_secret, refresh_token, access_token, expires_at, scope}`, written by `mail-login` |
 
 ## Settings (`streams.gmail_push`, `streams.meet_push`, `streams.chat_push` in `opsbot.json`)
 
@@ -349,6 +353,177 @@ read-only guard.
 
 Replaying filters over existing mail (a backfill) is not in the kit yet.
 
+## Sending mail (`mail-send`)
+
+> How the bot uses it (which kind fits, the dry run, the send) is the skill's
+> [SKILL.md](../../skills/opsbot-google/SKILL.md#sending-mail-mail-send). This section is the
+> contract.
+
+One command sends from one mailbox, three kinds of mail and nothing else. It was distilled from
+two running bots that each built the same tool; the MIME reading and composing is theirs, proven
+on real mail.
+
+| Kind | What goes out | Recipients |
+| --- | --- | --- |
+| `forward <message-or-thread-id>` | one existing message (a thread id means its latest), shaped as Gmail's web UI forwards it: `Fwd:` subject (leading `Re:`/`Fwd:`/`Fw:` dropped, never doubled), Gmail's forwarded-message block (From, Date in Gmail's format in the bot's `timezone`, Subject, To, Cc), the original body inline, its attachments re-attached (unless `--no-attach`), its inline images kept inline, `In-Reply-To` and `References` set to the original and the send naming its thread, so the mailbox keeps the forward with what it forwards. An optional note (`--note` or `--note-file`) goes above it | `--to`, and `--cc` when given; no Bcc |
+| `copy-in <thread-id>` | a reply-all on the thread's latest message, in the thread, whose only typed line is `Copying in <names>` (`A`, `A and B`, `A, B and C`), then Gmail's `On <date> <from> wrote:` and the message quoted (`>` per line), attachments re-attached unless `--no-attach`, inline images kept | To: the message's Reply-To (or From) and its To; Cc: its Cc and the `--cc` addresses; the mailbox and its `aliases` dropped; on the mailbox's own message, its To and Cc |
+| `note` | a new message, no thread, no attachments, no HTML: `--subject` and `--body` (or `--body-file`), then a blank line and the attribution line | `--to`, and `--cc` when given; no Bcc |
+
+Each is `text/plain`, plus `text/html` when the original has HTML, UTF-8 quoted-printable, nested
+in `multipart/alternative`, `related` (inline images) and `mixed` (attachments) as Gmail nests
+them. The original is decoded (base64, quoted-printable, 7bit, 8bit; any charset Node's
+`TextDecoder` knows; nested multiparts; format=flowed) and whatever cannot be carried faithfully
+is **refused, never sent degraded**: an unknown transfer encoding or charset, a body that does
+not decode, a multipart with no boundary or no closing delimiter, a body split across several
+text parts, an encrypted message, a header that does not decode, a recipient list that does not
+parse to plain addresses.
+
+### The guards, in code
+
+- **The mailbox is a setting.** `account` names it; no argument names an account, a From, a
+  subject of a forward or copy-in, or a body of one. The From is `"<from_name>" <account>`.
+- **Recipients.** Every address added (`--to`, `--cc`) passes, before anything is read:
+  - a strict shape, refused, never cleaned: lowercase ASCII letters and digits with single `.`,
+    `_` or `-` between them, `@`, then a domain of lowercase ASCII labels (letters, digits, inner
+    `-`) with at least one dot. A display name, angle brackets, quotes, spaces, a control
+    character or line break, a non-ASCII or lookalike letter, a trailing dot and a comma inside an
+    address all fail it. A `+tag` passes only when that exact address is in `allow`. Input that
+    is printable ASCII is lowercased first; nothing else is changed;
+  - `allow`: the exact address is listed, or its domain is listed as `@domain` and it has no
+    `+tag`. A domain entry matches that domain exactly, never a subdomain;
+  - never the mailbox itself or one of its `aliases`; never on both `--to` and `--cc`; at most
+    `max_added` in one send; on a copy-in, not already on the thread.
+  There is no Bcc flag; `--bcc` is refused by name.
+- **Kept with the owner.** A forward or copy-in is refused, whatever the gate word, when the
+  thread carries a label in `keep_labels` (or one under it: `Held` keeps `Held/Board`), when
+  an address in `keep_addresses` is on the message's From, To, Cc or Reply-To, or when its
+  subject reads as a sign-in or verification code. Labels are read from Gmail at run time.
+- **Only received or sent mail.** The message must be in the mailbox outside spam and trash, not
+  a draft, and have a Message-ID; a copy-in's id must be a thread id.
+- **The bot's own text is capped, attributed and screened.** A forward's note (`max_note_chars`,
+  `max_note_lines`) and a note's subject (`max_subject_chars`, one line) and body
+  (`max_body_chars`, `max_body_lines`) are normalised (line ends to LF, trailing blanks and blank
+  edge lines dropped, nothing else) and refused when empty, over a cap (never cut), holding a
+  control character other than LF and tab, U+2028/2029, a bidi control or U+FEFF, a line that
+  reads as Gmail's forwarded-message separator, or a line that reads as the attribution line
+  (compared after NFKC, without variation selectors and zero-width characters, whitespace folded,
+  lowercased: it contains the attribution line, starts with the line's first words (up to a
+  bracket, comma or colon, such as `written by mybot`) once its leading symbols are dropped, or
+  carries the bot's `mark`). The attribution line follows the text: a note's body, a
+  blank line, the line; a forward's note, a blank line, the line, a blank line, the forwarded
+  block (in HTML the same three as Gmail's typed-text divs, the note escaped, never markup). A
+  forward without a note and a copy-in carry no text of the bot's and no attribution: the
+  copy-in's one line is fixed and its names come from `names`, never from an argument.
+  `--note-file` and `--body-file` read only a regular UTF-8 file under the repo's `.scratch/`
+  (after symlinks), at most 16 KB; stdin is never read. A flag where a value should be
+  (`--note --apply`) is a usage error, so a dry run is never swallowed into a send.
+- **The screen.** Before the send prints its verdict (dry run included, as Slack's post does),
+  the bot's text (a forward's note; a note's subject and body) goes through `screen` with the
+  kit's screen contract ([opsbot-slack](opsbot-slack.md#the-screen): `{draft,
+  destination_class, policy}` in, `{verdict}` out). The class is `internal` when every recipient
+  of the outgoing message is at the mailbox's own domain, else `external`. `block` or a screen
+  failure refuses the send. **Without `screen`, nothing is screened**, the kit's convention for
+  every guarded post: the dry run says so and the ledger records `screen: "skipped"`. A copy-in
+  and a forward without a note have no text of the bot's and are never screened.
+- **Size.** The original (when attachments are carried) and the composed message are each at most
+  `max_megabytes`.
+- **Dry run unless `--apply`.** Without it (or with `--check`) the command reads everything a
+  send would read, applies every rule, screens, and prints the From, To, Cc, Subject, threading,
+  the whole of the bot's text and the plain body (long bodies cut with a marker), each attachment
+  and inline image by type and size, whether the send may go unasked, and the screen's verdict.
+  It needs no send token. `--check` with `--apply` is a usage error.
+- **The gate word.** `kinds` lists the kinds the bot may use, each `{unasked: true|false}`; a
+  kind not listed is refused. With `--apply`, a kind that is not `unasked` sends only with
+  `--gate-word <WORD>`, where `WORD` is `opsbot.json`'s `gate_word`; an `unasked` kind needs it
+  too for a send whose source (forward, copy-in) or text (note) the ledger shows already went to
+  one of the same recipients, and when the ledger cannot be read. The flag is the bot's
+  statement that the operator typed the gate word for this send: code cannot see who said it, so
+  the rule card and the check's `gate_word` flag remain the judge
+  ([permissions](../permissions.md)). A gated kind with no `gate_word` in `opsbot.json` is a
+  settings problem.
+- **The send-only grant.** The send uses its own token file (`token_file`), holding only
+  `gmail.send` and `userinfo.email`, so the credential that sends can read, label or delete
+  nothing. Reads go through `gws-axi` as the bot's grant there (`gws-axi` does not send). Before
+  each send the token file must be 0600, and Google's `tokeninfo` must say the token is the
+  `account`'s (`email_verified`) and holds `gmail.send`; anything else refuses. The token is never
+  printed, logged or put in an error.
+- **The send scope is a person's merge.** `streams.gmail.send` in `opsbot.json` is guarded like
+  `merge`: the merge command and the repo sync refuse a change to it
+  ([permissions](../permissions.md)), so the bot cannot widen whom it may mail.
+
+### `gws-axi` calls
+
+`mail-send` makes only these, refusing any other before it runs: `gws-axi gmail read <id> --raw
+--out <file in a private temporary directory> --account <account>` (the raw message), and
+`gws-axi gmail search --account <account> --query <q> --limit 1` with `q` one of
+`rfc822msgid:<id>` (its thread and labels) and `in:drafts rfc822msgid:<id>` (a draft). The
+temporary directory is removed whatever happens.
+
+### The ledger
+
+Every run that gets past usage appends one record to the `mail-sends` ledger on the log branch
+through the kit's log client library: `{at, kind, mode: "check" | "apply", outcome: "checked" |
+"refused" | "sent" | "failed" | "unknown", account, source?, thread?, to, cc, added, subject_sha256?,
+text_chars?, text_sha256?, attachments, attachment_bytes, bytes?, unasked?, gate_word, screen,
+refused?, error?, sent_id?, sent_thread?}`. Ids, addresses, counts, sizes and SHA-256 of the
+text, never the text, the subject or a file name. `sent_id` is the field the sent reader's
+`own_send_log: "ledger:mail-sends"` reads. The bot declares the ledger in `log.ledgers`
+(`"mail-sends": ["kind", "mode", "outcome"]`). With `--apply`, before anything is read, the
+command refuses when the ledger is not declared or the checkout does not write the log. A record
+of a dry run or a refusal that cannot be written is a warning on stderr. A record of a send that
+cannot be written is exit 3: the command says loudly that the mail **was sent**, prints the
+record to append by hand, and never sends it again. `failed` is a send Gmail refused (nothing
+went out); `unknown` is a connection that failed during the upload, or an answer with no message
+id: the command says Gmail may or may not have taken it, to look in the mailbox's Sent mail
+before trying again, and never says nothing was sent.
+
+### The login (`mail-login`)
+
+`opsbot-google mail-login --client <client.json> [--paste]`, run by the operator, never by the
+bot: Google's installed-app flow with PKCE for exactly `gmail.send` and `userinfo.email`, with
+`account` as the login hint. It prints the consent URL and waits on a `127.0.0.1` port for the
+redirect, or with `--paste` takes the redirect's address (or the bare code). It asks Google's
+`tokeninfo` whose token it got: anyone but `account` writes nothing and exits 1. Otherwise it
+writes `token_file` 0600 in 0700 directories, prints its path and the scopes, never the token.
+
+### Settings (`streams.gmail.send`)
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `account` | the mailbox that sends, a plain address | required |
+| `from_name` | the From display name | none: the bare address |
+| `aliases` | other addresses of the same mailbox: dropped from a reply-all, never a recipient | `[]` |
+| `allow` | who may be added: plain addresses (a `+tag` only here), and `@domain` for every plain address at exactly that domain | required, at least one |
+| `names` | `{address: name}`: the copy-in's names (an added address with no name refuses the copy-in: no name is guessed) and a forward's or note's To display | `{}` |
+| `kinds` | `{forward?, copy-in?, note?}`, each `{unasked: true \| false}` | required, at least one |
+| `keep_labels`, `keep_addresses` | labels and addresses that keep a thread with its owner | `[]` |
+| `attribution` | the line after the bot's text, one line, at most 200 characters | `<mark> Written by <display_name> (AI), an ops bot` |
+| `max_added` | addresses added in one send (1 to 50) | `5` |
+| `max_note_chars`, `max_note_lines` | a forward's note | `1000`, `20` |
+| `max_subject_chars`, `max_body_chars`, `max_body_lines` | a note | `120`, `2000`, `30` |
+| `max_megabytes` | the original and the composed message (1 to 35) | `24` |
+| `token_file` | the send-only grant | `~/.config/<name>/mail-send-token.json` |
+| `screen` | as `streams.slack.screen` (`command`, `policy.internal`, `policy.external`, `timeout_seconds`, `key_file`) | unset: nothing is screened |
+
+`settings validate` (and the command itself) refuses an unknown key, a bad shape, an `allow` entry
+that is not a plain address or `@domain`, the mailbox or an alias in `allow`, a `names` key not
+in `allow` by exact address or domain, a name that is not a plain name, a kind other than the
+three, a gated kind with no `gate_word`, and `streams.gmail.send` without `mail-sends` in
+`log.ledgers`. No default names an address. With no `streams.gmail.send` the command refuses and
+says what to set.
+
+### Exit codes
+
+0 sent, or checked · 1 refused or failed, nothing sent · 2 bad usage · 3 sent, but the ledger
+record could not be written (the record is printed; never send again).
+
+### What is tested only against stand-ins
+
+The tests run the command against a stand-in `gws-axi` and a stand-in Google (token, `tokeninfo`
+and the upload endpoint), with the kit's test double of the core for the ledger. The shape of
+`gws-axi gmail read --raw --out`'s output (`id:` and `thread_id:` lines) and of its search table
+is taken from the bots it came from, not re-checked against Google here.
+
 ## The Meet listener
 
 1. **Subscription.** A Workspace Events subscription on the account's user resource for the
@@ -408,7 +583,9 @@ run it the same way.
 | `install [--source gmail\|gmail-read\|meet\|chat\|both\|all\|<list>] [--admin] [--dry-run] [--force]` | copies that source's scripts into `opsbot.d/` (`gmail`: the push listener, its heartbeat and the two readers; `gmail-read`: the readers alone), and with `--admin` the mailbox-admin scripts into `bin/`; prints the settings blocks (`streams.gmail` with the first account it knows), the `wake.files` entries in `{file, inputs}` form (the Gmail entry naming `15-gmail-push` and `10-gmail-inbox`), and the next commands. Never writes `opsbot.json` | 0 · 2 |
 | `login --source … --client <file> [--paste]` | [The credential](#the-credential) | 0 · 1 · 2 |
 | `ensure [--source …] [--dry-run]` | creates or renews the watch and the subscriptions now (for Chat, one line per space, a refused one as polled, and one for the new-space subscription; 1 when a space is neither subscribed nor polled, or the new-space subscription failed) | 0 · 1 |
-| `status` | one row each, `ok`, `missing` or `differs` with the fix: settings complete; token file present, 0600, with the scopes; the Pub/Sub objects reachable; the watch or subscription and its expiry; last pull; standing problems; each script matching its template; the units active; each wake file in `wake.files` with inputs. For the readers (under `gmail-read`, or under `gmail` when `streams.gmail` is set or a reader is installed): the settings; each account readable (one `gws-axi gmail search --limit 1`); each reader, and each installed admin script, matching its template. For Chat, one row per space: its type and whether its subscription is `ACTIVE` and not lapsed, `ok` and polled (naming Google's refusal), or the error that kept it from either; `chat new spaces` (with `new_space_events`: the subscription, or a token without `chat.memberships.readonly`, `differs` with the `login` command); `chat reactions` (when a reaction is set: `differs` with the `login` command while the token lacks `chat.messages.reactions.create`) | 0 · 1 |
+| `mail-send forward\|copy-in\|note …` | [Sending mail](#sending-mail-mail-send) | 0 · 1 · 2 · 3 |
+| `mail-login --client <file> [--paste]` | [The login](#the-login-mail-login) | 0 · 1 · 2 |
+| `status` | one row each, `ok`, `missing` or `differs` with the fix: settings complete; token file present, 0600, with the scopes; the Pub/Sub objects reachable; the watch or subscription and its expiry; last pull; standing problems; each script matching its template; the units active; each wake file in `wake.files` with inputs. For the readers (under `gmail-read`, or under `gmail` when `streams.gmail.accounts` is set or a reader is installed): the settings; each account readable (one `gws-axi gmail search --limit 1`); each reader, and each installed admin script, matching its template. For Chat, one row per space: its type and whether its subscription is `ACTIVE` and not lapsed, `ok` and polled (naming Google's refusal), or the error that kept it from either; `chat new spaces` (with `new_space_events`: the subscription, or a token without `chat.memberships.readonly`, `differs` with the `login` command); `chat reactions` (when a reaction is set: `differs` with the `login` command while the token lacks `chat.messages.reactions.create`) | 0 · 1 |
 
 ## Rules
 
@@ -440,10 +617,18 @@ run it the same way.
 - No default names a project, an address or a zone. Why: the listeners this came from carried
   their first bot's in every fallback.
 - `install` prints settings and never writes them.
-- Listens and reads; never sends. No listener, reader or heartbeat sends, drafts, labels,
+- Listens and reads. No listener, reader or heartbeat sends, drafts, labels,
   archives, marks read or deletes, and the readers' one `gws-axi` wrapper refuses anything but a
-  read. The one write is a Chat reaction, opt-in, under a scope that can do nothing else. Why: a bot that reads mail every few minutes must not be one bad line away from changing
+  read. The one write of the listeners is a Chat reaction, opt-in, under a scope that can do nothing else. Why: a bot that reads mail every few minutes must not be one bad line away from changing
   the mailbox; a guard in code holds where a rule in prose does not.
+- Mail goes out only through `mail-send`, three kinds, to recipients a person listed, on a grant
+  that can only send. Why: two bots each built this tool because their operators asked for it;
+  one guarded command in the kit beats a copy per bot, and a narrow send in code beats a broad
+  one judged in prose. It is the one place the bot sends in a mailbox's name without a person
+  pressing send ([principles](../principles.md#the-bot-speaks-for-itself)), so its scope is a
+  person's merge and its own words are marked as AI.
+- A refusal is never routed around, and the bot's text is never cleaned into shape. Why: an
+  address or a note that is "fixed" is one the bot chose, not one a person allowed.
 - Sender addresses are cut to the domain unless `privacy` is `"full"`. Why: an item goes into the
   session, the log and every digest; a domain is enough to triage by, and a body is opt-in.
 - Cap-and-hold, never a silent cut. Why: an input that drops the rest of a burst looks exactly

@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-128-ge415e15" : "dev";
+    VERSION = true ? "v0.24.0-145-gad8e865" : "dev";
   }
 });
 
@@ -1938,11 +1938,11 @@ var init_reference = __esm({
         commands: [
           {
             usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this."
+            summary: "Refuse (exit 2, with the install commands) when `agent-recall-axi` is not found on this shell's `PATH`, which the session inherits, or on the units' `PATH`: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took; `--dry-run` refuses the same way. Otherwise launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
-            summary: "Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, mentions and attention, promised times, delegation, worktrees, changing yourself, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`."
+            summary: "Print the reground pack: the rule card, the kit's sections (house style, the console and the record, issue and pull request references with the bot's tags, look before you ask, mentions and attention, promised times, delegation, worktrees, changing yourself, what the session log says, the live wake to arm), each `wake.d/` section, then each `cold-start` recall's rows (both inside the wake budget), the last 48 hours of the cycle log (with one line when the memory review is due and a few naming the other due routines), the untrusted-memory line; the routines section rides when the bot has a routine definition. `--write` also makes sure `.scratch/` exists and is git-excluded, writes the pack to `.scratch/opsbot-core/reground.md`, sets the pending flag and records the session log's path for `cycle` and `nudge`."
           },
           {
             usage: "gate check",
@@ -2060,7 +2060,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "init [--name <bot>] [--surface slack|whatsapp|google-chat|discord|none] [--dry-run]",
-            summary: "Scaffold a bot in this checkout, empty or not: a minimal `opsbot.json` (`name` from `--name` or the directory, the host's time zone, a dispatcher on the schedule monitor, herdr, `repo_sync: sync`), the rule-card stub at the path it names, the two-line `bin/start`, `CLAUDE.md` with the \"Routine operations\" section, and a `.claude/settings.json` allowing the core's command (and with `--surface slack`, `whatsapp` or `discord` its guarded `post`). Never overwrites a file: each that exists is listed under `skipped` (with an existing `opsbot.json`, its names and `rule_card` are used). Prints the next steps, every file and command by its full path. `--dry-run` writes nothing. Exit 2 outside a git checkout, or on a bad name or surface."
+            summary: 'Scaffold a bot in this checkout, empty or not: a minimal `opsbot.json` (`name` from `--name` or the directory, the host\'s time zone, a dispatcher on the schedule monitor, herdr, `repo_sync: sync`), the rule-card stub at the path it names, the two-line `bin/start`, `CLAUDE.md` with the "Routine operations", "What is in your context" and "Skills and specs" sections, and a `.claude/settings.json` allowing the core\'s command (and with `--surface slack`, `whatsapp` or `discord` its guarded `post`). Never overwrites a file: each that exists is listed under `skipped` (with an existing `opsbot.json`, its names and `rule_card` are used). Prints the next steps, every file and command by its full path. `--dry-run` writes nothing. Exit 2 outside a git checkout, or on a bad name or surface.'
           },
           {
             usage: "hook install|uninstall|status [--scope project|global] [--dir PATH]",
@@ -2068,7 +2068,7 @@ var init_reference = __esm({
           },
           { usage: "ask-check [--hook] [--transcript PATH]", summary: "With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0." },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
+          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice; and no `agent-recall-axi` on this `PATH`, which `start` refuses without. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal)." }
         ]
       }
     ];
@@ -2126,6 +2126,22 @@ function mergeScopeChanged(before, after) {
   const b = mergeScopeOf(after);
   return a === null || b === null || a !== b;
 }
+function sendScopeOf(text) {
+  if (text === null) return "undefined";
+  try {
+    let v = JSON.parse(text);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    for (const k of SEND_SCOPE_KEY.split(".")) v = v && typeof v === "object" && !Array.isArray(v) ? v[k] : void 0;
+    return canonicalJson(v);
+  } catch {
+    return null;
+  }
+}
+function sendScopeChanged(before, after) {
+  const a = sendScopeOf(before);
+  const b = sendScopeOf(after);
+  return a === null || b === null || a !== b;
+}
 function mergeSettingsProblems(v) {
   if (v === void 0) return [];
   if (!v || typeof v !== "object" || Array.isArray(v)) return ["merge must be an object"];
@@ -2159,7 +2175,7 @@ function mergeSettingsProblems(v) {
   }
   return out;
 }
-var GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
+var GUARDED_PATHS, LOCK_FILE, KIT_SCRIPTS_RE, SETTINGS_FILE_NAME, MERGE_KEY, SEND_SCOPE_KEY, REPO_RE, LOGIN_RE, MERGE_KEYS;
 var init_guard = __esm({
   "src/shared/guard.ts"() {
     "use strict";
@@ -2168,6 +2184,7 @@ var init_guard = __esm({
     KIT_SCRIPTS_RE = /^\.agents\/skills\/(opsbot-[^/]+)\/scripts\//i;
     SETTINGS_FILE_NAME = "opsbot.json";
     MERGE_KEY = "merge";
+    SEND_SCOPE_KEY = "streams.gmail.send";
     REPO_RE = /^[\w.-]+\/[\w.-]+$/;
     LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
     MERGE_KEYS = ["repos", "authors", "ignore_checks", "required_checks"];
@@ -2284,7 +2301,12 @@ function guardedChange(root, commit, files) {
     if (changed.length) return { path: lock, kind: "kit" };
   }
   const cfg = files.find((p) => p === SETTINGS_FILE_NAME);
-  if (cfg !== void 0 && mergeScopeChanged(parent ? showAt(root, parent, cfg) : null, showAt(root, commit, cfg))) return { path: cfg, kind: "merge-scope" };
+  if (cfg !== void 0) {
+    const before = parent ? showAt(root, parent, cfg) : null;
+    const after = showAt(root, commit, cfg);
+    if (mergeScopeChanged(before, after)) return { path: cfg, kind: "merge-scope" };
+    if (sendScopeChanged(before, after)) return { path: cfg, kind: "send-scope" };
+  }
   return null;
 }
 function guardedCommit(root) {
@@ -2303,6 +2325,7 @@ function guardedReason(g) {
   const base2 = `commit ${g.commit.slice(0, 12)} (${g.subject}) changes ${g.path}, a path a person merges`;
   if (g.kind === "kit") return `${base2} unless it is a kit release: land a kit update by pull request through opsbot-github merge`;
   if (g.kind === "merge-scope") return `${base2} when it changes the merge scope (merge in opsbot.json)`;
+  if (g.kind === "send-scope") return `${base2} when it changes mail-send's scope (streams.gmail.send in opsbot.json)`;
   return base2;
 }
 function pushCommits(root) {
@@ -3893,6 +3916,174 @@ var init_config = __esm({
   }
 });
 
+// src/opsbot-google/send-settings.ts
+function allowed(addr, allow) {
+  if (allow.includes(addr)) return true;
+  if (!isPlain(addr)) return false;
+  return allow.includes(`@${domainOf(addr)}`);
+}
+function rawSend(cfg) {
+  if (!isObj3(cfg) || !isObj3(cfg.streams) || !isObj3(cfg.streams.gmail)) return void 0;
+  return cfg.streams.gmail.send;
+}
+function sendProblems(cfg) {
+  const v = rawSend(cfg);
+  if (v === void 0) return [];
+  const p = "streams.gmail.send";
+  if (!isObj3(v)) return [`${p} must be an object`];
+  const out = [];
+  for (const k of Object.keys(v)) if (k !== "//" && !KEYS2.includes(k)) out.push(`${p}.${k} is not a setting (${KEYS2.join(", ")})`);
+  const account = v.account;
+  if (typeof account !== "string" || !isPlain(account)) out.push(`${p}.account must be the mailbox's plain address (lowercase, no name or brackets)`);
+  if (v.from_name !== void 0 && (typeof v.from_name !== "string" || !v.from_name.trim() || v.from_name.length > 80 || BAD_TEXT.test(v.from_name) || /["\\<>]/.test(v.from_name))) {
+    out.push(`${p}.from_name must be one line of plain text, at most 80 characters, without quotes, backslashes or angle brackets`);
+  }
+  const addrList = (k, plainOnly) => {
+    const x = v[k];
+    if (x === void 0) return [];
+    if (!Array.isArray(x)) {
+      out.push(`${p}.${k} must be a list of addresses`);
+      return [];
+    }
+    const ok = [];
+    for (const a of x) {
+      if (typeof a !== "string" || !(isPlain(a) || !plainOnly && isTagged(a))) out.push(`${p}.${k} holds ${JSON.stringify(a)}, which is not a plain lowercase address`);
+      else ok.push(a);
+    }
+    return ok;
+  };
+  const aliases = addrList("aliases", false);
+  const self = /* @__PURE__ */ new Set([typeof account === "string" ? account : "", ...aliases]);
+  const allow = v.allow;
+  if (!Array.isArray(allow) || allow.length === 0) out.push(`${p}.allow must list at least one address or @domain`);
+  else {
+    for (const a of allow) {
+      if (typeof a !== "string" || !(isPlain(a) || isTagged(a) || DOMAIN_ENTRY_RE.test(a))) out.push(`${p}.allow holds ${JSON.stringify(a)}, which is neither a plain lowercase address nor @domain`);
+      else if (self.has(a)) out.push(`${p}.allow holds ${a}, the mailbox itself`);
+    }
+    if (new Set(allow).size !== allow.length) out.push(`${p}.allow names an entry twice`);
+  }
+  const allowStrs = Array.isArray(allow) ? allow.filter((a) => typeof a === "string") : [];
+  if (v.names !== void 0) {
+    if (!isObj3(v.names)) out.push(`${p}.names must be an object from address to name`);
+    else for (const [a, n] of Object.entries(v.names)) {
+      if (a === "//") continue;
+      if (!(isPlain(a) || isTagged(a)) || !allowed(a, allowStrs)) out.push(`${p}.names: ${JSON.stringify(a)} is not an address allow lets in`);
+      if (typeof n !== "string" || !NAME_RE.test(n.trim())) out.push(`${p}.names[${JSON.stringify(a)}] must be a plain name (letters, spaces, ' . -)`);
+    }
+  }
+  if (!isObj3(v.kinds) || Object.keys(v.kinds).filter((k) => k !== "//").length === 0) out.push(`${p}.kinds must name at least one of ${KINDS.join(", ")}, each {"unasked": true|false}`);
+  else {
+    const gate = isObj3(cfg) && typeof cfg.gate_word === "string" && cfg.gate_word ? cfg.gate_word : "";
+    for (const [k, o] of Object.entries(v.kinds)) {
+      if (k === "//") continue;
+      if (!KINDS.includes(k)) {
+        out.push(`${p}.kinds.${k} is not a kind (${KINDS.join(", ")})`);
+        continue;
+      }
+      if (!isObj3(o) || Object.keys(o).some((x) => x !== "unasked" && x !== "//") || o.unasked !== void 0 && typeof o.unasked !== "boolean") {
+        out.push(`${p}.kinds.${k} must be {"unasked": true|false}`);
+        continue;
+      }
+      if (o.unasked !== true && !gate) out.push(`${p}.kinds.${k} waits for the gate word, but opsbot.json has no gate_word: set one, or "unasked": true`);
+    }
+  }
+  const strList = (k) => {
+    const x = v[k];
+    if (x === void 0) return;
+    if (!Array.isArray(x) || !x.every((s) => typeof s === "string" && s.trim() !== "" && !BAD_TEXT.test(s))) out.push(`${p}.${k} must be a list of non-empty strings`);
+  };
+  strList("keep_labels");
+  addrList("keep_addresses", false);
+  if (v.attribution !== void 0 && (typeof v.attribution !== "string" || !v.attribution.trim() || [...v.attribution].length > ATTRIBUTION_MAX || BAD_TEXT.test(v.attribution))) {
+    out.push(`${p}.attribution must be one line of text, at most ${ATTRIBUTION_MAX} characters`);
+  }
+  for (const [k, [, lo, hi]] of Object.entries(CAPS)) {
+    const x = v[k];
+    if (x !== void 0 && !(Number.isInteger(x) && x >= lo && x <= hi)) out.push(`${p}.${k} must be a whole number from ${lo} to ${hi}`);
+  }
+  if (v.token_file !== void 0 && (typeof v.token_file !== "string" || !/^(\/|~\/)/.test(v.token_file))) out.push(`${p}.token_file must be an absolute path or one under ~/`);
+  if (v.screen !== void 0) {
+    const s = v.screen;
+    if (!isObj3(s)) out.push(`${p}.screen must be an object, as streams.slack.screen`);
+    else {
+      for (const k of Object.keys(s)) if (k !== "//" && !SCREEN_KEYS.includes(k)) out.push(`${p}.screen.${k} is not a screen setting`);
+      if (typeof s.command !== "string" || !s.command.trim()) out.push(`${p}.screen.command must be a path inside the repo`);
+      if (s.policy !== void 0) {
+        if (!isObj3(s.policy)) out.push(`${p}.screen.policy must be an object with internal and/or external lists`);
+        else for (const [k, l] of Object.entries(s.policy)) {
+          if (k === "//") continue;
+          if (k !== "internal" && k !== "external") out.push(`${p}.screen.policy.${k} is not a class (internal, external)`);
+          else if (!Array.isArray(l) || l.some((x) => typeof x !== "string" || !x)) out.push(`${p}.screen.policy.${k} must be a list of repo paths`);
+        }
+      }
+      for (const k of ["timeout_seconds", "cache_seconds"]) if (s[k] !== void 0 && !(Number.isInteger(s[k]) && s[k] >= (k === "timeout_seconds" ? 1 : 0))) out.push(`${p}.screen.${k} must be a whole number`);
+      if (s.key_file !== void 0 && (typeof s.key_file !== "string" || !/^(\/|~\/)/.test(s.key_file))) out.push(`${p}.screen.key_file must be an absolute path or one under ~/`);
+    }
+  }
+  const ledgers = isObj3(cfg) && isObj3(cfg.log) && isObj3(cfg.log.ledgers) ? cfg.log.ledgers : {};
+  if (!(LEDGER in ledgers)) out.push(`${p} needs the ${LEDGER} ledger declared: add "${LEDGER}": ["kind", "mode", "outcome"] to log.ledgers`);
+  return out;
+}
+var KINDS, LEDGER, KEYS2, SCREEN_KEYS, CAPS, ATTRIBUTION_MAX, LABEL, DOMAIN, LOCAL, PLAIN_RE, TAGGED_RE, DOMAIN_ENTRY_RE, NAME_RE, tooLong, isPlain, isTagged, domainOf, isObj3, BAD_TEXT, EXAMPLE_BLOCK;
+var init_send_settings = __esm({
+  "src/opsbot-google/send-settings.ts"() {
+    "use strict";
+    KINDS = ["forward", "copy-in", "note"];
+    LEDGER = "mail-sends";
+    KEYS2 = [
+      "account",
+      "from_name",
+      "aliases",
+      "allow",
+      "names",
+      "kinds",
+      "keep_labels",
+      "keep_addresses",
+      "attribution",
+      "max_added",
+      "max_note_chars",
+      "max_note_lines",
+      "max_subject_chars",
+      "max_body_chars",
+      "max_body_lines",
+      "max_megabytes",
+      "token_file",
+      "screen"
+    ];
+    SCREEN_KEYS = ["command", "policy", "timeout_seconds", "cache_seconds", "key_file"];
+    CAPS = {
+      max_added: [5, 1, 50],
+      max_note_chars: [1e3, 1, 1e4],
+      max_note_lines: [20, 1, 200],
+      max_subject_chars: [120, 1, 250],
+      max_body_chars: [2e3, 1, 2e4],
+      max_body_lines: [30, 1, 400],
+      max_megabytes: [24, 1, 35]
+    };
+    ATTRIBUTION_MAX = 200;
+    LABEL = "[a-z0-9]+(?:-[a-z0-9]+)*";
+    DOMAIN = `${LABEL}(?:\\.${LABEL})+`;
+    LOCAL = "[a-z0-9]+(?:[._-][a-z0-9]+)*";
+    PLAIN_RE = new RegExp(`^${LOCAL}@${DOMAIN}$`);
+    TAGGED_RE = new RegExp(`^${LOCAL}\\+[a-z0-9]+(?:[._-][a-z0-9]+)*@${DOMAIN}$`);
+    DOMAIN_ENTRY_RE = new RegExp(`^@${DOMAIN}$`);
+    NAME_RE = /^[\p{L}\p{M}](?:[\p{L}\p{M}' .-]{0,78}[\p{L}\p{M}.])?$/u;
+    tooLong = (a) => a.length > 254 || a.split("@")[0].length > 64;
+    isPlain = (a) => PLAIN_RE.test(a) && !tooLong(a);
+    isTagged = (a) => TAGGED_RE.test(a) && !tooLong(a);
+    domainOf = (a) => a.slice(a.lastIndexOf("@") + 1);
+    isObj3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    BAD_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
+    EXAMPLE_BLOCK = `"streams": { "gmail": { "send": {
+    "account": "ops@example.org", "from_name": "Example Ops",
+    "allow": ["pat@example.org", "@example.org"], "names": { "pat@example.org": "Pat Doe" },
+    "kinds": { "forward": { "unasked": false }, "copy-in": { "unasked": false }, "note": { "unasked": false } }
+  } } },
+  "log": { "ledgers": { "${LEDGER}": ["kind", "mode", "outcome"] } }`;
+  }
+});
+
 // src/opsbot-core/settings.ts
 import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
@@ -3919,33 +4110,33 @@ function wakeEntries(v) {
   }
   return out;
 }
-function isObj3(v) {
+function isObj4(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function keysOf(o) {
   return Object.keys(o).filter((k) => k !== "//");
 }
 function pathPrependProblems(host) {
-  if (!isObj3(host) || host.path_prepend === void 0) return [];
+  if (!isObj4(host) || host.path_prepend === void 0) return [];
   const v = host.path_prepend;
   if (!Array.isArray(v)) return ["host.path_prepend must be a list of directories (strings)"];
   return v.filter((d) => typeof d !== "string" || !PATH_ENTRY_RE.test(d)).map((d) => `host.path_prepend: ${JSON.stringify(d)} must be an absolute directory or one under ~/, with no ':', whitespace, '%', '$', quote or backslash`);
 }
 function pathPrepend(host) {
-  if (!isObj3(host) || !Array.isArray(host.path_prepend)) return [];
+  if (!isObj4(host) || !Array.isArray(host.path_prepend)) return [];
   return host.path_prepend.filter((d) => typeof d === "string" && PATH_ENTRY_RE.test(d));
 }
 function worktreesRoot(host) {
-  if (!isObj3(host) || !isObj3(host.worktrees)) return null;
+  if (!isObj4(host) || !isObj4(host.worktrees)) return null;
   const r = host.worktrees.root;
   return typeof r === "string" && r.trim() ? r : null;
 }
 function validateSettings(raw) {
   const problems = [];
-  if (!isObj3(raw)) return ["the file is not a JSON object"];
-  const allow = (o, where, allowed) => {
+  if (!isObj4(raw)) return ["the file is not a JSON object"];
+  const allow = (o, where, allowed2) => {
     for (const k of keysOf(o)) {
-      if (!allowed.includes(k)) problems.push(`unknown key ${where}${k}`);
+      if (!allowed2.includes(k)) problems.push(`unknown key ${where}${k}`);
     }
   };
   const str2 = (o, k, where, required, re, hint) => {
@@ -3973,7 +4164,7 @@ function validateSettings(raw) {
       if (required) problems.push(`missing required key ${where}${k}`);
       return null;
     }
-    if (!isObj3(v)) {
+    if (!isObj4(v)) {
       problems.push(`${where}${k} must be an object`);
       return null;
     }
@@ -4007,7 +4198,7 @@ function validateSettings(raw) {
     "console",
     "merge"
   ]);
-  str2(raw, "name", "", true, NAME_RE, "must be lowercase letters, digits and dashes, starting with a letter");
+  str2(raw, "name", "", true, NAME_RE2, "must be lowercase letters, digits and dashes, starting with a letter");
   str2(raw, "mark", "", true);
   str2(raw, "display_name", "", false, /^[^\n]+$/, "must be one line");
   str2(raw, "timezone", "", false);
@@ -4092,15 +4283,16 @@ function validateSettings(raw) {
   const streams = obj(raw, "streams", "", false);
   if (streams) {
     for (const k of keysOf(streams)) {
-      if (!isObj3(streams[k])) problems.push(`streams.${k} must be an object`);
+      if (!isObj4(streams[k])) problems.push(`streams.${k} must be an object`);
     }
     for (const e of STREAM_ENV) {
       const st = streams[e.stream];
-      if (!isObj3(st) || !(e.key in st)) continue;
+      if (!isObj4(st) || !(e.key in st)) continue;
       const v = st[e.key];
       if (typeof v !== "string" || !/^(\/|~\/)/.test(v)) problems.push(`streams.${e.stream}.${e.key} must be an absolute path or one under ~/ (got ${JSON.stringify(v)})`);
     }
-    if (isObj3(streams.discord)) problems.push(...discordProblems(streams.discord));
+    if (isObj4(streams.discord)) problems.push(...discordProblems(streams.discord));
+    problems.push(...sendProblems(raw));
   }
   problems.push(...mergeSettingsProblems(raw.merge));
   const host = obj(raw, "host", "", false);
@@ -4128,7 +4320,7 @@ function validateSettings(raw) {
     }
   }
   if (raw.memory !== void 0 && raw.memory !== false) {
-    if (!isObj3(raw.memory)) problems.push("memory must be an object ({dir, review_days}) or false");
+    if (!isObj4(raw.memory)) problems.push("memory must be an object ({dir, review_days}) or false");
     else {
       allow(raw.memory, "memory.", ["dir", "review_days"]);
       posInt(raw.memory, "review_days", "memory.");
@@ -4148,7 +4340,7 @@ function validateSettings(raw) {
     for (const k of ["ledgers", "state"]) {
       const v = log[k];
       if (v === void 0) continue;
-      if (!isObj3(v)) {
+      if (!isObj4(v)) {
         problems.push(`log.${k} must be an object: each name with the list of fields a record must carry`);
         continue;
       }
@@ -4174,7 +4366,7 @@ function validateSettings(raw) {
     for (const k of ["after_minutes", "probe_minutes", "max_minutes"]) posInt(sleep, k, "sleep.");
     if (sleep.compact !== void 0 && typeof sleep.compact !== "boolean") problems.push("sleep.compact must be true or false");
     if (typeof sleep.probe_minutes === "number" && sleep.probe_minutes > 60) problems.push("sleep.probe_minutes must be 60 or less");
-    const loopSchedule = isObj3(raw.loop) ? raw.loop.schedule : void 0;
+    const loopSchedule = isObj4(raw.loop) ? raw.loop.schedule : void 0;
     if (loopSchedule !== "monitor") {
       problems.push("sleep requires loop.schedule to be monitor: the prompt is then a plain message the sleep timer can type, and there is no self-paced loop to end");
     }
@@ -4182,12 +4374,12 @@ function validateSettings(raw) {
   return problems;
 }
 function referenceProblems(v) {
-  if (!isObj3(v)) return ["references must be an object ({repos})"];
+  if (!isObj4(v)) return ["references must be an object ({repos})"];
   const problems = [];
   for (const k of keysOf(v)) if (k !== "repos") problems.push(`unknown key references.${k}`);
   const repos = v.repos;
   if (repos === void 0) return problems;
-  if (!isObj3(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
+  if (!isObj4(repos)) return [...problems, 'references.repos must be an object of tag to repository ({"OPS": "owner/repo"})'];
   const byRepo = /* @__PURE__ */ new Map();
   for (const tag2 of keysOf(repos)) {
     const repo = repos[tag2];
@@ -4203,7 +4395,7 @@ function referenceProblems(v) {
   return problems;
 }
 function referenceRepos(v) {
-  if (!isObj3(v) || !isObj3(v.repos)) return {};
+  if (!isObj4(v) || !isObj4(v.repos)) return {};
   const out = {};
   for (const tag2 of keysOf(v.repos)) {
     const repo = v.repos[tag2];
@@ -4315,25 +4507,25 @@ function withDefaults(raw, root) {
     repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
-    check: { full_minutes: isObj3(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
-    sleep: isObj3(raw.sleep) ? {
+    check: { full_minutes: isObj4(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes },
+    sleep: isObj4(raw.sleep) ? {
       after_minutes: pick(raw.sleep.after_minutes, DEFAULT_SLEEP.after_minutes),
       probe_minutes: pick(raw.sleep.probe_minutes, DEFAULT_SLEEP.probe_minutes),
       max_minutes: pick(raw.sleep.max_minutes, DEFAULT_SLEEP.max_minutes),
       compact: pick(raw.sleep.compact, DEFAULT_SLEEP.compact)
     } : null,
     memory: raw.memory === false ? null : {
-      dir: isObj3(raw.memory) && typeof raw.memory.dir === "string" ? raw.memory.dir.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : DEFAULT_MEMORY.dir,
-      review_days: isObj3(raw.memory) && typeof raw.memory.review_days === "number" ? raw.memory.review_days : DEFAULT_MEMORY.review_days
+      dir: isObj4(raw.memory) && typeof raw.memory.dir === "string" ? raw.memory.dir.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : DEFAULT_MEMORY.dir,
+      review_days: isObj4(raw.memory) && typeof raw.memory.review_days === "number" ? raw.memory.review_days : DEFAULT_MEMORY.review_days
     },
     routines: {
-      dir: cleanDir(isObj3(raw.routines) ? raw.routines.dir : void 0, DEFAULT_ROUTINES.dir)
+      dir: cleanDir(isObj4(raw.routines) ? raw.routines.dir : void 0, DEFAULT_ROUTINES.dir)
     },
     record: { recall: recallEntries(raw.record) },
     log: {
-      branch: isObj3(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH,
-      ledgers: logNames(isObj3(raw.log) ? raw.log.ledgers : void 0),
-      state: logNames(isObj3(raw.log) ? raw.log.state : void 0)
+      branch: isObj4(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH,
+      ledgers: logNames(isObj4(raw.log) ? raw.log.ledgers : void 0),
+      state: logNames(isObj4(raw.log) ? raw.log.state : void 0)
     },
     references: { repos: referenceRepos(raw.references) },
     console: { ask_check: askCheckOf(raw.console) },
@@ -4343,7 +4535,7 @@ function withDefaults(raw, root) {
 }
 function logNames(v) {
   const out = {};
-  if (!isObj3(v)) return out;
+  if (!isObj4(v)) return out;
   for (const [name, fields] of Object.entries(v)) {
     if (name === "//" || !Array.isArray(fields)) continue;
     out[name] = fields.filter((f) => typeof f === "string" && f !== "");
@@ -4380,7 +4572,7 @@ function parseSettingsText(text, where) {
     return { raw: null, problems: [`${where} is not JSON: ${e.message}`] };
   }
   const problems = validateSettings(raw);
-  return { raw: isObj3(raw) ? raw : null, problems };
+  return { raw: isObj4(raw) ? raw : null, problems };
 }
 function loadSettings(root) {
   const text = showHead(root, SETTINGS_FILE);
@@ -4427,12 +4619,12 @@ function regexProblem(v, where, needGroup = false) {
   return null;
 }
 function consoleProblems(v) {
-  if (!isObj3(v)) return ["console must be an object ({ask_check})"];
+  if (!isObj4(v)) return ["console must be an object ({ask_check})"];
   const problems = [];
   for (const k of keysOf(v)) if (k !== "ask_check") problems.push(`unknown key console.${k}`);
   const a = v.ask_check;
   if (a === void 0) return problems;
-  if (!isObj3(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
+  if (!isObj4(a)) return [...problems, "console.ask_check must be an object ({sheet, ...})"];
   for (const k of keysOf(a)) if (!ASK_KEYS.includes(k)) problems.push(`unknown key console.ask_check.${k}`);
   if (typeof a.sheet !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(a.sheet)) problems.push("console.ask_check.sheet must name the gitsheet that holds the asks");
   if (a.open !== void 0 && (typeof a.open !== "string" || !a.open.trim())) problems.push('console.ask_check.open must be a gitsheets filter such as "status=open"');
@@ -4452,7 +4644,7 @@ function consoleProblems(v) {
   return problems;
 }
 function askCheckOf(v) {
-  if (!isObj3(v) || !isObj3(v.ask_check) || consoleProblems(v).length) return null;
+  if (!isObj4(v) || !isObj4(v.ask_check) || consoleProblems(v).length) return null;
   const a = v.ask_check;
   return {
     sheet: a.sheet,
@@ -4463,7 +4655,7 @@ function askCheckOf(v) {
     operator: typeof a.operator === "string" ? a.operator.trim() : "the operator"
   };
 }
-var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, PATH_ENTRY_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE, STREAM_ENV, ASK_KEYS;
+var SETTINGS_FILE, LOOP_MODES, MODE_AUTOCOMPACT, LOOP_SCHEDULES, MODE_MODEL, DEFAULT_MEMORY, DEFAULT_ROUTINES, DEFAULT_CHECK, DEFAULT_SLEEP, LOG_NAME_RE, LEDGER_RESERVED, DEFAULT_CADENCE, DEFAULT_LIVENESS, MONITOR_NUDGE_MINUTES, NAME_RE2, AGENT_RE, HM_RE, CADENCE_SECONDS, LIVENESS_KEYS, ONE_HOUR, LOG_BRANCH_RE, PATH_ENTRY_RE, REFERENCE_TAG, REFERENCE_REPO, INSTALLED_CORE, STREAM_ENV, ASK_KEYS;
 var init_settings = __esm({
   "src/opsbot-core/settings.ts"() {
     "use strict";
@@ -4476,6 +4668,7 @@ var init_settings = __esm({
     init_treehouse();
     init_askcheck();
     init_config();
+    init_send_settings();
     init_guard();
     SETTINGS_FILE = "opsbot.json";
     LOOP_MODES = ["strategist", "dispatcher"];
@@ -4506,7 +4699,7 @@ var init_settings = __esm({
       interval_minutes: 10
     };
     MONITOR_NUDGE_MINUTES = 35;
-    NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
+    NAME_RE2 = /^[a-z][a-z0-9-]{0,31}$/;
     AGENT_RE = /^[a-z][a-z0-9_-]{0,31}$/;
     HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
     CADENCE_SECONDS = ["hot", "warm", "quiet_working", "quiet", "night", "cap"];
@@ -5073,7 +5266,7 @@ function parseDefinition(file, text) {
   }
   const problems = [];
   const p = (msg) => problems.push(`${where}: ${msg}`);
-  for (const k of Object.keys(fm)) if (!KEYS2.includes(k)) p(`unknown key ${k} (allowed: ${KEYS2.join(", ")})`);
+  for (const k of Object.keys(fm)) if (!KEYS3.includes(k)) p(`unknown key ${k} (allowed: ${KEYS3.join(", ")})`);
   const str2 = (k) => {
     const v = fm[k];
     if (v === void 0) return null;
@@ -5254,7 +5447,7 @@ function addedAt(root, file) {
   const t = r.code === 0 ? r.stdout.trim() : "";
   return t && !Number.isNaN(Date.parse(t)) ? t : null;
 }
-var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS2, DOW;
+var DAY2, CADENCE_DAYS, OUTCOMES, ID_RE, HM_RE2, DATE_RE, KEYS3, DOW;
 var init_routine_store = __esm({
   "src/opsbot-core/routine-store.ts"() {
     "use strict";
@@ -5267,7 +5460,7 @@ var init_routine_store = __esm({
     ID_RE = /^[a-z0-9][a-z0-9-]{1,60}$/;
     HM_RE2 = /^([01]\d|2[0-3]):([0-5]\d)$/;
     DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-    KEYS2 = ["id", "title", "cadence", "every", "at", "days", "since", "active", "owner", "hands_to"];
+    KEYS3 = ["id", "title", "cadence", "every", "at", "days", "since", "active", "owner", "hands_to"];
     DOW = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   }
 });
@@ -5665,12 +5858,12 @@ var init_errors2 = __esm({
 
 // node_modules/agent-recall-axi/dist/src/lib/model.js
 function isKind(value) {
-  return KINDS.includes(value);
+  return KINDS2.includes(value);
 }
-var KINDS, AUTHORITY, HIDDEN_BY_DEFAULT, DEFAULT_KINDS;
+var KINDS2, AUTHORITY, HIDDEN_BY_DEFAULT, DEFAULT_KINDS;
 var init_model = __esm({
   "node_modules/agent-recall-axi/dist/src/lib/model.js"() {
-    KINDS = [
+    KINDS2 = [
       "human",
       "human.queued",
       "human.slash",
@@ -5703,7 +5896,7 @@ var init_model = __esm({
       "notice.task": "D"
     };
     HIDDEN_BY_DEFAULT = ["thinking", "result"];
-    DEFAULT_KINDS = KINDS.filter((k) => !HIDDEN_BY_DEFAULT.includes(k));
+    DEFAULT_KINDS = KINDS2.filter((k) => !HIDDEN_BY_DEFAULT.includes(k));
   }
 });
 
@@ -5975,7 +6168,7 @@ function classify(entry, ctx) {
   return events2;
 }
 function classifyUser(raw, ctx) {
-  const message = isObj4(raw.message) ? raw.message : {};
+  const message = isObj5(raw.message) ? raw.message : {};
   const content = message.content;
   if (raw.isCompactSummary === true) {
     if (mainSidechain(raw, ctx))
@@ -5991,7 +6184,7 @@ function classifyUser(raw, ctx) {
   const out = [];
   content.forEach((block, i) => {
     const n = i + 1;
-    if (!isObj4(block))
+    if (!isObj5(block))
       return;
     switch (block.type) {
       case "text": {
@@ -6018,7 +6211,7 @@ function mainSidechain(raw, ctx) {
   return raw.isSidechain === true && ctx.session.kind === "main";
 }
 function originKind(raw) {
-  return isObj4(raw.origin) ? str(raw.origin.kind) : void 0;
+  return isObj5(raw.origin) ? str(raw.origin.kind) : void 0;
 }
 function userText(text, raw, ctx) {
   const origin = originKind(raw);
@@ -6120,7 +6313,7 @@ function blockTokens(content) {
   let images = 0;
   let other = 0;
   for (const b of content) {
-    if (!isObj4(b))
+    if (!isObj5(b))
       continue;
     if (b.type === "text")
       parts2.push(str(b.text) ?? "");
@@ -6177,8 +6370,8 @@ function toolResult(block, raw, ctx) {
   const error = block.is_error === true;
   const call = toolUseId ? ctx.pending.get(toolUseId) : void 0;
   const tool = call?.tool ?? (toolUseId ? ctx.tools.get(toolUseId) : void 0);
-  const tur = isObj4(raw.toolUseResult) ? raw.toolUseResult : void 0;
-  const isAnswer = tool ? QUESTION_TOOL.test(tool) : tur !== void 0 && Array.isArray(tur.questions) && isObj4(tur.answers);
+  const tur = isObj5(raw.toolUseResult) ? raw.toolUseResult : void 0;
+  const isAnswer = tool ? QUESTION_TOOL.test(tool) : tur !== void 0 && Array.isArray(tur.questions) && isObj5(tur.answers);
   const extra = { error };
   if (tool)
     extra.tool = tool;
@@ -6198,7 +6391,7 @@ function toolResult(block, raw, ctx) {
   if (Object.keys(meta).length)
     extra.meta = meta;
   if (isAnswer) {
-    const answers = tur && isObj4(tur.answers) ? tur.answers : void 0;
+    const answers = tur && isObj5(tur.answers) ? tur.answers : void 0;
     const answerText = answers ? answersText(answers) : void 0;
     if (answers)
       extra.meta = { ...extra.meta ?? {}, answers };
@@ -6220,7 +6413,7 @@ function resultFiles(tur) {
   const out = [];
   if (typeof tur.filePath === "string")
     out.push(tur.filePath);
-  if (isObj4(tur.file) && typeof tur.file.filePath === "string")
+  if (isObj5(tur.file) && typeof tur.file.filePath === "string")
     out.push(tur.file.filePath);
   return out;
 }
@@ -6229,13 +6422,13 @@ function statusOf(result) {
     return { state: "error", size: result.size };
   if (result.pointer)
     return { state: "persisted", size: result.pointer.bytes };
-  const images = isObj4(result.meta) ? Number(result.meta.images ?? 0) : 0;
+  const images = isObj5(result.meta) ? Number(result.meta.images ?? 0) : 0;
   if (images > 0 && result.text.replace(/\[image\]/g, "").trim() === "")
     return { state: "image" };
   return { state: "ok", size: result.size };
 }
 function classifyAssistant(raw) {
-  const message = isObj4(raw.message) ? raw.message : {};
+  const message = isObj5(raw.message) ? raw.message : {};
   const content = message.content;
   if (typeof content === "string")
     return content ? [{ kind: "assistant", text: content }] : [];
@@ -6245,7 +6438,7 @@ function classifyAssistant(raw) {
   let textRun;
   content.forEach((block, i) => {
     const n = i + 1;
-    if (!isObj4(block)) {
+    if (!isObj5(block)) {
       textRun = void 0;
       return;
     }
@@ -6289,7 +6482,7 @@ ${text}`;
   return out.filter((d) => !(d.kind === "assistant" && d.text === ""));
 }
 function deriveTarget(tool, input) {
-  if (!isObj4(input))
+  if (!isObj5(input))
     return void 0;
   for (const k of PATH_KEYS)
     if (typeof input[k] === "string")
@@ -6312,7 +6505,7 @@ function deriveTarget(tool, input) {
   return void 0;
 }
 function inputFiles(input) {
-  if (!isObj4(input))
+  if (!isObj5(input))
     return [];
   const out = [];
   for (const k of PATH_KEYS)
@@ -6337,13 +6530,13 @@ function dedupe(xs) {
   return [...new Set(xs)];
 }
 function classifyAttachment(raw) {
-  const a = isObj4(raw.attachment) ? raw.attachment : void 0;
+  const a = isObj5(raw.attachment) ? raw.attachment : void 0;
   if (!a)
     return [];
   switch (a.type) {
     case "queued_command": {
       const prompt = typeof a.prompt === "string" ? a.prompt : joinText(a.prompt);
-      const origin = isObj4(a.origin) ? str(a.origin.kind) : void 0;
+      const origin = isObj5(a.origin) ? str(a.origin.kind) : void 0;
       if (origin === "task-notification" || a.commandMode === "task-notification" || prompt.trimStart().startsWith("<task-notification>")) {
         return [taskNotice(prompt)];
       }
@@ -6379,7 +6572,7 @@ function classifySystem(raw, ctx) {
     return [notice(str(raw.content) ?? "Conversation compacted", { source: "parent", subtype })];
   }
   if (subtype === "compact_boundary") {
-    const cm = isObj4(raw.compactMetadata) ? raw.compactMetadata : {};
+    const cm = isObj5(raw.compactMetadata) ? raw.compactMetadata : {};
     const meta2 = {};
     if (typeof cm.trigger === "string")
       meta2.trigger = cm.trigger;
@@ -6391,7 +6584,7 @@ function classifySystem(raw, ctx) {
       meta2.dropped_tokens = cm.cumulativeDroppedTokens;
     else if (typeof cm.preTokens === "number" && typeof cm.postTokens === "number")
       meta2.dropped_tokens = cm.preTokens - cm.postTokens;
-    const pm = isObj4(cm.preservedMessages) ? cm.preservedMessages : void 0;
+    const pm = isObj5(cm.preservedMessages) ? cm.preservedMessages : void 0;
     if (pm && Array.isArray(pm.uuids))
       meta2.preserved = pm.uuids.filter((u) => typeof u === "string");
     return [{ kind: "compaction", text: str(raw.content) ?? "Conversation compacted", extra: { meta: meta2 } }];
@@ -6462,7 +6655,7 @@ function link(ev, ctx) {
     ev.meta = { ...ev.meta ?? {}, compaction: c.id };
   }
 }
-var SILENT_TYPES, MESSAGE_TYPES, PATH_KEYS, SUBAGENT_TOOLS, QUESTION_TOOL, isObj4, str, SKILL_PREFIX, CONTINUED_PREFIX, REMINDER_ONLY, HARNESS_WRAPPER, HOOK_WRAPPER, SLASH_ONLY, IMAGE_ONLY, POINTER_RE, SIZE_MULT;
+var SILENT_TYPES, MESSAGE_TYPES, PATH_KEYS, SUBAGENT_TOOLS, QUESTION_TOOL, isObj5, str, SKILL_PREFIX, CONTINUED_PREFIX, REMINDER_ONLY, HARNESS_WRAPPER, HOOK_WRAPPER, SLASH_ONLY, IMAGE_ONLY, POINTER_RE, SIZE_MULT;
 var init_classify = __esm({
   "node_modules/agent-recall-axi/dist/src/lib/adapters/claude-code/classify.js"() {
     init_model();
@@ -6490,7 +6683,7 @@ var init_classify = __esm({
     PATH_KEYS = ["file_path", "path", "notebook_path", "filePath", "file", "filename"];
     SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Task", "Agent"]);
     QUESTION_TOOL = /(^|__)(AskUserQuestion|ask_?user_?question|ask_?question)$/i;
-    isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+    isObj5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
     str = (v) => typeof v === "string" ? v : void 0;
     SKILL_PREFIX = "Base directory for this skill:";
     CONTINUED_PREFIX = "This session is being continued from a previous conversation";
@@ -7161,7 +7354,7 @@ var init_store = __esm({
 import { open as open3, readFile as readFile2, readdir as readdir2, rm as rm2, stat as stat4 } from "node:fs/promises";
 import { join as join17, sep as sep4 } from "node:path";
 function emptyState() {
-  return { seq: 1, offset: 0, window: 0, pending: [], cum: KINDS.map(() => 0), malformed: 0 };
+  return { seq: 1, offset: 0, window: 0, pending: [], cum: KINDS2.map(() => 0), malformed: 0 };
 }
 function countOf(cp, visible) {
   let n = 0;
@@ -7565,7 +7758,7 @@ var init_cache = __esm({
       }
     };
     opensTurn = (k) => k === "human" || k === "human.slash";
-    KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
+    KIND_INDEX = new Map(KINDS2.map((k, i) => [k, i]));
     idText = (v) => typeof v === "string" ? v : formatId(v);
     CANONICAL_TS = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
   }
@@ -7828,7 +8021,7 @@ var init_stats = __esm({
     init_store();
     init_version2();
     MIRROR_VERSION = 1;
-    KIND_INDEX2 = new Map(KINDS.map((k, i) => [k, i]));
+    KIND_INDEX2 = new Map(KINDS2.map((k, i) => [k, i]));
     cum = (t, k) => t.tail.cum[KIND_INDEX2.get(k)] ?? 0;
     HEAD_TITLE_BYTES = 1 << 20;
   }
@@ -8302,7 +8495,7 @@ var init_time = __esm({
 // node_modules/agent-recall-axi/dist/src/lib/hold.js
 function kindSet(kinds) {
   if (kinds === "all")
-    return new Set(KINDS);
+    return new Set(KINDS2);
   return new Set(kinds ?? DEFAULT_KINDS);
 }
 function checkSession(session, id) {
@@ -8475,7 +8668,7 @@ function windowsOf(session, table) {
   for (let k = 0; k <= n; k++) {
     const open5 = k > 0 ? table.bounds[k - 1] : void 0;
     const close2 = k < n ? table.bounds[k] : void 0;
-    const w = { index: k, events: total(close2?.cum ?? table.tail.cum) - total(open5?.cum ?? KINDS.map(() => 0)) };
+    const w = { index: k, events: total(close2?.cum ?? table.tail.cum) - total(open5?.cum ?? KINDS2.map(() => 0)) };
     if (open5) {
       w.from = startId(session, open5);
       const c = idOf(open5.compaction);
@@ -10389,7 +10582,7 @@ var init_recall = __esm({
     init_adapter();
     init_version2();
     RECALL_KINDS = DEFAULT_KINDS.filter((k) => AUTHORITY[k] !== "D");
-    SEARCHABLE = new Set(KINDS.filter((k) => AUTHORITY[k] !== "D"));
+    SEARCHABLE = new Set(KINDS2.filter((k) => AUTHORITY[k] !== "D"));
     TERMS_VERSION = 2;
     WORD = /[\p{L}\p{N}_]+/gu;
     byToken = (a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
@@ -10429,7 +10622,7 @@ __export(lib_exports, {
   DEFAULT_RESUME_TOOLS: () => DEFAULT_RESUME_TOOLS,
   ERROR_CODES: () => ERROR_CODES,
   HIDDEN_BY_DEFAULT: () => HIDDEN_BY_DEFAULT,
-  KINDS: () => KINDS,
+  KINDS: () => KINDS2,
   RECALL_KINDS: () => RECALL_KINDS,
   WHY_ORDER: () => WHY_ORDER,
   WINDOW_GRAMMAR: () => WINDOW_GRAMMAR,
@@ -11687,7 +11880,7 @@ function guardedHold(root, branch) {
       conv: "repo",
       kind: "repo-sync",
       from: "opsbot-core",
-      text: g.kind === "kit" ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.` : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
+      text: g.kind === "kit" ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.` : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : g.kind === "send-scope" ? "mail-send's scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" || g.kind === "send-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`
     }
   };
 }
@@ -11867,8 +12060,8 @@ function outsideReason(root, theirs, head2, prefixes) {
     const out = files.find((f) => !under(f, prefixes));
     if (out !== void 0) {
       const subject = git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80);
-      const allowed = prefixes.length ? prefixes.join(", ") : "none";
-      return `commit ${short(c)} (${subject}) changes ${out}, outside repo_sync_paths (${allowed})`;
+      const allowed2 = prefixes.length ? prefixes.join(", ") : "none";
+      return `commit ${short(c)} (${subject}) changes ${out}, outside repo_sync_paths (${allowed2})`;
     }
   }
   return null;
@@ -13304,12 +13497,634 @@ var init_hook = __esm({
   }
 });
 
+// src/opsbot-core/unitpath.ts
+import { accessSync as accessSync4, closeSync as closeSync2, constants as constants6, openSync as openSync2, readSync as readSync2, realpathSync as realpathSync6, statSync as statSync7 } from "node:fs";
+import { dirname as dirname13, isAbsolute as isAbsolute4, join as join26 } from "node:path";
+function headOf(file) {
+  let fd;
+  try {
+    fd = openSync2(file, "r");
+    const buf = Buffer.alloc(8192);
+    const n = readSync2(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== void 0) closeSync2(fd);
+  }
+}
+function scriptNeeds(file) {
+  const text = headOf(file);
+  if (!text.startsWith("#!")) return [];
+  const lines = text.split("\n").slice(0, HEAD_LINES);
+  const out = [];
+  const words = lines[0].slice(2).trim().split(/\s+/).filter(Boolean);
+  const interp = words[0];
+  if (interp) {
+    if (interp.endsWith("/env")) {
+      out.push(interp);
+      const rest = words.slice(1);
+      for (let i = 0; i < rest.length; i++) {
+        const w = rest[i];
+        if (w === "-u" || w === "--unset" || w === "-C" || w === "--chdir") {
+          i++;
+          continue;
+        }
+        if (w.startsWith("-") || w.includes("=")) continue;
+        out.push(w);
+        break;
+      }
+    } else out.push(interp);
+  }
+  for (const l of lines.slice(1)) {
+    const m = l.match(REQUIRES_RE);
+    if (!m) continue;
+    for (const n of m[1].split(/[\s,]+/).filter(Boolean)) {
+      if (!NAME_RE3.test(n)) break;
+      out.push(n);
+    }
+  }
+  return [...new Set(out)];
+}
+function addNeeds(needs, commands, who) {
+  for (const c of commands) {
+    if (!needs.has(c)) needs.set(c, /* @__PURE__ */ new Set());
+    needs.get(c).add(who);
+  }
+}
+function executable(p) {
+  try {
+    if (!statSync7(p).isFile()) return false;
+    accessSync4(p, constants6.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function pathDirs(path) {
+  return path.split(":").filter((d) => d && isAbsolute4(d));
+}
+function resolveOn(command, path) {
+  if (command.includes("/")) return executable(command) ? command : null;
+  for (const d of pathDirs(path)) {
+    const p = join26(d, command);
+    if (executable(p)) return p;
+  }
+  return null;
+}
+function real2(p) {
+  try {
+    return realpathSync6(p);
+  } catch {
+    return p;
+  }
+}
+function judgeNeeds(needs, rendered, refs) {
+  const dirs = new Set(pathDirs(rendered));
+  return needs.map((n) => {
+    const r = resolveOn(n.command, rendered);
+    const base2 = { command: n.command, by: n.by, rendered: r };
+    if (n.command.includes("/")) return { ...base2, state: r ? "ok" : "missing" };
+    let changed = null;
+    let found2 = false;
+    for (const ref2 of refs) {
+      const was = resolveOn(n.command, ref2.path);
+      if (!was) continue;
+      found2 = true;
+      const same = r !== null && real2(r) === real2(was);
+      if (!dirs.has(dirname13(was)) && !same) return { ...base2, state: "lost", now: was, ref: ref2.label };
+      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label };
+    }
+    if (changed) return changed;
+    return { ...base2, state: r ? "ok" : found2 ? "lost" : "missing" };
+  });
+}
+function pathDelta(from, to) {
+  const a = pathDirs(from);
+  const b = pathDirs(to);
+  return { gained: b.filter((d) => !a.includes(d)), lost: a.filter((d) => !b.includes(d)) };
+}
+function tilde(p, home) {
+  return home && (p === home || p.startsWith(`${home}/`)) ? `~${p.slice(home.length)}` : p;
+}
+function deltaText(d, home) {
+  return [...d.gained.map((x) => `+${tilde(x, home)}`), ...d.lost.map((x) => `-${tilde(x, home)}`)].join(" ");
+}
+function verdictLine(v, home) {
+  const by = v.by.join(", ");
+  const t = (p) => p ? tilde(p, home) : "";
+  switch (v.state) {
+    case "lost":
+      return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname13(v.now))} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
+    case "changed":
+      return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
+    case "missing":
+      return `${v.command} (${by}): not found on any PATH compared; install it`;
+    default:
+      return `${v.command}: ${t(v.rendered)}`;
+  }
+}
+function lossFixes(lost, home) {
+  const dirs = [...new Set(lost.map((v) => dirname13(v.now)))].map((d) => tilde(d, home));
+  const list = dirs.join(", ");
+  return [
+    `Move the line in ~/.bashrc that puts ${dirs.join(" and ")} on PATH above its interactive guard (\`grep -n PATH ~/.bashrc\`), so every non-interactive shell gets it`,
+    `Or, where the shell files cannot change, add ${list} to host.path_prepend in opsbot.json (a list of directories) and commit it`,
+    "Then run `infra status` again: it recommends `infra install` once nothing would be lost"
+  ];
+}
+var REQUIRES_RE, NAME_RE3, HEAD_LINES;
+var init_unitpath = __esm({
+  "src/opsbot-core/unitpath.ts"() {
+    "use strict";
+    REQUIRES_RE = /^\s*(?:#|\/\/)\s*requires:\s*(.*)$/;
+    NAME_RE3 = /^[A-Za-z0-9._+-]+$/;
+    HEAD_LINES = 30;
+  }
+});
+
+// src/opsbot-core/runtime.ts
+import { appendFileSync as appendFileSync2, readFileSync as readFileSync19 } from "node:fs";
+import { homedir as homedir14 } from "node:os";
+import { join as join27 } from "node:path";
+function normStatus(s) {
+  return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
+}
+function herdrError(out) {
+  for (const line of out.split("\n")) {
+    try {
+      const v = JSON.parse(line);
+      if (v && typeof v === "object" && v.error && typeof v.error === "object") {
+        return { code: String(v.error.code ?? "error"), message: String(v.error.message ?? "") };
+      }
+    } catch {
+    }
+  }
+  return { code: "error", message: (out.split("\n").find((l) => l.trim()) ?? "no output").trim() };
+}
+function pickAgent(agents, agent, root) {
+  if (!Array.isArray(agents)) return null;
+  const rows = agents.filter((a) => a && typeof a === "object");
+  const hit = (row, by) => {
+    const out = { pane: String(row.pane_id ?? "?"), status: row.agent_status, by };
+    const log = sessionLogPath(row);
+    if (log) out.log = log;
+    return out;
+  };
+  const byName = rows.find((a) => a.name === agent);
+  if (byName) return hit(byName, "name");
+  const norm2 = (p) => String(p ?? "").replace(/\/+$/, "");
+  const byCwd = rows.filter((a) => norm2(a.cwd) === norm2(root));
+  if (byCwd.length === 1) return hit(byCwd[0], "cwd");
+  return null;
+}
+function projectSlug(cwd) {
+  return cwd.replace(/[^A-Za-z0-9]/g, "-");
+}
+function sessionLogPath(row) {
+  const sess = row.agent_session;
+  const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
+  const cwd = typeof row.cwd === "string" ? row.cwd : null;
+  if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
+  return join27(homedir14(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
+}
+function herdrResolve(agent) {
+  const r = run("herdr", ["agent", "list"]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+  let list;
+  try {
+    list = JSON.parse(r.stdout)?.result?.agents;
+  } catch {
+    list = void 0;
+  }
+  const root = process.env.OPSBOT_ROOT || process.cwd();
+  const hit = pickAgent(list, agent, root);
+  if (!hit) return { ok: false, code: "agent_not_found", message: `no herdr agent named ${agent} and no single agent running in ${root}` };
+  return { ok: true, pane: hit.pane, status: normStatus(hit.status), by: hit.by, ...hit.log ? { log: hit.log } : {} };
+}
+function fakeAdapter(file) {
+  const state = () => {
+    try {
+      return JSON.parse(readFileSync19(file, "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  return {
+    name: "fake",
+    get() {
+      const s = state();
+      const e = s.error;
+      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
+      const log = typeof s.session_log === "string" ? s.session_log : void 0;
+      return { ok: true, status: normStatus(s.status), pane: String(s.pane ?? "p1"), ...log ? { log } : {} };
+    },
+    prompt(_agent, text) {
+      const e = state().prompt_error;
+      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
+      appendFileSync2(`${file}.prompts`, `${JSON.stringify(text)}
+`);
+      return { ok: true };
+    }
+  };
+}
+function runtimeFor(s) {
+  const fake = process.env.OPSBOT_RUNTIME_FAKE;
+  if (fake) return fakeAdapter(fake);
+  switch (s.runtime.adapter) {
+    case "herdr":
+    default:
+      return herdrAdapter;
+  }
+}
+var herdrAdapter;
+var init_runtime = __esm({
+  "src/opsbot-core/runtime.ts"() {
+    "use strict";
+    init_repo();
+    herdrAdapter = {
+      name: "herdr",
+      get(agent) {
+        const h = herdrResolve(agent);
+        if (!h.ok) return h;
+        return { ok: true, status: h.status, pane: h.pane, ...h.log ? { log: h.log } : {} };
+      },
+      prompt(agent, text) {
+        const h = herdrResolve(agent);
+        if (!h.ok) return h;
+        const target = h.pane;
+        const r = run("herdr", ["agent", "prompt", target, text, "--wait", "--until", "working", "--until", "blocked", "--timeout", "15000"]);
+        if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+        if (r.code === 0) return { ok: true };
+        return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+      }
+    };
+  }
+});
+
+// src/opsbot-core/commands/infra.ts
+import { existsSync as existsSync21, mkdirSync as mkdirSync6, readFileSync as readFileSync20, readdirSync as readdirSync8, rmSync as rmSync8, writeFileSync as writeFileSync14 } from "node:fs";
+import { homedir as homedir15, userInfo } from "node:os";
+import { isAbsolute as isAbsolute5, join as join28 } from "node:path";
+function unitDir() {
+  const base2 = process.env.XDG_CONFIG_HOME || join28(homedir15(), ".config");
+  return join28(base2, "systemd", "user");
+}
+function templatesDir() {
+  const env = process.env.OPSBOT_TEMPLATES;
+  if (env) return env;
+  return join28(skillDir(), "templates");
+}
+function template(name) {
+  const p = join28(templatesDir(), name);
+  if (!existsSync21(p)) {
+    throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
+      "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
+    ]);
+  }
+  return readFileSync20(p, "utf8");
+}
+function fill(t, vars) {
+  return t.replace(/@([A-Z_]+)@/g, (m, k) => k in vars ? vars[k] : m);
+}
+function prefix(s) {
+  return `opsbot-${s.name}-`;
+}
+function dedupePath(p) {
+  const seen = /* @__PURE__ */ new Set();
+  return p.split(":").filter((d) => d && !seen.has(d) && (seen.add(d), true)).join(":");
+}
+function loginPath() {
+  if (loginCache) return loginCache;
+  const u = userInfo();
+  const shell = process.env.OPSBOT_LOGIN_SHELL || "/bin/bash";
+  const script = `[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 </dev/null; printf '
+${LOGIN_MARK}%s
+' "$PATH"`;
+  const r = run(shell, ["-lc", script], {
+    cwd: u.homedir,
+    env: { HOME: u.homedir, USER: u.username, LOGNAME: u.username, SHELL: u.shell || "/bin/bash", PATH: BASE_PATH },
+    timeoutMs: 2e4
+  });
+  const line = r.stdout.split("\n").reverse().find((l) => l.startsWith(LOGIN_MARK));
+  const path = line ? dedupePath(line.slice(LOGIN_MARK.length).trim()) : "";
+  loginCache = path ? { path, why: "" } : { path: null, why: `${shell} -l exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n")[0]}` : ""}` };
+  return loginCache;
+}
+function prependDirs(s) {
+  const home = userInfo().homedir;
+  return s.unitPath.prepend.map((d) => d.startsWith("~/") ? join28(home, d.slice(2)) : d);
+}
+function unitPathValue(s) {
+  return dedupePath([...prependDirs(s), loginPath().path ?? process.env.PATH ?? BASE_PATH].join(":"));
+}
+function unitPathOf(content) {
+  const m = content.match(/^Environment=PATH=(.*)$/m);
+  return m ? m[1] : null;
+}
+function renderUnits(root, s) {
+  const core = absoluteInvocation();
+  const interval = s.liveness.interval_minutes;
+  const base2 = {
+    NAME: s.name,
+    ROOT: root,
+    PATH: unitPathValue(s),
+    CORE: core,
+    INTERVAL: String(interval).padStart(2, "0"),
+    OFFSET: String(Math.floor(interval / 2)).padStart(2, "0")
+  };
+  const pre = prefix(s);
+  const units = [
+    { file: `${pre}watchdog.service`, content: fill(template("opsbot-watchdog.service"), base2), enable: false },
+    { file: `${pre}watchdog.timer`, content: fill(template("opsbot-watchdog.timer"), base2), enable: true },
+    { file: `${pre}nudge.service`, content: fill(template("opsbot-nudge.service"), base2), enable: false },
+    { file: `${pre}nudge.timer`, content: fill(template("opsbot-nudge.timer"), base2), enable: true }
+  ];
+  if (s.sleep) {
+    const vars = { ...base2, PROBE: String(s.sleep.probe_minutes) };
+    units.push(
+      { file: `${pre}sleep.service`, content: fill(template("opsbot-sleep.service"), vars), enable: false },
+      { file: `${pre}sleep.timer`, content: fill(template("opsbot-sleep.timer"), vars), enable: true }
+    );
+  }
+  const problems = [];
+  for (const sc of discover(root, "monitor").scripts) {
+    const at = sc.name.lastIndexOf("@");
+    const monitor = (at > 0 ? sc.name.slice(0, at) : sc.name).replace(/[^A-Za-z0-9_.-]/g, "-");
+    const vars = { ...base2, SCRIPT: sc.path, SCRIPT_NAME: sc.name, MONITOR: monitor };
+    if (at > 0) {
+      const span = sc.name.slice(at + 1);
+      if (!SPAN_RE.test(span)) {
+        problems.push(`monitor.d/${sc.name}: the interval after @ must look like 30s, 5m or 1h`);
+        continue;
+      }
+      units.push(
+        { file: `${pre}probe-${monitor}.service`, content: fill(template("opsbot-probe.service"), { ...vars, SPAN: span }), enable: false },
+        { file: `${pre}probe-${monitor}.timer`, content: fill(template("opsbot-probe.timer"), { ...vars, SPAN: span }), enable: true }
+      );
+    } else {
+      units.push({ file: `${pre}monitor-${monitor}.service`, content: fill(template("opsbot-monitor.service"), vars), enable: true });
+    }
+  }
+  const extra = Object.entries(streamEnvOf(s)).map(([k, v]) => `Environment=${k}=${v}`);
+  if (extra.length) {
+    for (const u of units) if (u.file.endsWith(".service")) u.content = withEnv(u.content, extra);
+  }
+  return { units, problems };
+}
+function withEnv(content, lines) {
+  const rows = content.split("\n");
+  let at = -1;
+  rows.forEach((r, i) => {
+    if (r.startsWith("Environment=")) at = i;
+  });
+  if (at < 0) at = rows.indexOf("[Service]");
+  if (at < 0) return content;
+  rows.splice(at + 1, 0, ...lines);
+  return rows.join("\n");
+}
+function samePathless(a, b) {
+  const strip2 = (t) => t.replace(/^Environment=PATH=.*$/m, "");
+  return strip2(a) === strip2(b);
+}
+function unitNeeds(root, units) {
+  const needs = /* @__PURE__ */ new Map();
+  for (const u of units) {
+    if (!u.file.endsWith(".service")) continue;
+    const exec = u.content.match(/^ExecStart=(\S+)/m)?.[1];
+    if (!exec) continue;
+    if (exec.startsWith(`${join28(root, "opsbot.d")}/`)) continue;
+    if (isAbsolute5(exec)) addNeeds(needs, scriptNeeds(exec), exec === absoluteInvocation().split(" ")[0] ? "opsbot-core" : u.file);
+    else addNeeds(needs, [exec], u.file);
+  }
+  for (const p of UNIT_POINTS) {
+    for (const sc of discover(root, p).scripts) addNeeds(needs, scriptNeeds(sc.path), `${POINT_DIRS[p]}/${sc.name}`);
+  }
+  addNeeds(needs, ["git"], "opsbot-core");
+  if (!process.env.OPSBOT_RUNTIME_FAKE) addNeeds(needs, ["herdr"], "the nudge, watchdog and sleep timer (runtime herdr)");
+  return [...needs.entries()].map(([command, by]) => ({ command, by: [...by].sort() }));
+}
+function pathReferences(dir, s) {
+  const refs = [];
+  if (process.env.PATH) refs.push({ label: "this shell", path: process.env.PATH });
+  const seen = /* @__PURE__ */ new Set();
+  for (const f of installed(s)) {
+    if (!f.endsWith(".service")) continue;
+    let p = null;
+    try {
+      p = unitPathOf(readFileSync20(join28(dir, f), "utf8"));
+    } catch {
+    }
+    if (p !== null && !seen.has(p)) {
+      seen.add(p);
+      refs.push({ label: `the installed ${f}`, path: p });
+    }
+  }
+  return refs;
+}
+function pathCheck(root, s, units) {
+  const rendered = unitPathValue(s);
+  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
+  return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
+}
+function commandsField(verdicts) {
+  const home = userInfo().homedir;
+  const bad = verdicts.filter((v) => v.state !== "ok");
+  if (!bad.length) return `all ${verdicts.length} commands the units need resolve on the rendered PATH`;
+  return bad.map((v) => `${v.state}: ${verdictLine(v, home)}`);
+}
+function systemctl(args) {
+  const bin = process.env.OPSBOT_SYSTEMCTL || "systemctl";
+  const r = run(bin, ["--user", ...args], { timeoutMs: 6e4 });
+  return { ok: r.code === 0, out: (r.stdout + r.stderr).trim() };
+}
+function installed(s) {
+  const dir = unitDir();
+  if (!existsSync21(dir)) return [];
+  return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
+}
+function infraCommand(args) {
+  const [sub, ...rest] = args;
+  if (sub !== "install" && sub !== "uninstall" && sub !== "status") {
+    throw usageError(sub ? `unknown infra subcommand ${sub}` : "infra needs a subcommand", INFRA_USAGE);
+  }
+  const { flags } = parseArgs(rest, { bool: sub === "status" ? [] : ["dry-run"] }, INFRA_USAGE);
+  const dry = flags["dry-run"] === true;
+  const root = requireRoot();
+  const { settings } = loadSettings(root);
+  const dir = unitDir();
+  if (sub === "status") {
+    const { units, problems } = renderUnits(root, settings);
+    const login = loginPath();
+    const check = pathCheck(root, settings, units);
+    const home = userInfo().homedir;
+    const want = new Set(units.map((u) => u.file));
+    const rows = units.map((u) => {
+      const p = join28(dir, u.file);
+      const have = existsSync21(p) ? readFileSync20(p, "utf8") : null;
+      const havePath = have === null ? null : unitPathOf(have);
+      const pathDiffers = login.path !== null && havePath !== null && havePath !== check.rendered;
+      const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
+      let active = "-";
+      if (u.enable && state !== "missing") {
+        const r = systemctl(["is-active", u.file]);
+        active = firstLine(r.out) || (r.ok ? "active" : "unknown");
+      }
+      const path = pathDiffers ? deltaText(pathDelta(havePath, check.rendered), home) || "reordered" : "-";
+      return { unit: u.file, state, active, path };
+    });
+    for (const f of installed(settings)) {
+      if (!want.has(f)) rows.push({ unit: f, state: "orphaned", active: "-", path: "-" });
+    }
+    const bad = rows.filter((r) => r.state !== "current").length;
+    const blocked = check.lost.length > 0;
+    const out = {
+      infra: !bad ? `all ${rows.length} units current` : blocked ? `${bad} of ${rows.length} units differ from the render, but \`infra install\` would refuse: it would lose ${check.lost.map((v) => v.command).join(", ")}` : `${bad} of ${rows.length} units need \`infra install\``,
+      dir,
+      units: rows
+    };
+    if (problems.length) out.problems = problems;
+    out.commands = commandsField(check.verdicts);
+    if (rows.some((r) => r.state === "path-differs")) {
+      out.path = `path-differs: a service's PATH is not the rendered one (host.path_prepend, then the bot user's login PATH): ${tilde(check.rendered, home)}; the path column says what \`infra install\` would add (+) and drop (-)`;
+    } else if (login.path === null) {
+      out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
+    }
+    if (discover(root, "escalate").scripts.length === 0) {
+      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
+    }
+    out.runtime = runtimeLine(settings);
+    if (settings.sleep) {
+      const st = readSleep(root);
+      out.sleep = st ? sleepStatusLine(settings, st) : "awake";
+    }
+    if (blocked) out.help = lossFixes(check.lost, home);
+    else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
+    return out;
+  }
+  if (sub === "install") {
+    const { units, problems } = renderUnits(root, settings);
+    if (problems.length) {
+      throw new AxiError(`cannot render every unit: ${problems.join("; ")}`, "VALIDATION_ERROR", [
+        "Rename the monitor script, then run infra install again"
+      ]);
+    }
+    const want = new Set(units.map((u) => u.file));
+    const stale2 = installed(settings).filter((f) => !want.has(f));
+    const timers = units.filter((u) => u.enable).map((u) => u.file);
+    const check = pathCheck(root, settings, units);
+    const home = userInfo().homedir;
+    const refusal = `the rendered PATH would lose ${check.lost.length === 1 ? "a command" : "commands"} the units need: ${check.lost.map((v) => verdictLine(v, home)).join("; ")}`;
+    if (dry) {
+      const out = {
+        infra: check.lost.length ? `would refuse: ${refusal}` : `would write ${units.length} units to ${dir}, remove ${stale2.length}, and enable ${timers.join(", ")}`,
+        path: tilde(check.rendered, home),
+        changes: pathReferences(dir, settings).filter((r) => r.label !== "this shell").map((r) => ({ from: r.label, path: deltaText(pathDelta(r.path, check.rendered), home) || "same" })),
+        commands: commandsField(check.verdicts),
+        units: units.map((u) => ({ unit: u.file, content: u.content }))
+      };
+      if (check.lost.length) {
+        out.help = lossFixes(check.lost, home);
+        setExit(1);
+      }
+      return out;
+    }
+    if (check.lost.length) {
+      throw new AxiError(`not installed: ${refusal}`, "PATH_LOSS", lossFixes(check.lost, home));
+    }
+    mkdirSync6(dir, { recursive: true });
+    if (stale2.length) {
+      systemctl(["disable", "--now", ...stale2]);
+      for (const f of stale2) rmSync8(join28(dir, f), { force: true });
+    }
+    for (const u of units) writeFileSync14(join28(dir, u.file), u.content);
+    const steps = [];
+    const reload2 = systemctl(["daemon-reload"]);
+    steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
+    const en = systemctl(["enable", "--now", ...timers]);
+    steps.push({ step: `enable --now ${timers.join(" ")}`, ok: en.ok, detail: firstLine(en.out) });
+    const w = markWriter(root);
+    if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
+    if (!reload2.ok || !en.ok) setExit(1);
+    const login = loginPath();
+    if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
+    for (const v of check.verdicts) {
+      if (v.state === "changed") steps.push({ step: `PATH ${v.command}`, ok: true, detail: verdictLine(v, home) });
+      if (v.state === "missing") steps.push({ step: `PATH ${v.command}`, ok: false, detail: verdictLine(v, home) });
+    }
+    return {
+      infra: `${reload2.ok && en.ok ? "installed" : "written, but systemctl failed"} \xB7 ${units.length} units in ${dir}${stale2.length ? ` \xB7 removed ${stale2.length} no longer wanted` : ""}`,
+      steps,
+      note: "the timers run while logged out only with lingering (loginctl enable-linger)"
+    };
+  }
+  const files = installed(settings);
+  if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
+  if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
+  const dis = systemctl(["disable", "--now", ...files]);
+  for (const f of files) rmSync8(join28(dir, f), { force: true });
+  const reload = systemctl(["daemon-reload"]);
+  if (!reload.ok) setExit(1);
+  return {
+    infra: `removed ${files.length} units from ${dir}`,
+    steps: [
+      { step: "disable --now", ok: dis.ok, detail: firstLine(dis.out) },
+      { step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) }
+    ]
+  };
+}
+function runtimeLine(settings) {
+  const rt = runtimeFor(settings);
+  const found2 = rt.get(settings.runtime.agent);
+  if (found2.ok) return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it`;
+  return `${rt.name} cannot find the session (${found2.code}: ${found2.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
+}
+var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_POINTS, UNIT_SUFFIXES;
+var init_infra = __esm({
+  "src/opsbot-core/commands/infra.ts"() {
+    "use strict";
+    init_dist2();
+    init_args();
+    init_invocation();
+    init_lifecycle();
+    init_repo();
+    init_settings();
+    init_sleep();
+    init_runtime();
+    init_logbranch();
+    init_unitpath();
+    INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
+    SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
+    LOGIN_MARK = "__OPSBOT_LOGIN_PATH__=";
+    BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
+    UNIT_POINTS = ["monitor", "escalate", "due", "heartbeat"];
+    UNIT_SUFFIXES = [".service", ".timer"];
+  }
+});
+
 // src/opsbot-core/commands/start.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { mkdirSync as mkdirSync6 } from "node:fs";
+import { mkdirSync as mkdirSync7 } from "node:fs";
 function runtimeNotice(env = process.env) {
   if (env.HERDR_ENV) return null;
   return "not inside herdr (HERDR_ENV is not set): the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person to restart it. herdr is the only runtime the kit supports: run `herdr`, then start the session in one of its panes";
+}
+function recallRefusal(sessionPath, unitPath) {
+  const lacks = [];
+  if (!resolveOn(RECALL, sessionPath)) lacks.push("this shell's PATH, which the session inherits");
+  if (!resolveOn(RECALL, unitPath)) lacks.push("the units' PATH (host.path_prepend, then the bot user's login PATH)");
+  if (!lacks.length) return null;
+  return {
+    error: `refused: ${RECALL} is not found on ${lacks.join(", nor on ")}. It is required: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took`,
+    help: [
+      `Install it and its session hook as the bot's user: ${RECALL_INSTALL}`,
+      `Or run \`${siblingInvocation("opsbot-host")} bootstrap\`, which installs both`,
+      "Then open a new shell (or `source ~/.bashrc`) and start again"
+    ]
+  };
 }
 function autocompactTokens(v) {
   if (!v) return null;
@@ -13389,6 +14204,11 @@ function startCommand(args) {
     setExit(2);
     return { error: `refused: this checkout is not the bot's (${w.why})`, help: ["Run start in the bot's own checkout, or `git config --unset opsbot.writer` here if this is it"] };
   }
+  const recall2 = recallRefusal(process.env.PATH ?? "", unitPathValue(s));
+  if (recall2) {
+    setExit(2);
+    return recall2;
+  }
   const streamEnv = streamEnvOf(s);
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
@@ -13396,7 +14216,7 @@ function startCommand(args) {
   if (flags["dry-run"]) return { start: "would run", cwd: root, ...notice2 ? { runtime: notice2 } : {}, argv };
   if (notice2) process.stderr.write(`start: ${notice2}
 `);
-  if (memory) mkdirSync6(memory, { recursive: true });
+  if (memory) mkdirSync7(memory, { recursive: true });
   markWriter(root);
   const window = autocompactTokens(s.loop.autocompact);
   const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root), [KIT_HOOKS_ENV]: "on", ...streamEnv };
@@ -13405,7 +14225,7 @@ function startCommand(args) {
   setExit(r.status ?? 1);
   return r.error ? encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
 }
-var USAGE, IDLE_COMPACTION_ENV, START_ENV;
+var USAGE, RECALL, RECALL_INSTALL, IDLE_COMPACTION_ENV, START_ENV;
 var init_start = __esm({
   "src/opsbot-core/commands/start.ts"() {
     "use strict";
@@ -13421,14 +14241,18 @@ var init_start = __esm({
     init_logbranch();
     init_hook();
     init_settings();
+    init_unitpath();
+    init_infra();
     USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
+    RECALL = "agent-recall-axi";
+    RECALL_INSTALL = `npm install -g ${RECALL} && ${RECALL} setup hooks --scope user --agent claude`;
     IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
     START_ENV = { [IDLE_COMPACTION_ENV]: "off" };
   }
 });
 
 // src/opsbot-core/drift.ts
-import { readFileSync as readFileSync19, writeFileSync as writeFileSync14 } from "node:fs";
+import { readFileSync as readFileSync21, writeFileSync as writeFileSync15 } from "node:fs";
 function modelMatches(want, have) {
   const w = cls(want);
   const h = cls(have);
@@ -13469,19 +14293,19 @@ ${lines.join("\n")}
 `;
   let prev2 = "";
   try {
-    prev2 = readFileSync19(marker, "utf8");
+    prev2 = readFileSync21(marker, "utf8");
   } catch {
   }
   if (lines.length === 0) {
     if (prev2) try {
-      writeFileSync14(marker, "");
+      writeFileSync15(marker, "");
     } catch {
     }
     return [];
   }
   if (prev2 === sig) return [];
   try {
-    writeFileSync14(marker, sig);
+    writeFileSync15(marker, sig);
   } catch {
   }
   return [
@@ -14007,24 +14831,24 @@ var init_cycle = __esm({
 });
 
 // src/opsbot-core/commands/askcheck.ts
-import { closeSync as closeSync2, existsSync as existsSync21, fstatSync, openSync as openSync2, readFileSync as readFileSync20, readSync as readSync2 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync22, fstatSync, openSync as openSync3, readFileSync as readFileSync22, readSync as readSync3 } from "node:fs";
 function tail2(path) {
-  const fd = openSync2(path, "r");
+  const fd = openSync3(path, "r");
   try {
     const size = fstatSync(fd).size;
     const n = Math.min(size, TAIL);
     const buf = Buffer.alloc(n);
-    readSync2(fd, buf, 0, n, size - n);
+    readSync3(fd, buf, 0, n, size - n);
     const text = buf.toString("utf8");
     return n < size ? text.slice(text.indexOf("\n") + 1) : text;
   } finally {
-    closeSync2(fd);
+    closeSync3(fd);
   }
 }
 function readStdin2() {
   if (process.stdin.isTTY) return "";
   try {
-    return readFileSync20(0, "utf8");
+    return readFileSync22(0, "utf8");
   } catch {
     return "";
   }
@@ -14083,7 +14907,7 @@ function run2(args) {
   if (!a) return "";
   const path = transcript ?? (typeof input.transcript_path === "string" ? input.transcript_path : "");
   if (!path) return note("no transcript given; not checked");
-  if (!existsSync21(path)) return note(`no transcript at ${path}; not checked`);
+  if (!existsSync22(path)) return note(`no transcript at ${path}; not checked`);
   const { last, previous, operatorTyped } = replies(tail2(path), loopPromptForms(s.loop.prompt));
   if (!last) return "";
   const tells = compileTells(a.tells);
@@ -14186,130 +15010,8 @@ var init_outage = __esm({
   }
 });
 
-// src/opsbot-core/runtime.ts
-import { appendFileSync as appendFileSync2, readFileSync as readFileSync21 } from "node:fs";
-import { homedir as homedir14 } from "node:os";
-import { join as join26 } from "node:path";
-function normStatus(s) {
-  return s === "idle" || s === "done" || s === "working" || s === "blocked" ? s : "unknown";
-}
-function herdrError(out) {
-  for (const line of out.split("\n")) {
-    try {
-      const v = JSON.parse(line);
-      if (v && typeof v === "object" && v.error && typeof v.error === "object") {
-        return { code: String(v.error.code ?? "error"), message: String(v.error.message ?? "") };
-      }
-    } catch {
-    }
-  }
-  return { code: "error", message: (out.split("\n").find((l) => l.trim()) ?? "no output").trim() };
-}
-function pickAgent(agents, agent, root) {
-  if (!Array.isArray(agents)) return null;
-  const rows = agents.filter((a) => a && typeof a === "object");
-  const hit = (row, by) => {
-    const out = { pane: String(row.pane_id ?? "?"), status: row.agent_status, by };
-    const log = sessionLogPath(row);
-    if (log) out.log = log;
-    return out;
-  };
-  const byName = rows.find((a) => a.name === agent);
-  if (byName) return hit(byName, "name");
-  const norm2 = (p) => String(p ?? "").replace(/\/+$/, "");
-  const byCwd = rows.filter((a) => norm2(a.cwd) === norm2(root));
-  if (byCwd.length === 1) return hit(byCwd[0], "cwd");
-  return null;
-}
-function projectSlug(cwd) {
-  return cwd.replace(/[^A-Za-z0-9]/g, "-");
-}
-function sessionLogPath(row) {
-  const sess = row.agent_session;
-  const id = sess && sess.kind === "id" && typeof sess.value === "string" ? sess.value : null;
-  const cwd = typeof row.cwd === "string" ? row.cwd : null;
-  if (!id || !cwd || !/^[A-Za-z0-9-]+$/.test(id)) return null;
-  return join26(homedir14(), ".claude", "projects", projectSlug(cwd), `${id}.jsonl`);
-}
-function herdrResolve(agent) {
-  const r = run("herdr", ["agent", "list"]);
-  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
-  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}
-${r.stdout}`) };
-  let list;
-  try {
-    list = JSON.parse(r.stdout)?.result?.agents;
-  } catch {
-    list = void 0;
-  }
-  const root = process.env.OPSBOT_ROOT || process.cwd();
-  const hit = pickAgent(list, agent, root);
-  if (!hit) return { ok: false, code: "agent_not_found", message: `no herdr agent named ${agent} and no single agent running in ${root}` };
-  return { ok: true, pane: hit.pane, status: normStatus(hit.status), by: hit.by, ...hit.log ? { log: hit.log } : {} };
-}
-function fakeAdapter(file) {
-  const state = () => {
-    try {
-      return JSON.parse(readFileSync21(file, "utf8"));
-    } catch {
-      return {};
-    }
-  };
-  return {
-    name: "fake",
-    get() {
-      const s = state();
-      const e = s.error;
-      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
-      const log = typeof s.session_log === "string" ? s.session_log : void 0;
-      return { ok: true, status: normStatus(s.status), pane: String(s.pane ?? "p1"), ...log ? { log } : {} };
-    },
-    prompt(_agent, text) {
-      const e = state().prompt_error;
-      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
-      appendFileSync2(`${file}.prompts`, `${JSON.stringify(text)}
-`);
-      return { ok: true };
-    }
-  };
-}
-function runtimeFor(s) {
-  const fake = process.env.OPSBOT_RUNTIME_FAKE;
-  if (fake) return fakeAdapter(fake);
-  switch (s.runtime.adapter) {
-    case "herdr":
-    default:
-      return herdrAdapter;
-  }
-}
-var herdrAdapter;
-var init_runtime = __esm({
-  "src/opsbot-core/runtime.ts"() {
-    "use strict";
-    init_repo();
-    herdrAdapter = {
-      name: "herdr",
-      get(agent) {
-        const h = herdrResolve(agent);
-        if (!h.ok) return h;
-        return { ok: true, status: h.status, pane: h.pane, ...h.log ? { log: h.log } : {} };
-      },
-      prompt(agent, text) {
-        const h = herdrResolve(agent);
-        if (!h.ok) return h;
-        const target = h.pane;
-        const r = run("herdr", ["agent", "prompt", target, text, "--wait", "--until", "working", "--until", "blocked", "--timeout", "15000"]);
-        if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
-        if (r.code === 0) return { ok: true };
-        return { ok: false, ...herdrError(`${r.stderr}
-${r.stdout}`) };
-      }
-    };
-  }
-});
-
 // src/opsbot-core/commands/liveness.ts
-import { existsSync as existsSync22, readFileSync as readFileSync22, rmSync as rmSync8, statSync as statSync7, writeFileSync as writeFileSync15 } from "node:fs";
+import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync9, statSync as statSync8, writeFileSync as writeFileSync16 } from "node:fs";
 function watchdogCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"] }, "watchdog [--dry-run]");
   const dry = flags["dry-run"] === true;
@@ -14345,7 +15047,7 @@ function watchdogCommand(args) {
     return { watchdog: `alive \xB7 last cycle ${last}, ${Math.floor(gap / 6e4)} min ago` };
   }
   const started = last ?? "never";
-  if (existsSync22(told) && readFileSync22(told, "utf8").split("\n")[0] === started) {
+  if (existsSync23(told) && readFileSync23(told, "utf8").split("\n")[0] === started) {
     return { watchdog: `stopped since ${started} \xB7 the operator already told` };
   }
   const seen = [];
@@ -14380,7 +15082,7 @@ function watchdogCommand(args) {
     setExit(1);
     return { watchdog: `stopped since ${started} \xB7 cannot tell the operator: every escalation script failed`, escalations: results };
   }
-  writeFileSync15(told, `${started}
+  writeFileSync16(told, `${started}
 `);
   if (blocked) {
     return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage not recorded while ${blocked}`, escalations: results };
@@ -14447,13 +15149,13 @@ function claimMarker(marker) {
   const f = `${marker}.claim`;
   for (let i = 0; i < 2; i++) {
     try {
-      writeFileSync15(f, `${process.pid}
+      writeFileSync16(f, `${process.pid}
 `, { flag: "wx" });
-      return () => rmSync8(f, { force: true });
+      return () => rmSync9(f, { force: true });
     } catch {
       try {
-        if (Date.now() - statSync7(f).mtimeMs > 6e4) {
-          rmSync8(f, { force: true });
+        if (Date.now() - statSync8(f).mtimeMs > 6e4) {
+          rmSync9(f, { force: true });
           continue;
         }
       } catch {
@@ -14501,8 +15203,8 @@ function nudgeReply(args) {
 }
 function nudgeClaimed(root, settings, o) {
   const { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake } = o;
-  if (existsSync22(marker) && !firstWake) {
-    const [prev2, why] = readFileSync22(marker, "utf8").split("\n");
+  if (existsSync23(marker) && !firstWake) {
+    const [prev2, why] = readFileSync23(marker, "utf8").split("\n");
     if (prev2 && /^\d+$/.test(prev2) && now - Number(prev2) * 1e3 < cooldown * 6e4) {
       const ago = Math.floor((now - Number(prev2) * 1e3) / 6e4);
       return { nudge: wake2 ? `nothing \xB7 woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing \xB7 nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
@@ -14527,11 +15229,11 @@ ${reason}
     writeSleep(root, { ...asleep, woken: { at, reason: `nudge --now${reason ? `: ${reason}` : ""}`, event_at: at, sent: true } });
   }
   if (!r.ok) {
-    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync15(marker, stamp);
+    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync16(marker, stamp);
     setExit(1);
     return { nudge: `cannot \xB7 ${rt.name} prompt ${agent}: ${r.code}: ${r.message}` };
   }
-  writeFileSync15(marker, stamp);
+  writeFileSync16(marker, stamp);
   return { nudge: `${wake2 ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
 }
 var init_liveness = __esm({
@@ -14550,498 +15252,12 @@ var init_liveness = __esm({
   }
 });
 
-// src/opsbot-core/unitpath.ts
-import { accessSync as accessSync4, closeSync as closeSync3, constants as constants6, openSync as openSync3, readSync as readSync3, realpathSync as realpathSync6, statSync as statSync8 } from "node:fs";
-import { dirname as dirname13, isAbsolute as isAbsolute4, join as join27 } from "node:path";
-function headOf(file) {
-  let fd;
-  try {
-    fd = openSync3(file, "r");
-    const buf = Buffer.alloc(8192);
-    const n = readSync3(fd, buf, 0, buf.length, 0);
-    return buf.subarray(0, n).toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== void 0) closeSync3(fd);
-  }
-}
-function scriptNeeds(file) {
-  const text = headOf(file);
-  if (!text.startsWith("#!")) return [];
-  const lines = text.split("\n").slice(0, HEAD_LINES);
-  const out = [];
-  const words = lines[0].slice(2).trim().split(/\s+/).filter(Boolean);
-  const interp = words[0];
-  if (interp) {
-    if (interp.endsWith("/env")) {
-      out.push(interp);
-      const rest = words.slice(1);
-      for (let i = 0; i < rest.length; i++) {
-        const w = rest[i];
-        if (w === "-u" || w === "--unset" || w === "-C" || w === "--chdir") {
-          i++;
-          continue;
-        }
-        if (w.startsWith("-") || w.includes("=")) continue;
-        out.push(w);
-        break;
-      }
-    } else out.push(interp);
-  }
-  for (const l of lines.slice(1)) {
-    const m = l.match(REQUIRES_RE);
-    if (!m) continue;
-    for (const n of m[1].split(/[\s,]+/).filter(Boolean)) {
-      if (!NAME_RE2.test(n)) break;
-      out.push(n);
-    }
-  }
-  return [...new Set(out)];
-}
-function addNeeds(needs, commands, who) {
-  for (const c of commands) {
-    if (!needs.has(c)) needs.set(c, /* @__PURE__ */ new Set());
-    needs.get(c).add(who);
-  }
-}
-function executable(p) {
-  try {
-    if (!statSync8(p).isFile()) return false;
-    accessSync4(p, constants6.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function pathDirs(path) {
-  return path.split(":").filter((d) => d && isAbsolute4(d));
-}
-function resolveOn(command, path) {
-  if (command.includes("/")) return executable(command) ? command : null;
-  for (const d of pathDirs(path)) {
-    const p = join27(d, command);
-    if (executable(p)) return p;
-  }
-  return null;
-}
-function real2(p) {
-  try {
-    return realpathSync6(p);
-  } catch {
-    return p;
-  }
-}
-function judgeNeeds(needs, rendered, refs) {
-  const dirs = new Set(pathDirs(rendered));
-  return needs.map((n) => {
-    const r = resolveOn(n.command, rendered);
-    const base2 = { command: n.command, by: n.by, rendered: r };
-    if (n.command.includes("/")) return { ...base2, state: r ? "ok" : "missing" };
-    let changed = null;
-    let found2 = false;
-    for (const ref2 of refs) {
-      const was = resolveOn(n.command, ref2.path);
-      if (!was) continue;
-      found2 = true;
-      const same = r !== null && real2(r) === real2(was);
-      if (!dirs.has(dirname13(was)) && !same) return { ...base2, state: "lost", now: was, ref: ref2.label };
-      if (!changed && !same) changed = { ...base2, state: "changed", now: was, ref: ref2.label };
-    }
-    if (changed) return changed;
-    return { ...base2, state: r ? "ok" : found2 ? "lost" : "missing" };
-  });
-}
-function pathDelta(from, to) {
-  const a = pathDirs(from);
-  const b = pathDirs(to);
-  return { gained: b.filter((d) => !a.includes(d)), lost: a.filter((d) => !b.includes(d)) };
-}
-function tilde(p, home) {
-  return home && (p === home || p.startsWith(`${home}/`)) ? `~${p.slice(home.length)}` : p;
-}
-function deltaText(d, home) {
-  return [...d.gained.map((x) => `+${tilde(x, home)}`), ...d.lost.map((x) => `-${tilde(x, home)}`)].join(" ");
-}
-function verdictLine(v, home) {
-  const by = v.by.join(", ");
-  const t = (p) => p ? tilde(p, home) : "";
-  switch (v.state) {
-    case "lost":
-      return v.rendered ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname13(v.now))} and finds ${t(v.rendered)} instead` : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
-    case "changed":
-      return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
-    case "missing":
-      return `${v.command} (${by}): not found on any PATH compared; install it`;
-    default:
-      return `${v.command}: ${t(v.rendered)}`;
-  }
-}
-function lossFixes(lost, home) {
-  const dirs = [...new Set(lost.map((v) => dirname13(v.now)))].map((d) => tilde(d, home));
-  const list = dirs.join(", ");
-  return [
-    `Move the line in ~/.bashrc that puts ${dirs.join(" and ")} on PATH above its interactive guard (\`grep -n PATH ~/.bashrc\`), so every non-interactive shell gets it`,
-    `Or, where the shell files cannot change, add ${list} to host.path_prepend in opsbot.json (a list of directories) and commit it`,
-    "Then run `infra status` again: it recommends `infra install` once nothing would be lost"
-  ];
-}
-var REQUIRES_RE, NAME_RE2, HEAD_LINES;
-var init_unitpath = __esm({
-  "src/opsbot-core/unitpath.ts"() {
-    "use strict";
-    REQUIRES_RE = /^\s*(?:#|\/\/)\s*requires:\s*(.*)$/;
-    NAME_RE2 = /^[A-Za-z0-9._+-]+$/;
-    HEAD_LINES = 30;
-  }
-});
-
-// src/opsbot-core/commands/infra.ts
-import { existsSync as existsSync23, mkdirSync as mkdirSync7, readFileSync as readFileSync23, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync16 } from "node:fs";
-import { homedir as homedir15, userInfo } from "node:os";
-import { isAbsolute as isAbsolute5, join as join28 } from "node:path";
-function unitDir() {
-  const base2 = process.env.XDG_CONFIG_HOME || join28(homedir15(), ".config");
-  return join28(base2, "systemd", "user");
-}
-function templatesDir() {
-  const env = process.env.OPSBOT_TEMPLATES;
-  if (env) return env;
-  return join28(skillDir(), "templates");
-}
-function template(name) {
-  const p = join28(templatesDir(), name);
-  if (!existsSync23(p)) {
-    throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
-      "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
-    ]);
-  }
-  return readFileSync23(p, "utf8");
-}
-function fill(t, vars) {
-  return t.replace(/@([A-Z_]+)@/g, (m, k) => k in vars ? vars[k] : m);
-}
-function prefix(s) {
-  return `opsbot-${s.name}-`;
-}
-function dedupePath(p) {
-  const seen = /* @__PURE__ */ new Set();
-  return p.split(":").filter((d) => d && !seen.has(d) && (seen.add(d), true)).join(":");
-}
-function loginPath() {
-  if (loginCache) return loginCache;
-  const u = userInfo();
-  const shell = process.env.OPSBOT_LOGIN_SHELL || "/bin/bash";
-  const script = `[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc" >/dev/null 2>&1 </dev/null; printf '
-${LOGIN_MARK}%s
-' "$PATH"`;
-  const r = run(shell, ["-lc", script], {
-    cwd: u.homedir,
-    env: { HOME: u.homedir, USER: u.username, LOGNAME: u.username, SHELL: u.shell || "/bin/bash", PATH: BASE_PATH },
-    timeoutMs: 2e4
-  });
-  const line = r.stdout.split("\n").reverse().find((l) => l.startsWith(LOGIN_MARK));
-  const path = line ? dedupePath(line.slice(LOGIN_MARK.length).trim()) : "";
-  loginCache = path ? { path, why: "" } : { path: null, why: `${shell} -l exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n")[0]}` : ""}` };
-  return loginCache;
-}
-function prependDirs(s) {
-  const home = userInfo().homedir;
-  return s.unitPath.prepend.map((d) => d.startsWith("~/") ? join28(home, d.slice(2)) : d);
-}
-function unitPathValue(s) {
-  return dedupePath([...prependDirs(s), loginPath().path ?? process.env.PATH ?? BASE_PATH].join(":"));
-}
-function unitPathOf(content) {
-  const m = content.match(/^Environment=PATH=(.*)$/m);
-  return m ? m[1] : null;
-}
-function renderUnits(root, s) {
-  const core = absoluteInvocation();
-  const interval = s.liveness.interval_minutes;
-  const base2 = {
-    NAME: s.name,
-    ROOT: root,
-    PATH: unitPathValue(s),
-    CORE: core,
-    INTERVAL: String(interval).padStart(2, "0"),
-    OFFSET: String(Math.floor(interval / 2)).padStart(2, "0")
-  };
-  const pre = prefix(s);
-  const units = [
-    { file: `${pre}watchdog.service`, content: fill(template("opsbot-watchdog.service"), base2), enable: false },
-    { file: `${pre}watchdog.timer`, content: fill(template("opsbot-watchdog.timer"), base2), enable: true },
-    { file: `${pre}nudge.service`, content: fill(template("opsbot-nudge.service"), base2), enable: false },
-    { file: `${pre}nudge.timer`, content: fill(template("opsbot-nudge.timer"), base2), enable: true }
-  ];
-  if (s.sleep) {
-    const vars = { ...base2, PROBE: String(s.sleep.probe_minutes) };
-    units.push(
-      { file: `${pre}sleep.service`, content: fill(template("opsbot-sleep.service"), vars), enable: false },
-      { file: `${pre}sleep.timer`, content: fill(template("opsbot-sleep.timer"), vars), enable: true }
-    );
-  }
-  const problems = [];
-  for (const sc of discover(root, "monitor").scripts) {
-    const at = sc.name.lastIndexOf("@");
-    const monitor = (at > 0 ? sc.name.slice(0, at) : sc.name).replace(/[^A-Za-z0-9_.-]/g, "-");
-    const vars = { ...base2, SCRIPT: sc.path, SCRIPT_NAME: sc.name, MONITOR: monitor };
-    if (at > 0) {
-      const span = sc.name.slice(at + 1);
-      if (!SPAN_RE.test(span)) {
-        problems.push(`monitor.d/${sc.name}: the interval after @ must look like 30s, 5m or 1h`);
-        continue;
-      }
-      units.push(
-        { file: `${pre}probe-${monitor}.service`, content: fill(template("opsbot-probe.service"), { ...vars, SPAN: span }), enable: false },
-        { file: `${pre}probe-${monitor}.timer`, content: fill(template("opsbot-probe.timer"), { ...vars, SPAN: span }), enable: true }
-      );
-    } else {
-      units.push({ file: `${pre}monitor-${monitor}.service`, content: fill(template("opsbot-monitor.service"), vars), enable: true });
-    }
-  }
-  const extra = Object.entries(streamEnvOf(s)).map(([k, v]) => `Environment=${k}=${v}`);
-  if (extra.length) {
-    for (const u of units) if (u.file.endsWith(".service")) u.content = withEnv(u.content, extra);
-  }
-  return { units, problems };
-}
-function withEnv(content, lines) {
-  const rows = content.split("\n");
-  let at = -1;
-  rows.forEach((r, i) => {
-    if (r.startsWith("Environment=")) at = i;
-  });
-  if (at < 0) at = rows.indexOf("[Service]");
-  if (at < 0) return content;
-  rows.splice(at + 1, 0, ...lines);
-  return rows.join("\n");
-}
-function samePathless(a, b) {
-  const strip2 = (t) => t.replace(/^Environment=PATH=.*$/m, "");
-  return strip2(a) === strip2(b);
-}
-function unitNeeds(root, units) {
-  const needs = /* @__PURE__ */ new Map();
-  for (const u of units) {
-    if (!u.file.endsWith(".service")) continue;
-    const exec = u.content.match(/^ExecStart=(\S+)/m)?.[1];
-    if (!exec) continue;
-    if (exec.startsWith(`${join28(root, "opsbot.d")}/`)) continue;
-    if (isAbsolute5(exec)) addNeeds(needs, scriptNeeds(exec), exec === absoluteInvocation().split(" ")[0] ? "opsbot-core" : u.file);
-    else addNeeds(needs, [exec], u.file);
-  }
-  for (const p of UNIT_POINTS) {
-    for (const sc of discover(root, p).scripts) addNeeds(needs, scriptNeeds(sc.path), `${POINT_DIRS[p]}/${sc.name}`);
-  }
-  addNeeds(needs, ["git"], "opsbot-core");
-  if (!process.env.OPSBOT_RUNTIME_FAKE) addNeeds(needs, ["herdr"], "the nudge, watchdog and sleep timer (runtime herdr)");
-  return [...needs.entries()].map(([command, by]) => ({ command, by: [...by].sort() }));
-}
-function pathReferences(dir, s) {
-  const refs = [];
-  if (process.env.PATH) refs.push({ label: "this shell", path: process.env.PATH });
-  const seen = /* @__PURE__ */ new Set();
-  for (const f of installed(s)) {
-    if (!f.endsWith(".service")) continue;
-    let p = null;
-    try {
-      p = unitPathOf(readFileSync23(join28(dir, f), "utf8"));
-    } catch {
-    }
-    if (p !== null && !seen.has(p)) {
-      seen.add(p);
-      refs.push({ label: `the installed ${f}`, path: p });
-    }
-  }
-  return refs;
-}
-function pathCheck(root, s, units) {
-  const rendered = unitPathValue(s);
-  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
-  return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
-}
-function commandsField(verdicts) {
-  const home = userInfo().homedir;
-  const bad = verdicts.filter((v) => v.state !== "ok");
-  if (!bad.length) return `all ${verdicts.length} commands the units need resolve on the rendered PATH`;
-  return bad.map((v) => `${v.state}: ${verdictLine(v, home)}`);
-}
-function systemctl(args) {
-  const bin = process.env.OPSBOT_SYSTEMCTL || "systemctl";
-  const r = run(bin, ["--user", ...args], { timeoutMs: 6e4 });
-  return { ok: r.code === 0, out: (r.stdout + r.stderr).trim() };
-}
-function installed(s) {
-  const dir = unitDir();
-  if (!existsSync23(dir)) return [];
-  return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
-}
-function infraCommand(args) {
-  const [sub, ...rest] = args;
-  if (sub !== "install" && sub !== "uninstall" && sub !== "status") {
-    throw usageError(sub ? `unknown infra subcommand ${sub}` : "infra needs a subcommand", INFRA_USAGE);
-  }
-  const { flags } = parseArgs(rest, { bool: sub === "status" ? [] : ["dry-run"] }, INFRA_USAGE);
-  const dry = flags["dry-run"] === true;
-  const root = requireRoot();
-  const { settings } = loadSettings(root);
-  const dir = unitDir();
-  if (sub === "status") {
-    const { units, problems } = renderUnits(root, settings);
-    const login = loginPath();
-    const check = pathCheck(root, settings, units);
-    const home = userInfo().homedir;
-    const want = new Set(units.map((u) => u.file));
-    const rows = units.map((u) => {
-      const p = join28(dir, u.file);
-      const have = existsSync23(p) ? readFileSync23(p, "utf8") : null;
-      const havePath = have === null ? null : unitPathOf(have);
-      const pathDiffers = login.path !== null && havePath !== null && havePath !== check.rendered;
-      const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
-      let active = "-";
-      if (u.enable && state !== "missing") {
-        const r = systemctl(["is-active", u.file]);
-        active = firstLine(r.out) || (r.ok ? "active" : "unknown");
-      }
-      const path = pathDiffers ? deltaText(pathDelta(havePath, check.rendered), home) || "reordered" : "-";
-      return { unit: u.file, state, active, path };
-    });
-    for (const f of installed(settings)) {
-      if (!want.has(f)) rows.push({ unit: f, state: "orphaned", active: "-", path: "-" });
-    }
-    const bad = rows.filter((r) => r.state !== "current").length;
-    const blocked = check.lost.length > 0;
-    const out = {
-      infra: !bad ? `all ${rows.length} units current` : blocked ? `${bad} of ${rows.length} units differ from the render, but \`infra install\` would refuse: it would lose ${check.lost.map((v) => v.command).join(", ")}` : `${bad} of ${rows.length} units need \`infra install\``,
-      dir,
-      units: rows
-    };
-    if (problems.length) out.problems = problems;
-    out.commands = commandsField(check.verdicts);
-    if (rows.some((r) => r.state === "path-differs")) {
-      out.path = `path-differs: a service's PATH is not the rendered one (host.path_prepend, then the bot user's login PATH): ${tilde(check.rendered, home)}; the path column says what \`infra install\` would add (+) and drop (-)`;
-    } else if (login.path === null) {
-      out.path = `the login PATH could not be read (${login.why}); the units' PATH was not checked`;
-    }
-    if (discover(root, "escalate").scripts.length === 0) {
-      out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
-    }
-    out.runtime = runtimeLine(settings);
-    if (settings.sleep) {
-      const st = readSleep(root);
-      out.sleep = st ? sleepStatusLine(settings, st) : "awake";
-    }
-    if (blocked) out.help = lossFixes(check.lost, home);
-    else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
-    return out;
-  }
-  if (sub === "install") {
-    const { units, problems } = renderUnits(root, settings);
-    if (problems.length) {
-      throw new AxiError(`cannot render every unit: ${problems.join("; ")}`, "VALIDATION_ERROR", [
-        "Rename the monitor script, then run infra install again"
-      ]);
-    }
-    const want = new Set(units.map((u) => u.file));
-    const stale2 = installed(settings).filter((f) => !want.has(f));
-    const timers = units.filter((u) => u.enable).map((u) => u.file);
-    const check = pathCheck(root, settings, units);
-    const home = userInfo().homedir;
-    const refusal = `the rendered PATH would lose ${check.lost.length === 1 ? "a command" : "commands"} the units need: ${check.lost.map((v) => verdictLine(v, home)).join("; ")}`;
-    if (dry) {
-      const out = {
-        infra: check.lost.length ? `would refuse: ${refusal}` : `would write ${units.length} units to ${dir}, remove ${stale2.length}, and enable ${timers.join(", ")}`,
-        path: tilde(check.rendered, home),
-        changes: pathReferences(dir, settings).filter((r) => r.label !== "this shell").map((r) => ({ from: r.label, path: deltaText(pathDelta(r.path, check.rendered), home) || "same" })),
-        commands: commandsField(check.verdicts),
-        units: units.map((u) => ({ unit: u.file, content: u.content }))
-      };
-      if (check.lost.length) {
-        out.help = lossFixes(check.lost, home);
-        setExit(1);
-      }
-      return out;
-    }
-    if (check.lost.length) {
-      throw new AxiError(`not installed: ${refusal}`, "PATH_LOSS", lossFixes(check.lost, home));
-    }
-    mkdirSync7(dir, { recursive: true });
-    if (stale2.length) {
-      systemctl(["disable", "--now", ...stale2]);
-      for (const f of stale2) rmSync9(join28(dir, f), { force: true });
-    }
-    for (const u of units) writeFileSync16(join28(dir, u.file), u.content);
-    const steps = [];
-    const reload2 = systemctl(["daemon-reload"]);
-    steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
-    const en = systemctl(["enable", "--now", ...timers]);
-    steps.push({ step: `enable --now ${timers.join(" ")}`, ok: en.ok, detail: firstLine(en.out) });
-    const w = markWriter(root);
-    if (w !== "kept") steps.push({ step: `git config ${WRITER_KEY} true`, ok: w === "set", detail: w === "set" ? "this checkout writes the log" : "could not set it" });
-    if (!reload2.ok || !en.ok) setExit(1);
-    const login = loginPath();
-    if (login.path === null) steps.push({ step: "PATH", ok: false, detail: `the login PATH could not be read (${login.why}); the units carry this shell's PATH` });
-    for (const v of check.verdicts) {
-      if (v.state === "changed") steps.push({ step: `PATH ${v.command}`, ok: true, detail: verdictLine(v, home) });
-      if (v.state === "missing") steps.push({ step: `PATH ${v.command}`, ok: false, detail: verdictLine(v, home) });
-    }
-    return {
-      infra: `${reload2.ok && en.ok ? "installed" : "written, but systemctl failed"} \xB7 ${units.length} units in ${dir}${stale2.length ? ` \xB7 removed ${stale2.length} no longer wanted` : ""}`,
-      steps,
-      note: "the timers run while logged out only with lingering (loginctl enable-linger)"
-    };
-  }
-  const files = installed(settings);
-  if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
-  if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
-  const dis = systemctl(["disable", "--now", ...files]);
-  for (const f of files) rmSync9(join28(dir, f), { force: true });
-  const reload = systemctl(["daemon-reload"]);
-  if (!reload.ok) setExit(1);
-  return {
-    infra: `removed ${files.length} units from ${dir}`,
-    steps: [
-      { step: "disable --now", ok: dis.ok, detail: firstLine(dis.out) },
-      { step: "daemon-reload", ok: reload.ok, detail: firstLine(reload.out) }
-    ]
-  };
-}
-function runtimeLine(settings) {
-  const rt = runtimeFor(settings);
-  const found2 = rt.get(settings.runtime.agent);
-  if (found2.ok) return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it`;
-  return `${rt.name} cannot find the session (${found2.code}: ${found2.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
-}
-var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_POINTS, UNIT_SUFFIXES;
-var init_infra = __esm({
-  "src/opsbot-core/commands/infra.ts"() {
-    "use strict";
-    init_dist2();
-    init_args();
-    init_invocation();
-    init_lifecycle();
-    init_repo();
-    init_settings();
-    init_sleep();
-    init_runtime();
-    init_logbranch();
-    init_unitpath();
-    INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
-    SPAN_RE = /^(\d+)(s|sec|m|min|h|hr)$/;
-    LOGIN_MARK = "__OPSBOT_LOGIN_PATH__=";
-    BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
-    UNIT_POINTS = ["monitor", "escalate", "due", "heartbeat"];
-    UNIT_SUFFIXES = [".service", ".timer"];
-  }
-});
-
 // src/opsbot-core/commands/init.ts
 import { chmodSync, existsSync as existsSync24, mkdirSync as mkdirSync8, readFileSync as readFileSync24, writeFileSync as writeFileSync17 } from "node:fs";
 import { basename as basename10, dirname as dirname14, isAbsolute as isAbsolute6, join as join29, resolve as resolve12 } from "node:path";
 function nameFromDir(dir) {
   const n = basename10(dir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 32).replace(/-+$/, "");
-  return NAME_RE3.test(n) ? n : null;
+  return NAME_RE4.test(n) ? n : null;
 }
 function hostTimeZone() {
   try {
@@ -15081,11 +15297,11 @@ function initCommand(args) {
   }
   let name;
   if (typeof flags.name === "string") {
-    if (!NAME_RE3.test(flags.name)) {
+    if (!NAME_RE4.test(flags.name)) {
       throw usageError(`--name ${JSON.stringify(flags.name)} is not a bot name`, INIT_USAGE, "a bot name is a lowercase letter, then lowercase letters, digits and dashes, at most 32 characters");
     }
     name = flags.name;
-  } else if (existing && typeof existing.name === "string" && NAME_RE3.test(existing.name)) {
+  } else if (existing && typeof existing.name === "string" && NAME_RE4.test(existing.name)) {
     name = existing.name;
   } else {
     const derived = nameFromDir(root);
@@ -15188,7 +15404,7 @@ ${claudeSections}` });
     next: next3.map((l, i) => `${i + 1}. ${l}`)
   };
 }
-var INIT_USAGE, NAME_RE3, DEFAULT_RULE_CARD, DEFAULT_GATE_WORD, DEFAULT_MARK, CLAUDE_SECTIONS, SURFACES, SURFACE, GUIDES;
+var INIT_USAGE, NAME_RE4, DEFAULT_RULE_CARD, DEFAULT_GATE_WORD, DEFAULT_MARK, CLAUDE_SECTIONS, SURFACES, SURFACE, GUIDES;
 var init_init = __esm({
   "src/opsbot-core/commands/init.ts"() {
     "use strict";
@@ -15198,12 +15414,13 @@ var init_init = __esm({
     init_repo();
     init_settings();
     INIT_USAGE = "init [--name <bot>] [--surface slack|whatsapp|google-chat|discord|none] [--dry-run]";
-    NAME_RE3 = /^[a-z][a-z0-9-]{0,31}$/;
+    NAME_RE4 = /^[a-z][a-z0-9-]{0,31}$/;
     DEFAULT_RULE_CARD = "protocols/rule-card.md";
     DEFAULT_GATE_WORD = "GOAHEAD";
     DEFAULT_MARK = "\u{1F916}";
     CLAUDE_SECTIONS = [
       { title: "Routine operations", heading: /^#+\s*Routine operations\b/im, template: "claude/routine-operations.md" },
+      { title: "What is in your context", heading: /^#+\s*What is in your context\b/im, template: "claude/context.md" },
       { title: "Skills and specs", heading: /^#+\s*Skills and specs\b/im, template: "claude/skills-and-specs.md" }
     ];
     SURFACES = ["slack", "whatsapp", "google-chat", "discord", "none"];
@@ -16771,15 +16988,15 @@ function parseAssigns(args) {
 }
 function postLogs(raw) {
   const out = {};
-  const streams = isObj5(raw.streams) ? raw.streams : {};
+  const streams = isObj6(raw.streams) ? raw.streams : {};
   for (const [ch, def] of Object.entries(OLD_POST_LOGS)) {
     const s = streams[ch];
-    out[ch] = isObj5(s) && typeof s.post_log === "string" && s.post_log ? norm(s.post_log) : def;
+    out[ch] = isObj6(s) && typeof s.post_log === "string" && s.post_log ? norm(s.post_log) : def;
   }
   return out;
 }
 function runsDir(raw) {
-  const r = isObj5(raw.routines) ? raw.routines : {};
+  const r = isObj6(raw.routines) ? raw.routines : {};
   return typeof r.runs_dir === "string" && r.runs_dir ? norm(r.runs_dir) : OLD_RUNS_DIR;
 }
 function inventory(root, raw, assigns) {
@@ -16854,7 +17071,7 @@ function build2(root, sources, branch, now) {
     for (const l of readLines2(root, src.path)) {
       try {
         const v = JSON.parse(l);
-        if (isObj5(v) && v.outcome === "outage" && typeof v.started === "string" && typeof v.kind === "string") outageKind.set(v.started, v.kind);
+        if (isObj6(v) && v.outcome === "outage" && typeof v.started === "string" && typeof v.kind === "string") outageKind.set(v.started, v.kind);
       } catch {
       }
     }
@@ -16921,8 +17138,8 @@ function build2(root, sources, branch, now) {
         lost(text, 1, at, `not one JSON value: ${e.message}`);
         continue;
       }
-      const value = isObj5(v) ? clean(v) : { value: clean(v) };
-      if (!isObj5(v)) notes.push(`${src.path} holds a JSON ${Array.isArray(v) ? "array" : typeof v}, not an object: state ${src.name} keeps it under value.value`);
+      const value = isObj6(v) ? clean(v) : { value: clean(v) };
+      if (!isObj6(v)) notes.push(`${src.path} holds a JSON ${Array.isArray(v) ? "array" : typeof v}, not an object: state ${src.name} keeps it under value.value`);
       states.add(src.name);
       place("state", { name: src.name, at, value }, text, 1, at);
       continue;
@@ -16952,7 +17169,7 @@ function build2(root, sources, branch, now) {
       } catch (e) {
         return lost(text, n, lineAt, `not JSON: ${e.message}`);
       }
-      if (!isObj5(v)) return lost(text, n, lineAt, "not a JSON object");
+      if (!isObj6(v)) return lost(text, n, lineAt, "not a JSON object");
       const own = v.at === void 0 ? null : utc(v.at);
       if (v.at !== void 0 && own === null) return lost(text, n, lineAt, "its at is not a time");
       const at = own ?? lineAt;
@@ -16998,7 +17215,7 @@ function releaseProblem(root) {
   for (const l of readLines2(root, OLD_CYCLE_LOG)) {
     try {
       const v = JSON.parse(l);
-      if (isObj5(v) && CHECK_OUTCOMES2.includes(String(v.outcome))) checks.push(v);
+      if (isObj6(v) && CHECK_OUTCOMES2.includes(String(v.outcome))) checks.push(v);
     } catch {
     }
   }
@@ -17013,7 +17230,7 @@ function newSettings(raw, branch, ledgers, states) {
     delete json[OLD_PATHS_KEY];
     changes.push(`${OLD_PATHS_KEY} removed`);
   }
-  if (isObj5(json.routines) && json.routines.runs_dir !== void 0) {
+  if (isObj6(json.routines) && json.routines.runs_dir !== void 0) {
     delete json.routines.runs_dir;
     if (Object.keys(json.routines).filter((k) => k !== "//").length === 0) delete json.routines;
     changes.push("routines.runs_dir removed");
@@ -17023,11 +17240,11 @@ function newSettings(raw, branch, ledgers, states) {
     changes.push(`repo_sync ${JSON.stringify(json.repo_sync)} is now ${JSON.stringify(to)}${to === "never" ? " (cycle begin then leaves the checkout alone; remove it to have each cycle fast-forward the checkout, which replaces a repo-sync hook)" : ""}`);
     json.repo_sync = to;
   }
-  const log = isObj5(json.log) ? json.log : {};
+  const log = isObj6(json.log) ? json.log : {};
   if (log.branch !== branch) changes.push(`log.branch set to ${JSON.stringify(branch)}`);
   log.branch = branch;
   for (const [k, names] of [["ledgers", ledgers], ["state", states]]) {
-    const cur = isObj5(log[k]) ? log[k] : {};
+    const cur = isObj6(log[k]) ? log[k] : {};
     const added = [...names].filter((n) => cur[n] === void 0).sort();
     for (const n of added) cur[n] = [];
     if (added.length) {
@@ -17123,7 +17340,7 @@ function logMigrate(args) {
       `Update the kit to ${PREVIOUS_RELEASE} first (\`npx skills add ${KIT}#${PREVIOUS_RELEASE}\`), let the loop run one full cycle on it, then update to this release and run \`${cli} log migrate --dry-run\` again`
     ]);
   }
-  const branch = isObj5(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
+  const branch = isObj6(raw.log) && typeof raw.log.branch === "string" && raw.log.branch ? raw.log.branch : DEFAULT_LOG_BRANCH;
   const { sources, absent, unknownAssigns } = inventory(root, raw, assigns);
   if (unknownAssigns.length) {
     throw usageError(`--assign names ${unknownAssigns.join(", ")}, which the migration does not read: only a file it lists may be assigned`, MIGRATE_USAGE);
@@ -17251,7 +17468,7 @@ ${body}
   if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join31(backup, s.path)}`);
   return out;
 }
-var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj5, norm;
+var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj6, norm;
 var init_migrate = __esm({
   "src/opsbot-core/commands/migrate.ts"() {
     "use strict";
@@ -17273,7 +17490,7 @@ var init_migrate = __esm({
     DATA_EXT = [".json", ".jsonl", ".ndjson", ".log", ".txt", ".csv", ".tsv"];
     CHECK_OUTCOMES2 = ["nothing-new", "new", "degraded"];
     PREVIEW2 = 20;
-    isObj5 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    isObj6 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
     norm = (p) => p.replace(/^\.\/+/, "").replace(/\/+$/, "");
   }
 });
@@ -17494,6 +17711,7 @@ function settingsCommand(args) {
     if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
       problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`${siblingInvocation("opsbot-host")} bootstrap\` installs it`);
     }
+    if (!resolveOn(RECALL, process.env.PATH ?? "")) problems.push(`${RECALL} is not on this PATH, and \`start\` refuses without it (a bot that cannot read its own past sessions cannot recover what a compaction or a restart took); install it and its session hook: \`${RECALL_INSTALL}\`, or \`${siblingInvocation("opsbot-host")} bootstrap\``);
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
   }
@@ -17532,6 +17750,8 @@ var init_simple = __esm({
     init_record();
     init_state();
     init_treehouse();
+    init_start();
+    init_unitpath();
     LOCK_USAGE = "lock status | lock release [--abandon]";
   }
 });

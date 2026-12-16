@@ -232,10 +232,93 @@ With the session running ([getting started, step 8](../getting-started.md#8-star
 send the bot's account a direct message. 👀 appears within seconds, ⚙️ once the bot's check has
 read the line, and the answer follows. In a space, add the bot's account and @mention it.
 
+## Sending mail (optional)
+
+This part works with or without Chat. `$google mail-send` lets the bot send three kinds of mail
+from one mailbox, and nothing else:
+
+- **forward**: one message in the mailbox, as Gmail's web UI forwards it, attachments and inline
+  images kept, with an optional short note from the bot above it;
+- **copy-in**: a reply-all on a thread's latest message that adds people on Cc, with the one line
+  "Copying in <names>" and the message quoted;
+- **note**: a new short plain-text message.
+
+Every address it adds must be on a list you keep (`allow`): exact addresses, and whole domains
+if you want. It is a dry run unless the bot passes `--apply`. The bot's own words (a note, a
+forward's note) are capped, followed by a line saying an AI wrote them, and screened when you
+set a screen. Threads with a label you name (`keep_labels`) are never forwarded or copied in.
+Each run is recorded in a ledger with ids, addresses, sizes and hashes, never the text.
+
+**Whose mailbox.** The kit's rule is that a bot never runs on a person's account. A shared
+organization mailbox (an ops@ or a hello@) is not a person's account, but mail from it goes out
+in the organization's name, to people who read it as the organization speaking. So you decide:
+the bot signs in to the shared mailbox itself, or it gets its own account with delegated access
+to it. Either way, `account` below is the address the mail comes from, and the kinds you mark
+`unasked` are mail the bot may send in that name without asking you each time.
+
+1. **Settings.** Add to `opsbot.json`, and declare the ledger:
+
+   ```json
+   "streams": { "gmail": { "send": {
+     "account": "ops@example.org",
+     "from_name": "Example Ops",
+     "allow": ["pat@example.org", "@example.org"],
+     "names": { "pat@example.org": "Pat Doe" },
+     "kinds": { "forward": { "unasked": false }, "copy-in": { "unasked": false }, "note": { "unasked": false } },
+     "keep_labels": ["Held", "Finance"]
+   } } },
+   "log": { "ledgers": { "mail-sends": ["kind", "mode", "outcome"] } }
+   ```
+
+   A kind with `"unasked": false` waits for your `gate_word`: the bot passes `--gate-word` only
+   after you typed it for that send. `names` gives the names a copy-in says ("Copying in Pat
+   Doe"); an address without one cannot be copied in. Every other key (`aliases`,
+   `keep_addresses`, `attribution`, the caps, `token_file`, `screen`) is in the skill's
+   [SKILL.md](../../skills/opsbot-google/SKILL.md#sending-mail-mail-send). Run
+   `$core settings validate`. Merge this change yourself: the bot's own merge command and its
+   repo sync refuse any change to `streams.gmail.send`, so the bot cannot widen whom it mails.
+
+2. **The allow rule.** Add `Bash(.agents/skills/opsbot-google/scripts/opsbot-google mail-send *)`
+   to `.claude/settings.json` `permissions.allow`, by a pull request you merge.
+
+3. **The send-only grant.** The send uses its own token, which can send mail and read the
+   account's address, nothing else. Use a *Desktop app* OAuth client in a project with the Gmail
+   API enabled (the one from step 3 works). Run this yourself, as the bot's Linux user, and sign
+   in as the mailbox:
+
+   ```bash
+   $google mail-login --client ~/client.json --paste
+   ```
+
+   It prints a URL. Open it signed in as `ops@example.org` and allow. The browser then fails to
+   load a `127.0.0.1` page; paste that page's address. The command asks Google whose token it
+   got and writes nothing unless it is the mailbox's. It writes
+   `~/.config/mybot/mail-send-token.json`, mode 600. The bot never runs this step and never
+   reads the file. Reads still go through `gws-axi`, signed in to the same mailbox
+   (`gws-axi auth`).
+
+4. **Try it without sending.** A dry run needs no token:
+
+   ```bash
+   $google mail-send note --to pat@example.org --subject "Test" --body "A test from the bot."
+   ```
+
+   It prints the exact message, `Unasked:` and `Screen:`, and sends nothing.
+
+To have the sent reader mark the bot's own sends, set `streams.gmail.own_send_log` to
+`"ledger:mail-sends"`.
+
+**Tested state.** `mail-send` comes from two bots that send this way in production, but the
+kit's version has been tested only against a stand-in `gws-axi` and a stand-in Google: no mail
+has been sent with it, and `mail-login` has not been run against Google. The shape of
+`gws-axi`'s raw read is taken from those bots.
+
 ## When it does not work
 
 | What you see | Why | Fix |
 | --- | --- | --- |
+| `mail-send` refuses an address | It is not in `allow`, or has a name, brackets, quotes, spaces or a `+tag` not listed exactly | Use the bare allowed address, or add it to `allow` yourself |
+| `mail-send` says `no send token` or `not <mailbox>'s` | The send-only grant is missing or was minted for another account | Step 3 of *Sending mail* again, signed in as the mailbox |
 | A `sign-in` problem, or `16-chat-push` fails with it | The listener's grant expired or was revoked | `$google login --source chat --client …` again |
 | `status`: the `wake.files` row `differs` | The entry names `16-chat-push` alone, so a wake would run no reader | Add your reader's name to the entry's `inputs` |
 | A `chat space` row says `polled` | Google refused that conversation's subscription (seen for a DM with a person in another organization) | Nothing to fix: the listener checks it every 20 seconds instead |

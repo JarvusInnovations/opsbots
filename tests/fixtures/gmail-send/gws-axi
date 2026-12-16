@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// A stand-in gws-axi for the opsbot-google mail-send tests. It serves invented raw messages and
+// appends each call's arguments (one JSON array per line) to $STUB_DIR/calls. No network.
+//
+// $STUB_DIR/mail.json: {
+//   messages: {<message or thread id>: {id, thread, raw}},   raw: the RFC 822 source, as text
+//   threads: {<Message-ID with brackets>: {thread, labels?: [..], draft?: true}},
+//   fail?: {read?: "<message>", search?: "<message>"} }
+// `gmail read <id> --raw --out <file>` writes the raw source to the file and prints its id and
+// thread id; `gmail search --query rfc822msgid:<id>` lists the thread holding it (outside drafts);
+// `in:drafts rfc822msgid:<id>` lists it only when it is a draft. Anything else fails loudly.
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { encode } from "@toon-format/toon";
+
+const dir = process.env.STUB_DIR;
+const args = process.argv.slice(2);
+appendFileSync(join(dir, "calls"), JSON.stringify(args) + "\n");
+const mail = JSON.parse(readFileSync(join(dir, "mail.json"), "utf8"));
+const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+const fail = (msg, code = "API_ERROR") => { console.log(encode({ error: msg, code })); process.exit(1); };
+const [svc, cmd] = args;
+if (svc !== "gmail") fail("stub knows gmail only");
+
+if (cmd === "read") {
+  if (!args.includes("--raw") || !opt("--out")) fail("stub serves only --raw --out reads");
+  if (mail.fail && mail.fail.read) fail(mail.fail.read);
+  const m = (mail.messages || {})[args[2]];
+  if (!m) fail(`No thread or message found with ID '${args[2]}'`, "THREAD_NOT_FOUND");
+  writeFileSync(opt("--out"), m.raw);
+  console.log([encode({ account: opt("--account") }), encode({ message: { id: m.id, thread_id: m.thread, bytes: Buffer.byteLength(m.raw) } }), encode({ raw: `written to ${opt("--out")}` })].join("\n"));
+} else if (cmd === "search") {
+  if (mail.fail && mail.fail.search) fail(mail.fail.search);
+  const q = opt("--query") || "";
+  const m = q.match(/rfc822msgid:(\S+)/);
+  const t = m ? (mail.threads || {})[m[1]] : null;
+  const drafts = /in:drafts/.test(q);
+  const hit = t && (drafts ? t.draft : !t.draft);
+  const head = encode({ account: opt("--account"), effective_query: q });
+  if (!hit) console.log([head, encode({ count: 0 }), encode({ threads: `no threads matched \`${q}\`` })].join("\n"));
+  else console.log([head, encode({ count: 1 }), encode({ threads: [{ id: t.thread, from: "someone", subject: "s", last_date: "2026-11-13T19:43:50Z", message_count: 1, unread: "", labels: (t.labels || []).join(","), snippet: "" }] })].join("\n"));
+} else {
+  fail(`stub: gws-axi gmail ${cmd} is not served (mail-send must never call it)`);
+}

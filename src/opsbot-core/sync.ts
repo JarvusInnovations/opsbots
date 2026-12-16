@@ -58,7 +58,7 @@ function guardedHold(root: string, branch: string): SyncResult | null {
       text:
         g.kind === "kit"
           ? `The checkout's own commits were not pushed: ${why}. Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that commit to a branch of its own and open a pull request; opsbot-github merge lands it when it is exactly a published kit release, and a person merges it otherwise. Take it off ${branch}; the commits after it are held until then.`
-          : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`,
+          : `The checkout's own commits were not pushed: ${why} (${g.kind === "merge-scope" ? "the merge scope" : g.kind === "send-scope" ? "mail-send's scope" : GUARDED_PATHS} wait${g.kind === "merge-scope" || g.kind === "send-scope" ? "s" : ""} for a person's merge). Nothing was changed: ${branch} stays where it is here, ahead of origin. Move that change to a branch of its own, open a pull request a person merges, and take it off ${branch}; the commits after it are held until then.`,
     },
   };
 }

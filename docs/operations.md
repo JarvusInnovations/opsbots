@@ -32,15 +32,22 @@ A bot runs a released kit and moves to the next release on purpose.
    Keep any change you made on purpose, then run `install --force` for that skill. A
    `bin/merge-pr` installed from the GitHub skill is deprecated: move to `opsbot-github merge`
    (below) rather than refresh it.
-4. **Check and commit on a branch, then merge by pull request:** `$core settings validate`, then
-   commit `.agents/`, `.claude/`, `skills-lock.json` and `opsbot.d/` on a branch and open a pull
-   request. The bot merges it itself with `opsbot-github merge`, which lands a change to the
-   kit's scripts only when it is exactly the release the lock names; the repo sync never pushes
-   that commit straight to the default branch. A pull request that also touches `bin/`,
+4. **Bring your `CLAUDE.md` up to the templates.** It is your own, so an update never edits it.
+   `$core init --dry-run` writes nothing and names each section your `CLAUDE.md` lacks, with the
+   template to paste from `.agents/skills/opsbot-core/templates/claude/`. The section *What is in
+   your context, and how to get back what is not* (`context.md`) came with the pack's "Look
+   before you ask" section: paste it after *Routine operations*. The same release made
+   `agent-recall-axi` required, and `start` refuses without it: when `opsbot-host status` marks
+   it missing, run the host bootstrap before you restart.
+5. **Check and commit on a branch, then merge by pull request:** `$core settings validate`, then
+   commit `.agents/`, `.claude/`, `skills-lock.json`, `opsbot.d/` and `CLAUDE.md` on a branch and
+   open a pull request. The bot merges it itself with `opsbot-github merge`, which lands a change
+   to the kit's scripts only when it is exactly the release the lock names; the repo sync never
+   pushes that commit straight to the default branch. A pull request that also touches `bin/`,
    `.github/` or `.claude/settings.json` waits for a person.
-5. **Re-render the units** (`$core infra install`) and restart the session in its herdr pane
+6. **Re-render the units** (`$core infra install`) and restart the session in its herdr pane
    with `$core start --continue`, so it carries the new hooks and settings.
-6. Watch the next few cycles: `$core log tail`.
+7. Watch the next few cycles: `$core log tail`.
 
 To try an unreleased fix, use `#develop` in place of the tag, and go back to a tag once it is
 released.

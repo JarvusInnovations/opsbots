@@ -36,7 +36,9 @@ may not weigh.
   scripts (`.agents/skills/opsbot-*/scripts/`) and `skills-lock.json` merge only as exactly a
   published kit release, which the command checks against the kit's repository at the tag the
   lock names; any other change to them is a person's merge, and the sync never pushes one.
-  The command's own scope (`merge` in `opsbot.json`) is a person's merge too, and with it
+  The command's own scope (`merge` in `opsbot.json`) is a person's merge too, and so is
+  `mail-send`'s (`streams.gmail.send`: the mailbox, whom it may mail, which kinds go unasked);
+  with `merge` comes
   `merge.required_checks`, the checks a pull request must pass by name: a test job the bot
   must not merge without belongs there, where the bot cannot remove it, not in a hook under
   `opsbot.d/merge.d/`, which is the bot's own file. Before it reads

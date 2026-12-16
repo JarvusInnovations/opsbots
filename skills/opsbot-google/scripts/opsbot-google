@@ -12,6 +12,13 @@
 #                          the Chat space subscriptions, now
 #   opsbot-google status [--source …]
 #                          one row per piece: ok, missing or differs, with the fix
+#   opsbot-google mail-send forward|copy-in|note …
+#                          send one of three kinds of mail from streams.gmail.send's mailbox to
+#                          allowed recipients; a dry run unless --apply (the bundled
+#                          opsbot-google-mail.mjs; exit 0 sent or checked · 1 refused · 2 usage ·
+#                          3 sent but not logged)
+#   opsbot-google mail-login --client <file> [--paste]
+#                          the operator's step: mail-send's own send-only grant
 #
 # Run from the bot's repo checkout, as the bot's user. Exit 0 all ok, 1 something to fix or a
 # failed call, 2 bad usage or not in a bot's repo. --source defaults to gmail; <list> is a comma
@@ -33,6 +40,7 @@ SELF_CMD="$(kit_cmd opsbot-google)"
 CORE_CMD="$(kit_cmd opsbot-core)"
 LIB="$SKILL/scripts/google-push.mjs"
 READLIB="$SKILL/scripts/gmail-read.mjs"
+MAILLIB="$SKILL/scripts/opsbot-google-mail.mjs"
 GMAIL_PIECES=(monitor.d/30-gmail-push heartbeat.d/15-gmail-push)
 READ_PIECES=(heartbeat.d/10-gmail-inbox heartbeat.d/11-gmail-sent)
 ADMIN_PIECES=(bin/gmail-apply bin/gmail-unsubscribe)
@@ -71,9 +79,17 @@ commands:
                                  or the transcript subscription,
                                  the last pull, standing problems, the scripts, the unit and
                                  wake.files; exit 0 all ok, 1 something to fix
+  mail-send forward|copy-in|note …
+                                 send one of three kinds of mail from the mailbox in
+                                 streams.gmail.send to the addresses its allow list lets in: a
+                                 forward, a copy-in (reply-all adding Cc), or a short note. A dry
+                                 run unless --apply. mail-send --help says more
+  mail-login --client <client.json> [--paste]
+                                 the operator's step, signed in as the mailbox: mail-send's own
+                                 grant (gmail.send and userinfo.email only), written 0600
 The source defaults to gmail; <list> is a comma list of gmail, meet and chat (both is gmail,meet;
 all is all three). The readers only read: they never send, draft, label, archive or
-delete. Google sends the Meet event only for meetings the account
+delete; only mail-send sends. Google sends the Meet event only for meetings the account
 organized. The Chat listener wakes the bot for a direct message or a mention; the bot's own
 chat reader reads the message.
 EOF
@@ -371,7 +387,7 @@ cmd_status() {
   local state piece detail fix out=""
   # The readers are checked under gmail-read, or under gmail when the bot uses them (streams.gmail
   # set, or a reader installed): a push-only bot with its own reader is not told to install them.
-  if [ $READ = 1 ] && [ "$srcarg" != gmail-read ] && [ -z "$(cfg streams.gmail)" ] \
+  if [ $READ = 1 ] && [ "$srcarg" != gmail-read ] && [ -z "$(cfg streams.gmail.accounts)" ] \
      && [ ! -e "$ROOT/opsbot.d/${READ_PIECES[0]}" ] && [ ! -e "$ROOT/opsbot.d/${READ_PIECES[1]}" ]; then READ=0; fi
   if [ $GMAIL = 1 ] || [ $MEET = 1 ] || [ $CHAT = 1 ]; then
     out=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" status-rows --source "$srcarg" 2>&1)
@@ -432,6 +448,9 @@ case "$cmd" in
     case "${1:-}" in -h|--help) usage; exit 0 ;; esac
     need_bot_repo
     OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="${OPSBOT_CONFIG:-$CONFIG}" exec node "$LIB" "$cmd" "$@" ;;
+  mail-send|mail-login)
+    need_bot_repo
+    OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="${OPSBOT_CONFIG:-$CONFIG}" exec node "$MAILLIB" "$cmd" "$@" ;;
   -h|--help|help) usage; exit 0 ;;
   *) die_usage "unknown command: $cmd" ;;
 esac

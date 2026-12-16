@@ -103,6 +103,11 @@ ok     herdr              herdr 0.9.1
 ...
 ```
 
+`agent-recall-axi` is required, so the bootstrap installs it and its session hook even with
+`--tools none`: a bot that cannot read its own past sessions cannot recover what a compaction or
+restart took. The bot searches its own past sessions with it, and `start` refuses to launch a
+session that cannot find it.
+
 Open a new shell, or `source ~/.bashrc`, so the tools are on your `PATH`. Then do the sign-ins
 only a person can do:
 
@@ -204,8 +209,8 @@ It holds only what must hold on **every** turn:
 
 What does **not** belong there:
 
-- How to write, the console, the record, delegation, worktrees, promised times: the kit's own
-  sections of the pack carry these and update with the kit.
+- How to write, the console, the record, looking before you ask, delegation, worktrees, promised
+  times: the kit's own sections of the pack carry these and update with the kit.
 - Procedures for one kind of work: put them in a skill or a protocol file the card points at.
 - Facts (people, accounts, decisions): put them in records.
 
@@ -259,7 +264,8 @@ so what runs is what was reviewed. `init` wrote this (your time zone is the host
 | `mark` | yes | The emoji that marks the bot. Its own GitHub posts are told apart by it |
 | `timezone` | no | IANA time zone for working hours, night hours and every time shown to people. Default: `UTC` |
 | `rule_card` | no | Path of the rule card in the repo. It opens the cold-start pack |
-| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves |
+| `gate_word` | no | A word in capital letters. The check flags it when an item contains it, and your rule card says what it approves. `opsbot-google mail-send` holds the kinds of mail you have not marked unasked until the bot passes it |
+| `streams.gmail.send` | no | Only for `opsbot-google mail-send`: the mailbox it sends from, the addresses it may add (`allow`), which kinds go unasked. Like `merge`, a change to it is a person's merge. The keys are in the [Google guide](surfaces/google-chat.md#sending-mail-optional) |
 | `loop.mode` | no | `strategist` (default) or `dispatcher`. A **strategist** is talked with all day and connects many streams; it runs on the `fable` model with a 750k-token compaction window. A **dispatcher** mostly watches and matches what arrives to known procedures; it runs on `opus` with a 300k window. Start a new bot as a dispatcher and switch once its logs show otherwise ([why](../specs/principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher)) |
 | `loop.schedule` | no | How the session waits for its next cycle. `monitor`: it arms one bounded watch at the end of each cycle, which ends when a wake file gains a line or the next cycle is due; every wait is at most 29 minutes. `self` (default): it schedules its own wakeup with `/loop`. `monitor` is needed for `sleep` |
 | `runtime.adapter` | no | `herdr`, the only runtime so far |
@@ -281,8 +287,8 @@ Everything `init` writes, you can write yourself; the files are the same:
 - The rule card: copy `templates/rule-card.md` to the path `rule_card` names. `settings
   validate` refuses a `rule_card` that is not committed.
 - `bin/start`: copy `templates/bin/start` and make it executable.
-- `CLAUDE.md`: paste `templates/claude/routine-operations.md` and then
-  `templates/claude/skills-and-specs.md` into it. In a repo that already has a `CLAUDE.md`, this
+- `CLAUDE.md`: paste `templates/claude/routine-operations.md`, `templates/claude/context.md` and
+  then `templates/claude/skills-and-specs.md` into it. In a repo that already has a `CLAUDE.md`, this
   is the step `init` leaves to you.
 - `.claude/settings.json`: copy `templates/claude/settings.json` and add a rule per command the
   bot runs every cycle.

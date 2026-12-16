@@ -35,6 +35,7 @@ $core hook status                                      # the session's hooks
 | Every tool is refused: `Reground first: Read …/reground.md whole` | The read gate after a start or compaction | Normal. The bot reads the file whole, with no offset or limit, and the gate opens |
 | A `hook-times` item, or cycles that stall in `cycle.d/begin/` | One begin script is slow or hangs | `$core cycle begin --skip-hook <name>` while you fix it; `$core hooks list` shows every script |
 | `log push refused: the remote's opsbot/log is at …; another host may be running this bot` | Two checkouts are writing the same bot's log | Stop one: its session and `$core infra uninstall`. Mark a read-only clone with `git config opsbot.writer false` |
+| `start` exits 2: `refused: agent-recall-axi is not found on …` (or `settings validate` names it) | `agent-recall-axi` is required and is not on the `PATH` named: this shell's, which the session would inherit, or the units' (`host.path_prepend`, then the bot user's login `PATH`). Without it the bot cannot read its own past sessions, so it cannot recover what a compaction or restart took | As the bot's user: `npm install -g agent-recall-axi && agent-recall-axi setup hooks --scope user --agent claude`, or `.agents/skills/opsbot-host/scripts/opsbot-host bootstrap`; open a new shell and start again. Installed but only the units' `PATH` lacks it: see the `PATH_LOSS` row above |
 | `start` exits 2 on a person's clone | That checkout has `opsbot.writer` set to `false` | Run the bot from its own checkout |
 | `infra status` says units `need infra install`, or are stale | `opsbot.json` or `monitor.d/` changed since the units were rendered | `$core infra install` |
 
@@ -80,6 +81,12 @@ $core hook status                                      # the session's hooks
 | `10-gmail-inbox` fails | gws-axi is not signed in, or hit a quota | `gws-axi auth` for that account |
 | A `resync` line | Google dropped the cursor | The inbox reader reads back further once; nothing else to do |
 | A `write` problem | The disk is full | Free disk space ([operations.md](operations.md#when-the-disk-fills)) |
+| `mail-send` says `no streams.gmail.send` | Sending is not set up | Add the block it prints, with `mail-sends` in `log.ledgers`, by a pull request you merge |
+| `mail-send` says `not in streams.gmail.send.allow` | The address is not allowed, or has a name, brackets or a `+tag` | Send to an allowed address, or add it to `allow` yourself; the bot cannot |
+| `mail-send` says `no send token` or `not <mailbox>'s` | The send-only grant is missing, or was minted for another account | `opsbot-google mail-login --client <client.json>`, signed in as the mailbox |
+| `mail-send` says `waits for the operator's gate word` | The kind is not marked unasked, or the same mail already went to that person | Type the gate word for that send if you want it sent |
+| `mail-send` exits 3, `SENT, NOT LOGGED` | The mail went out; its record did not | Do not resend. Append the printed record with `opsbot-core log append mail-sends` |
+| `mail-send` says Gmail `may or may not have taken it` | The connection failed during the send | Look in the mailbox's Sent mail before trying again |
 
 ## GitHub
 

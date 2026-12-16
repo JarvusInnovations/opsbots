@@ -57,6 +57,10 @@ name is drafted by the bot and sent by a person.
 
 > Why: chat has no drafts, so the caution goes into the send.
 
+One narrow exception, in code: `opsbot-google`'s `mail-send` sends three kinds of mail from a
+mailbox to recipients a person listed in a setting only a person can merge, and marks the bot's
+own words in them as AI. Any other mail is still a draft a person sends.
+
 ## Nothing here is public
 
 The bot has no tool whose default is a public link. Files reach people through folders

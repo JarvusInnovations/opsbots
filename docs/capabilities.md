@@ -64,19 +64,27 @@ each skill's command.
 - **What it gives you:** push from Google. The bot hears within seconds that mail reached its
   inbox, that Meet wrote a transcript for a meeting its account organized, or that someone sent
   its Google Chat account a direct message or a mention. Chat can react on receipt and on read,
-  as Slack does. Two Gmail readers turn the inbox and sent mail into items. Nothing here sends,
-  labels or deletes mail. OpenTofu modules for the cloud objects are included. For Chat the kit
+  as Slack does. Two Gmail readers turn the inbox and sent mail into items. No listener or reader
+  sends, labels or deletes mail. One guarded command, `mail-send`, sends three kinds of mail
+  from a mailbox you name to addresses you allow: a forward, a copy-in (reply-all adding people),
+  or a short note signed as AI. It is a dry run unless told to send, and kinds you have not
+  marked unasked wait for your gate word. OpenTofu modules for the cloud objects are included. For Chat the kit
   only wakes the bot and reacts: it reads and answers through gws-axi and a reader you add, with
   no guarded post command.
 - **Add it when:** the bot has its own Google account and should hear its mail, meetings or chat.
 - **Steps:** for Chat as a control surface, [docs/surfaces/google-chat.md](surfaces/google-chat.md);
   for mail and Meet, [skills/opsbot-google/README.md](../skills/opsbot-google/README.md): the cloud
   objects, an OAuth client, `install --source …`, `login`, `ensure`, then `opsbot-core infra install`.
-- **Check:** `opsbot-google status --source <source>`; then send the bot an email.
+  For sending mail, the guide's *Sending mail* section: `streams.gmail.send`, then you run
+  `opsbot-google mail-login` once, signed in as the mailbox.
+- **Check:** `opsbot-google status --source <source>`; then send the bot an email. For
+  `mail-send`, a dry run (`mail-send note --to <allowed address> --subject test --body test`).
 - **Tested state:** Chat push has run against a real Workspace account, and Meet's rule (only
   meetings the account organized) was seen on a running bot. The plans still list details not
   yet confirmed against Google, among them a first Gmail push run against a real mailbox and
-  Chat's pacing against a real per-space limit.
+  Chat's pacing against a real per-space limit. `mail-send` is distilled from two bots that send
+  this way in production, but the kit's version is tested only against a stand-in gws-axi and a
+  stand-in Google: no mail has been sent with it.
 
 ### GitHub (`opsbot-github`)
 
@@ -169,7 +177,7 @@ purpose.
   in the file's header comment), commit, and run `opsbot-core settings validate --head`.
 - **Check:** `opsbot-core record status`. A sheet no recall names is flagged.
 
-### Screening outgoing posts (`opsbot-slack`, `opsbot-whatsapp`, `opsbot-discord`)
+### Screening outgoing posts (`opsbot-slack`, `opsbot-whatsapp`, `opsbot-discord`, `opsbot-google`)
 
 - **What it gives you:** before a post goes to an internal or external conversation, one model
   call sees only the draft, the kind of audience and your written policy, and passes or blocks
@@ -182,7 +190,9 @@ purpose.
   `install -d -m 700 ~/.config/mybot && (umask 077; cat > ~/.config/mybot/anthropic-api-key)`.
   The settings block is in the Slack skill's `SKILL.md`, *Posting*. For Discord the same block
   goes under `streams.discord.screen`, with `internal_channels` naming the channels whose
-  readers are all inside your organization.
+  readers are all inside your organization. For `opsbot-google mail-send` it goes under
+  `streams.gmail.send.screen`: mail to addresses at the mailbox's own domain is `internal`, any
+  other `external`. Without a screen setting nothing is screened, for any of them.
 - **Check:** `opsbot-slack status`: the `screen` and `screen-key` rows say `ok`.
 
 ### Several bots, and the mothership

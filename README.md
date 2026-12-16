@@ -75,6 +75,7 @@ lives in git, a restart or a context compaction loses nothing.
 | git, curl and tar | What the bootstrap itself needs. Everything else it installs for you |
 | [asdf](https://asdf-vm.com) | The version manager that holds the bot's tools: node (the kit's commands are node scripts), the GitHub CLI and the AXI tools all come through it, set for the bot's user. The bootstrap installs asdf when it is missing; you install nothing under it by hand |
 | [Claude Code](https://code.claude.com/docs), signed in as the bot's user | The session that runs the loop |
+| [agent-recall-axi](https://www.npmjs.com/package/agent-recall-axi), with its session hook | Required: a bot that cannot read its own past sessions cannot recover what a compaction or restart took. The bot searches its own past sessions with it, and `start` refuses without it. The bootstrap installs it and its hook, whatever `--tools` says |
 | [herdr](https://herdr.dev) | The terminal the session runs in. The nudge restarts a stopped loop by typing into it, and herdr is the only runtime the kit supports so far. A session run elsewhere (tmux, a plain terminal) runs cycles, but nothing restarts a stopped loop; `start` and `infra status` say so. The bootstrap installs it |
 | A private git repo for the bot, with an `origin` the bot's user can push to | The bot's program (settings, rule card, scripts) and its record. Its log is pushed to a branch there |
 
@@ -101,7 +102,7 @@ each one is, when to add it, the steps and how to check it.
 | `opsbot-host` | Its Linux user set up: tools, a desktop and a signed-in browser, status checks |
 | `opsbot-slack` | Slack as itself: a listener, a reader, a guarded post command, a DM when the loop stops ([guide](docs/surfaces/slack.md)) |
 | `opsbot-whatsapp` | Its own WhatsApp number ([guide](docs/surfaces/whatsapp.md)) |
-| `opsbot-google` | Gmail, Meet and Chat pushes, and the Gmail readers ([guide](docs/surfaces/google-chat.md)) |
+| `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
 | `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md); built against a stand-in, not yet run live) |
 | `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
 | `mothership` | Fleet sheets, when you run several bots |

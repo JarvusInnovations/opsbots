@@ -11,8 +11,9 @@ next scheduled check. With it, Google tells a small listener, the listener write
 "mail arrived, this many" or "a transcript was written", and the bot's session wakes and looks.
 
 The three parts are independent: install any of them. The Chat part only wakes the bot: the
-bot's own chat reader, which already reads its Google Chat at every check, reads the message. Nothing here sends mail: the listeners
-only listen, and the skill's two Gmail readers (below) only read. The Gmail
+bot's own chat reader, which already reads its Google Chat at every check, reads the message. The listeners
+only listen, and the skill's two Gmail readers (below) only read. The one part that sends mail is
+`mail-send` ([step 7](#7-optional-sending-mail)), and only three narrow kinds, to addresses you list. The Gmail
 listener cannot read a message: its permission is to see that mail exists, not what it says. The
 Meet listener writes the transcript's resource name and nothing else, and the skill's Meet reader
 looks up only when and where the meeting was and where the transcript document is. It never
@@ -192,6 +193,38 @@ Fix each row that is not `ok`; each prints its fix. Then send the bot an email, 
 meeting the bot's account organized with transcription on: the session wakes within seconds of
 the mail, or of Google writing the transcript (usually some minutes after the meeting ends).
 
+## 7. Optional: sending mail
+
+`mail-send` sends three kinds of mail from one mailbox you name, and nothing else: a **forward**
+of a message in that mailbox (shaped as Gmail forwards it, attachments kept, with an optional
+short note from the bot), a **copy-in** (reply-all adding people on Cc, with the one line
+"Copying in <names>"), or a short plain **note**. Every address it adds must be on your `allow`
+list in `opsbot.json`. It is a dry run unless the bot passes `--apply`; the kinds you do not mark
+`unasked` wait for your gate word; the bot's own words are capped, signed as written by an AI,
+and screened when you set a screen; every run goes in the `mail-sends` ledger without its text.
+
+**A shared organization mailbox** (ops@, hello@) is not a person's account, so a bot may use
+it, but its mail goes out in the organization's name. You decide whether the bot signs in to it
+or gets its own account with delegated access.
+
+1. Add `streams.gmail.send` and declare the ledger. The block, and what each key does, is in the
+   Google guide, `docs/surfaces/google-chat.md`, *Sending mail*. Merge it yourself: the bot
+   cannot change `streams.gmail.send` through its own merge or sync.
+2. Mint the send-only grant, yourself, signed in as the mailbox:
+
+   ```sh
+   .agents/skills/opsbot-google/scripts/opsbot-google mail-login --client ~/client.json --paste
+   ```
+
+   It asks only for `gmail.send` and `userinfo.email`, checks with Google that the token is the
+   mailbox's, and writes `~/.config/<bot>/mail-send-token.json`, mode 600. Otherwise it writes
+   nothing.
+3. Try a dry run: `.agents/skills/opsbot-google/scripts/opsbot-google mail-send note --to
+   <an allowed address> --subject Test --body "A test."` prints the message and sends nothing.
+
+Tested only against a stand-in gws-axi and a stand-in Google: no mail has been sent with the
+kit's version yet.
+
 ## When something is wrong
 
 The listeners' logs are `journalctl --user -u opsbot-<bot>-monitor-30-gmail-push`,
@@ -208,4 +241,7 @@ the bot at its regular checks. A
 No Meet event for a meeting? Check first that the bot's account organized it.
 
 To take the grant back, remove the app's access in the bot's Google account security settings and
-delete the token file.
+delete the token file. The same goes for `mail-send`'s grant, in the mailbox's account.
+
+`mail-send` refusing something says why on its `refused:` line. Exit 3 (`SENT, NOT LOGGED`) means
+the mail went out and its ledger record did not: never send it again; append the printed record.

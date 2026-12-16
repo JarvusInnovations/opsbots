@@ -30,7 +30,8 @@ Each step is skipped when the piece is already there, so it is safe to run again
 | [asdf](https://asdf-vm.com) | Downloads the latest release into `~/.local/bin`. It manages tool versions per user |
 | node | Installs through asdf: the latest 22, or the version pinned in the current repo's `.tool-versions` |
 | GitHub CLI | Installs `gh` through asdf, unless the machine already has it |
-| AXI tools | `npm install -g` for `gh-axi`, `gws-axi`, `slack-axi`, `gitsheets-axi`, `agent-recall-axi` and `chrome-devtools-axi`: command-line tools agents use for GitHub, Google Workspace, Slack, structured repo data, session history and driving a browser |
+| AXI tools | `npm install -g` for `gh-axi`, `gws-axi`, `slack-axi`, `gitsheets-axi` and `chrome-devtools-axi`: command-line tools agents use for GitHub, Google Workspace, Slack, structured repo data and driving a browser. `--tools` changes this list |
+| agent-recall-axi | `npm install -g agent-recall-axi`, always, whatever `--tools` says: a bot reads its own past sessions with it, and `opsbot-core start` refuses without it |
 | [Claude Code](https://code.claude.com/docs) | Runs Anthropic's installer |
 | Session history hook | `agent-recall-axi setup hooks --scope user`: every Claude Code session starts with the user's past sessions in reach, and gets a resume pack after a compaction |
 | [herdr](https://herdr.dev) | Runs its installer. A terminal multiplexer for agent sessions |
@@ -64,10 +65,10 @@ local copy.
 | `--node <version>` | Install this node version |
 | `--no-herdr` | Skip herdr and its skill |
 
-Example: only the GitHub and session-history tools, no herdr.
+Example: only the GitHub tool (and `agent-recall-axi`, which always comes), no herdr.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JarvusInnovations/opsbots/main/skills/opsbot-host/scripts/bootstrap.sh | bash -s -- --tools "gh-axi agent-recall-axi" --no-herdr
+curl -fsSL https://raw.githubusercontent.com/JarvusInnovations/opsbots/main/skills/opsbot-host/scripts/bootstrap.sh | bash -s -- --tools "gh-axi" --no-herdr
 ```
 
 ## What to know before you run it

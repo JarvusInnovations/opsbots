@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateSettings, withDefaults } from "../src/opsbot-core/settings";
-import { BASE_SETTINGS, cli, installFixtures, makeBot, makeExecutable, setSettings, type Bot } from "./helpers";
+import { BASE_SETTINGS, cli, installFixtures, makeBot, makeExecutable, realBin, setSettings, type Bot } from "./helpers";
 
 let bot: Bot;
 afterEach(() => bot?.cleanup());
@@ -319,6 +319,65 @@ describe("start", () => {
       expect(r.out).toContain("permission_mode");
       expect(r.out).toContain("loop.model");
     } finally { bot.cleanup(); }
+  });
+});
+
+describe("start and settings validate require agent-recall-axi", () => {
+  /** A PATH with git and nothing else, and a login shell that prints a given PATH. */
+  const bare = (b: Bot) => {
+    const dir = join(b.home, "bare-bin");
+    mkdirSync(dir, { recursive: true });
+    const gitBin = realBin("git") ?? "/usr/bin/git";
+    if (!existsSync(join(dir, "git"))) symlinkSync(gitBin, join(dir, "git"));
+    return dir;
+  };
+  const login = (b: Bot, path: string) => {
+    const f = join(b.home, `login-${Math.random().toString(36).slice(2)}`);
+    makeExecutable(f, `#!/bin/sh\nprintf '\\n__OPSBOT_LOGIN_PATH__=%s\\n' '${path}'\n`);
+    return f;
+  };
+
+  test("missing from the session's PATH: start and its dry run refuse (exit 2) naming that PATH, with the install commands", () => {
+    bot = makeBot();
+    const env = { PATH: bare(bot) }; // the login PATH (the units') keeps the stand-in
+    for (const args of [["start", "--dry-run"], ["start"]]) {
+      const r = cli(bot, args, { env });
+      expect(r.code).toBe(2);
+      expect(r.out).toContain("refused: agent-recall-axi is not found on this shell's PATH, which the session inherits.");
+      expect(r.out).not.toContain("the units' PATH");
+      expect(r.out).toContain("a bot that cannot read its own past sessions cannot recover what a compaction or a restart took");
+      expect(r.out).toContain("npm install -g agent-recall-axi && agent-recall-axi setup hooks --scope user --agent claude");
+      expect(r.out).toContain("opsbot-host bootstrap");
+      expect(r.out).not.toContain("would run");
+    }
+  });
+
+  test("missing from the units' PATH: start refuses naming that PATH", () => {
+    bot = makeBot();
+    const r = cli(bot, ["start", "--dry-run"], { env: { OPSBOT_LOGIN_SHELL: login(bot, bare(bot)) } });
+    expect(r.code).toBe(2);
+    expect(r.out).toContain("refused: agent-recall-axi is not found on the units' PATH (host.path_prepend, then the bot user's login PATH)");
+    expect(r.out).not.toContain("this shell's PATH");
+  });
+
+  test("missing from both: both are named; on both, start would run", () => {
+    bot = makeBot();
+    const dir = bare(bot);
+    const r = cli(bot, ["start", "--dry-run"], { env: { PATH: dir, OPSBOT_LOGIN_SHELL: login(bot, dir) } });
+    expect(r.code).toBe(2);
+    expect(r.out).toContain("this shell's PATH, which the session inherits, nor on the units' PATH");
+    const ok = cli(bot, ["start", "--dry-run"]);
+    expect(ok.code).toBe(0);
+    expect(ok.out).toContain("would run");
+  });
+
+  test("settings validate names a missing agent-recall-axi as a problem", () => {
+    bot = makeBot();
+    const r = cli(bot, ["settings", "validate"], { env: { PATH: bare(bot) } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("agent-recall-axi is not on this PATH, and `start` refuses without it");
+    const ok = cli(bot, ["settings", "validate"]);
+    expect(ok.out).not.toContain("agent-recall-axi");
   });
 });
 
