@@ -24,17 +24,16 @@ In: `templates/claude/context.md` and `init` writing and naming it; the pack sec
 `17-look-before-you-ask.md`, canonical in the core spec; the step-4 commands in each chat
 skill's SKILL.md; `bootstrap` installing `agent-recall-axi` and its hook whatever `--tools`
 says; `opsbot-host status` marking it required, with a hook row; `start` refusing without it
-on the session's and the units' `PATH`; a note in `settings validate`; the docs (README,
+on the session's and the units' `PATH`; a refusal in `settings validate`, as for `gitsheets-axi`; the docs (README,
 getting-started, manual-setup, troubleshooting, operations' update steps).
 
-Out: no line on the rule-card template (the maintainer placed ring 0 in `CLAUDE.md`); no
-refusal in `settings validate`, which also runs where the bot does not.
+Out: no line on the rule-card template (the maintainer placed ring 0 in `CLAUDE.md`).
 
 ## Implements
 
 - `specs/skills/opsbot-core.md`: *What is in your context* under *Scaffolding a bot*; the
   `CLAUDE.md` row of `init`; the `Installs` list; *Look before you ask*; the attention and
-  promised-times ordinals; the `cold-start` row; the `start` row; the `settings validate` note.
+  promised-times ordinals; the `cold-start` row; the `start` row; the `settings validate` refusal.
 - `specs/skills/opsbot-host.md`: the `bootstrap` and `status` rows; the *Rules* entry.
 
 ## Approach
@@ -66,6 +65,7 @@ refusal in `settings validate`, which also runs where the bot does not.
 - [ ] `start` and `start --dry-run` refuse (exit 2) when the tool is missing from the session's
       `PATH` and when it is missing from the units' `PATH`, naming which; existing `start` tests
       pass through the fixture stub.
+- [ ] `settings validate` without `agent-recall-axi` on its `PATH` names it as a problem.
 - [ ] `bun run check`, `bun run type-check`, full `bun test`.
 - [ ] The rebuilt bundles and SKILL.md are their own commit, from `bun install --frozen-lockfile`.
 
