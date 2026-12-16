@@ -287,6 +287,10 @@ merge is not made. Each is `refused`, exit 2.
   the pull request's base commit and at its head, each read as JSON and compared as canonical
   JSON (keys sorted), differ, or either file cannot be read. The scope below is the bot's
   settings, and a bot must not widen what it may merge through a merge it makes.
+- **The mail-send scope.** A change to `streams.gmail.send` in `opsbot.json` at the top, compared
+  the same way (check `send-scope`): it says which mailbox sends, to whom and which kinds go
+  unasked ([opsbot-google](opsbot-google.md#sending-mail-mail-send)), and a bot must not widen
+  whom it may mail through a merge it makes.
 - **Checks.** Any check run or status not passed (passed is `SUCCESS`, `SKIPPED` or `NEUTRAL`
   for a run, `SUCCESS` for a status), pending included, except those named in
   `merge.ignore_checks`. None at all while the head has a `.github/workflows/` file, or a head
