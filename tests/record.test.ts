@@ -152,6 +152,34 @@ describe("the pack sections", () => {
     }
   });
 
+  test("17-look-before-you-ask.md carries the spec's text verbatim under a one-line comment header", () => {
+    const text = readFileSync(join(PACK, "17-look-before-you-ask.md"), "utf8");
+    const [header, ...rest] = text.split("\n");
+    expect(header).toMatch(/^<!-- .* -->$/);
+    expect(rest.join("\n")).toBe(fromSpec("17-look-before-you-ask.md"));
+  });
+
+  test("the look-before-you-ask section sorts right after the references section, before attention and the mode sections, and rides every pack", () => {
+    const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
+    const at = (f: string) => files.indexOf(f);
+    expect(at("17-look-before-you-ask.md")).toBe(at("16-references.md") + 1);
+    expect(at("18-attention.md")).toBe(at("17-look-before-you-ask.md") + 1);
+    for (const mode of files.filter((f) => /-mode-/.test(f))) expect(at(mode)).toBeGreaterThan(at("17-look-before-you-ask.md"));
+    for (const settings of [{ loop: { prompt: "p", mode: "dispatcher" } }, { loop: { prompt: "p", mode: "strategist" } }, { memory: false }]) {
+      bot = makeBot();
+      setSettings(bot, settings);
+      const out = cli(bot, ["cold-start"], { now: T0 }).out;
+      const l = out.indexOf("Every issue and pull request is a link (the kit's");
+      const k = out.indexOf("Look before you ask (the kit's");
+      const a = out.indexOf("A mention costs the person something (the kit's");
+      expect(l).toBeGreaterThan(0);
+      expect(k).toBeGreaterThan(l);
+      expect(a).toBeGreaterThan(k);
+      expect(out).toContain('agent-recall-axi find "<phrase>"');
+      bot.cleanup();
+    }
+  });
+
   test("18-attention.md carries the spec's text verbatim under a one-line comment header", () => {
     const text = readFileSync(join(PACK, "18-attention.md"), "utf8");
     const [header, ...rest] = text.split("\n");
@@ -173,7 +201,7 @@ describe("the pack sections", () => {
   test("the attention section sorts after the references section and before the mode sections, and rides every pack", () => {
     const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
     const at = (f: string) => files.indexOf(f);
-    expect(at("18-attention.md")).toBe(at("16-references.md") + 1);
+    expect(at("18-attention.md")).toBe(at("16-references.md") + 2); // look-before-you-ask sits between
     for (const mode of files.filter((f) => /-mode-/.test(f))) expect(at(mode)).toBeGreaterThan(at("18-attention.md"));
     for (const settings of [{ loop: { prompt: "p", mode: "dispatcher" } }, { loop: { prompt: "p", mode: "strategist" } }, { memory: false }]) {
       bot = makeBot();

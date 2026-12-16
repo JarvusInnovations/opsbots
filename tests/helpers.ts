@@ -53,6 +53,24 @@ export function installFixtures(root: string, points: string[]): void {
   }
 }
 
+/**
+ * The host a test's CLI runs on: a stand-in `agent-recall-axi` (which `start` and `settings
+ * validate` refuse without) at the end of PATH, so a real one, where installed, still comes
+ * first; and a login shell printing that same PATH, so `infra` and `start` never read the
+ * developer's shell files (a test that is about the login PATH sets its own OPSBOT_LOGIN_SHELL).
+ */
+export function hostEnv(dir: string): { PATH: string; OPSBOT_LOGIN_SHELL: string } {
+  const recall = join(dir, "recall-bin");
+  mkdirSync(recall, { recursive: true });
+  writeFileSync(join(recall, "agent-recall-axi"), "#!/bin/sh\necho agent-recall-axi 0.0.0-test\n");
+  chmodSync(join(recall, "agent-recall-axi"), 0o755);
+  const path = `${(process.env.PATH ?? "/usr/bin:/bin").replace(/'/g, "")}:${recall}`;
+  const login = join(dir, "login-shell");
+  writeFileSync(login, `#!/bin/sh\nprintf '\\n__OPSBOT_LOGIN_PATH__=%s\\n' '${path}'\n`);
+  chmodSync(login, 0o755);
+  return { PATH: path, OPSBOT_LOGIN_SHELL: login };
+}
+
 export function makeBot(opts: { settings?: Record<string, unknown>; points?: string[]; commit?: boolean } = {}): Bot {
   const home = mkdtempSync(join(tmpdir(), "opsbot-test-"));
   const root = join(home, "bot");
@@ -68,15 +86,10 @@ export function makeBot(opts: { settings?: Record<string, unknown>; points?: str
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "init");
   }
-  // the bot user's login PATH is the test's own, so `infra` never reads the developer's shell
-  // files (a test that is about the login PATH sets its own OPSBOT_LOGIN_SHELL)
-  const login = join(home, "login-shell");
-  writeFileSync(login, `#!/bin/sh\nprintf '\\n__OPSBOT_LOGIN_PATH__=%s\\n' '${(process.env.PATH ?? "/usr/bin:/bin").replace(/'/g, "")}'\n`);
-  chmodSync(login, 0o755);
   const env: Record<string, string> = {
     XDG_CACHE_HOME: join(home, "cache"),
     XDG_CONFIG_HOME: join(home, "config"),
-    OPSBOT_LOGIN_SHELL: login,
+    ...hostEnv(home),
   };
   return { root, home, env, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }

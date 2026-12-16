@@ -19,6 +19,8 @@ import { routineProblems } from "./routines.js";
 import { queryRecall, recallSheetProblems } from "../record.js";
 import { judgeLock, pidAlive, readCycleLog, readLock, releaseLock, type LogLine } from "../state.js";
 import { hostWorktreesProblems } from "../treehouse.js";
+import { RECALL, RECALL_INSTALL } from "./start.js";
+import { resolveOn } from "../unitpath.js";
 
 // ------------------------------------------------------------ next-delay
 
@@ -262,6 +264,8 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     if (v === null || !versionAtLeast(v, MIN_GITSHEETS)) {
       problems.push(`the log branch needs gitsheets-axi ${MIN_GITSHEETS} or later (${v ? `found ${v}` : "it does not run here"}); \`${siblingInvocation("opsbot-host")} bootstrap\` installs it`);
     }
+    // the one tool a session cannot run without: start refuses without it, so this says so first
+    if (!resolveOn(RECALL, process.env.PATH ?? "")) problems.push(`${RECALL} is not on this PATH, and \`start\` refuses without it (a bot that cannot read its own past sessions cannot recover what a compaction or a restart took); install it and its session hook: \`${RECALL_INSTALL}\`, or \`${siblingInvocation("opsbot-host")} bootstrap\``);
     const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim();
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
   }

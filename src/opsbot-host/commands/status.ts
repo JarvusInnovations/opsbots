@@ -25,6 +25,12 @@ export interface Row { piece: string; state: "ok" | "missing" | "differs"; detai
 
 const TOOLS = ["claude", "herdr", "gh-axi", "gws-axi", "slack-axi", "gitsheets-axi", "agent-recall-axi", "chrome-devtools-axi"];
 
+/** The one tool a bot cannot run without (opsbot-core start refuses when it is missing), and why. */
+export const RECALL = "agent-recall-axi";
+export const RECALL_WHY = "a bot that cannot read its own past sessions cannot recover what a compaction or a restart took";
+export const RECALL_HOOK_CMD = `${RECALL} setup hooks --scope user --agent claude`;
+export const RECALL_FIX = `npm i -g ${RECALL} && ${RECALL_HOOK_CMD}`;
+
 export function statusRows(h: HostConfig): Row[] {
   const cli = cliInvocation();
   const rows: Row[] = [];
@@ -53,8 +59,17 @@ export function statusRows(h: HostConfig): Row[] {
       add(`tool ${t}`, ok ? true : "differs", `${v ?? "version unknown"} · ${w.out.trim()}${ok ? "" : ` (the log branch needs ${MIN_GITSHEETS} or later)`}`, `npm i -g ${t}@latest`);
       continue;
     }
+    if (t === RECALL) {
+      add(`tool ${t} (required)`, w.code === 0, `${w.out.trim() || "not on PATH"} · required: ${RECALL_WHY}`, RECALL_FIX);
+      continue;
+    }
     add(`tool ${t}`, w.code === 0, w.out.trim() || "not on PATH", t === "claude" ? "curl -fsSL https://claude.ai/install.sh | bash" : t === "herdr" ? "install herdr (see the kit README)" : `npm i -g ${t}`);
   }
+
+  // the recall hook bootstrap installs at user scope: every session starts with its history in reach
+  const settings = readText(userClaudeSettings()) ?? "";
+  const hook = settings.includes(RECALL);
+  add("recall hook", hook, hook ? `in ${userClaudeSettings().replace(home(), "~")}` : `${RECALL}'s SessionStart hook is not in ~/.claude/settings.json`, RECALL_HOOK_CMD);
 
   // opsbot-github's scripts need jq; installing it needs root, so the fix is the root command
   const jq = shell("command -v jq && jq --version");

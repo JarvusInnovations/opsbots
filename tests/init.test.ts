@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decode } from "@toon-format/toon";
-import { cli, git, makeBot, setSettings, type Bot } from "./helpers";
+import { REPO, cli, git, hostEnv, makeBot, setSettings, type Bot } from "./helpers";
 
 const made: string[] = [];
 let bot: Bot | undefined;
@@ -26,7 +26,8 @@ function emptyRepo(dir = "my-bot"): string {
   return root;
 }
 
-const run = (root: string, args: string[]) => cli(null, args, { cwd: root });
+// the host env (a stand-in agent-recall-axi on PATH and the login PATH) sits beside the repo
+const run = (root: string, args: string[]) => cli(null, args, { cwd: root, env: hostEnv(join(root, "..")) });
 const FILES = ["opsbot.json", "protocols/rule-card.md", "bin/start", "CLAUDE.md", ".claude/settings.json"];
 
 describe("init", () => {
@@ -45,8 +46,10 @@ describe("init", () => {
     expect(readFileSync(join(root, "protocols/rule-card.md"), "utf8")).toContain("# my-bot: rule card");
     const claude = readFileSync(join(root, "CLAUDE.md"), "utf8");
     expect(claude).toMatch(/^## Routine operations$/m);
+    expect(claude).toMatch(/^## What is in your context, and how to get back what is not$/m);
     expect(claude).toMatch(/^## Skills and specs$/m);
-    expect(claude.indexOf("## Skills and specs")).toBeGreaterThan(claude.indexOf("## Routine operations"));
+    expect(claude.indexOf("## What is in your context")).toBeGreaterThan(claude.indexOf("## Routine operations"));
+    expect(claude.indexOf("## Skills and specs")).toBeGreaterThan(claude.indexOf("## What is in your context"));
     expect(claude).toContain("templates/skill/");
     expect(claude).toContain("templates/specs/skill.md");
     const cs = JSON.parse(readFileSync(join(root, ".claude/settings.json"), "utf8"));
@@ -101,6 +104,8 @@ describe("init", () => {
     expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe("# Notes\n");
     expect(r.out).toContain('without a \\"Routine operations\\" section; paste it from');
     expect(r.out).toContain("templates/claude/routine-operations.md");
+    expect(r.out).toContain('without a \\"What is in your context\\" section; paste it from');
+    expect(r.out).toContain("templates/claude/context.md");
     expect(r.out).toContain('without a \\"Skills and specs\\" section; paste it from');
     expect(r.out).toContain("templates/claude/skills-and-specs.md");
   });
@@ -112,7 +117,23 @@ describe("init", () => {
     expect(r.code).toBe(0);
     expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe("# Bot\n\n## Routine operations\n\nTK\n");
     expect(r.out).toContain("templates/claude/skills-and-specs.md");
+    expect(r.out).toContain("templates/claude/context.md");
     expect(r.out).not.toContain("templates/claude/routine-operations.md");
+  });
+
+  test("the context section carries the look-before-you-ask line word for word, as the spec quotes it", () => {
+    const spec = readFileSync(join(REPO, "specs", "skills", "opsbot-core.md"), "utf8");
+    const quoted = spec.match(/^> \*\*Look before you ask\.\*\*[\s\S]*?(?=\n\n)/m)?.[0] ?? "";
+    const line = quoted.replace(/^> ?/gm, "").replace(/\s+/g, " ").trim();
+    expect(line).toBe(
+      "**Look before you ask.** When something is referred to as if you know it and you do not, read the thread from the top, search your own past sessions (`agent-recall-axi`), your record and the chat you may read. Then answer, or ask one narrow question that says what you checked.",
+    );
+    const template = readFileSync(join(REPO, "skills", "opsbot-core", "templates", "claude", "context.md"), "utf8").replace(/\s+/g, " ");
+    expect(template).toContain(line);
+    // it points at the pack section that holds the steps
+    expect(template).toContain('The pack\'s "Look before you ask" section');
+    // the rule card stays as it was: ring 0's line lives in CLAUDE.md
+    expect(readFileSync(join(REPO, "skills", "opsbot-core", "templates", "rule-card.md"), "utf8")).not.toContain("Look before you ask");
   });
 
   test("a rule card path outside the repo is never written", () => {
