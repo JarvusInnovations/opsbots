@@ -2552,7 +2552,7 @@ describe("joined threads: a thread the bot has replied in is heard like a tagged
     expect(judge([{ type: "app_mention", channel: WCH, user: ANN, text: `<@${BOT}> and?`, ts: "1794400520.000720", thread_ts: ROOT }], { joined: joinedFile }))
       .toEqual([{ heard_as: "mention", tagged_late: null, watch: null }]);
     // Slack's parent_user_id naming the bot still makes it an own thread
-    expect(judge([msg({ parent_user_id: BOT })], { joined: joinedFile })[0].heard_as).toBe("own thread");
+    expect(judge([msg({ parent_user_id: BOT })], { joined: joinedFile })[0]?.heard_as).toBe("own thread");
   });
 
   test("listen_to still decides: under operators a non-operator in a joined thread stays watch; an operator is heard", () => {
