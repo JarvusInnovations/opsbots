@@ -34,6 +34,8 @@ export interface Verdict {
    * the one a fix names, and whether the shim for this command is missing (a reshim is due). */
   shims?: string;
   reshim?: boolean;
+  /** For changed: a system copy in place of a managed install (the units may run an older one). */
+  downgrade?: boolean;
 }
 
 /** A PATH to compare the render with: the installed units' or the invoking shell's. */
@@ -186,14 +188,23 @@ export function prependWarnings(entries: string[], home: string): string[] {
   return out;
 }
 
+/** Whether a file is a managed install: a version manager's (its shims or a versioned install), a
+ * `shims` directory of any kind, or anything under the bot user's home. The rest (/usr/bin, /opt)
+ * is a system copy. */
+export function managed(file: string, home: string): boolean {
+  if (shimFor(file) !== null) return true;
+  if (dirname(file).split("/").pop() === "shims") return true;
+  return home !== "" && file.startsWith(`${home}/`);
+}
+
 /**
- * One verdict per need. `lost`: a reference resolves it from a directory the rendered PATH does
- * not have, so the units would not find it or would fall through to another file. `changed`:
- * the rendered PATH resolves it to another file because a directory it puts earlier shadows
- * it, the reference's directory still there. `missing`: nothing resolves it.
+ * One verdict per need. `lost`: a reference resolves it and the rendered PATH does not resolve
+ * it at all, so the units would not find it: the only state that refuses. `changed`: the rendered
+ * PATH resolves it to another file (a version manager's shim in place of the versioned install a
+ * shell had, or a directory put earlier); `downgrade` marks a system copy in place of a managed
+ * install, a loud warning but no refusal. `missing`: nothing resolves it.
  */
-export function judgeNeeds(needs: Need[], rendered: string, refs: Reference[]): Verdict[] {
-  const dirs = new Set(pathDirs(rendered));
+export function judgeNeeds(needs: Need[], rendered: string, refs: Reference[], home = ""): Verdict[] {
   return needs.map((n) => {
     const r = resolveOn(n.command, rendered);
     const base = { command: n.command, by: n.by, rendered: r };
@@ -204,16 +215,17 @@ export function judgeNeeds(needs: Need[], rendered: string, refs: Reference[]): 
       const was = resolveOn(n.command, ref.path);
       if (!was) continue;
       found = true;
-      // a version manager's versioned install stands for its shim: the manager put that directory
-      // on the reference's PATH (the core itself runs under asdf's node), and the shim is the
-      // stable way to the same tool
+      // a version manager's versioned install (on a shell's PATH through asdf exec or a direnv-style
+      // export) is reached the stable way through its shim: the fix names the shims, never it
       const via = shimFor(was);
-      // the same file by another directory (/bin and /usr/bin on a merged /usr) is not a loss
-      const same = r !== null && (real(r) === real(was) || (via !== null && via.present && real(r) === real(via.shim)));
-      const from = via ? via.shims : dirname(was);
       const extra = via ? { shims: via.shims, ...(via.present ? {} : { reshim: true }) } : {};
-      if (!same && (!dirs.has(from) || (via !== null && !via.present))) return { ...base, state: "lost", now: was, ref: ref.label, ...extra };
-      if (!changed && !same) changed = { ...base, state: "changed", now: was, ref: ref.label, ...extra };
+      if (r === null) return { ...base, state: "lost", now: was, ref: ref.label, ...extra };
+      // the same file by another directory (/bin and /usr/bin on a merged /usr) is no change
+      if (real(r) === real(was)) continue;
+      if (!changed) {
+        changed = { ...base, state: "changed", now: was, ref: ref.label, ...extra };
+        if (managed(was, home) && !managed(r, home)) changed.downgrade = true;
+      }
     }
     if (changed) return changed;
     return { ...base, state: r ? "ok" : found ? "lost" : "missing" } as Verdict;
@@ -252,8 +264,11 @@ export function verdictLine(v: Verdict, home: string): string {
       return v.rendered
         ? `${v.command} (${by}): ${v.ref} has ${t(v.now)}; the rendered PATH drops ${t(dirname(v.now!))} and finds ${t(v.rendered)} instead`
         : `${v.command} (${by}): ${v.ref} has ${t(v.now)}; not found on the rendered PATH`;
-    case "changed":
-      return `${v.command} (${by}): ${t(v.rendered)} in place of ${t(v.now)} (${v.ref}), a directory put earlier shadows it`;
+    case "changed": {
+      const line = `${v.command} (${by}): now ${t(v.rendered)}, was ${t(v.now)} (${v.ref})`;
+      if (!v.downgrade) return line;
+      return `${line}. WARNING: a system copy in place of a managed install, so the units may run an older version; put ${t(v.shims ?? dirname(v.now!))} on the units' PATH (above the guard in ~/.bashrc, or in host.path_prepend)`;
+    }
     case "missing":
       return `${v.command} (${by}): not found on any PATH compared; install it`;
     default:

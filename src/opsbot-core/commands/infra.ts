@@ -241,8 +241,13 @@ export function pathReferences(dir: string, s: Settings): Reference[] {
 /** The check before a write: the verdict per need and the ones that block it. */
 export function pathCheck(root: string, s: Settings, units: Unit[]): { verdicts: Verdict[]; lost: Verdict[]; rendered: string } {
   const rendered = unitPathValue(s);
-  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s));
+  const verdicts = judgeNeeds(unitNeeds(root, units), rendered, pathReferences(unitDir(), s), userInfo().homedir);
   return { verdicts, lost: verdicts.filter((v) => v.state === "lost"), rendered };
+}
+
+/** A loud line per command the render would take from a system copy in place of a managed install. */
+function downgradeWarnings(verdicts: Verdict[], home: string): string[] {
+  return verdicts.filter((v) => v.downgrade).map((v) => `DOWNGRADE ${verdictLine(v, home)}`);
 }
 
 /** The `commands` field: every need that is not ok, or that all resolve. */
@@ -335,8 +340,8 @@ export function infraCommand(args: string[]): Record<string, unknown> {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
     }
-    const stale = prependWarnings(settings.unitPath.prepend, home);
-    if (stale.length) out.warnings = stale;
+    const warnings = [...downgradeWarnings(check.verdicts, home), ...prependWarnings(settings.unitPath.prepend, home)];
+    if (warnings.length) out.warnings = warnings;
     if (blocked) out.help = lossFixes(check.lost, home);
     else if (bad) out.help = [`Run \`${cliInvocation()} infra install\` to render them from opsbot.json`];
     return out;
@@ -367,6 +372,8 @@ export function infraCommand(args: string[]): Record<string, unknown> {
         commands: commandsField(check.verdicts),
         units: units.map((u) => ({ unit: u.file, content: u.content })),
       };
+      const warnings = [...downgradeWarnings(check.verdicts, home), ...prependWarnings(settings.unitPath.prepend, home)];
+      if (warnings.length) out.warnings = warnings;
       if (check.lost.length) {
         out.help = lossFixes(check.lost, home);
         setExit(1);
