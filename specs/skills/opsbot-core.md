@@ -125,10 +125,9 @@ repo-relative path with no `..` segment, not absolute, not the repo itself, and 
 whose keys are capital letters and digits starting with a letter and whose values are `owner/repo`,
 no repository named twice. `settings
 validate` also validates every routine definition in `routines.dir` (in the working tree, or at
-`HEAD` with `--head`) and names each problem, as `routines validate` does. When `agent-recall-axi`
-does not resolve on its own `PATH`, it adds a note naming the install command (a note, never a
-refusal: the file is also validated where the bot does not run, on another machine or in CI;
-`start` is where a missing tool refuses).
+`HEAD` with `--head`) and names each problem, as `routines validate` does. Like a missing
+`gitsheets-axi`, an `agent-recall-axi` that does not resolve on its own `PATH` is a problem, named
+with the commands that install it and its session hook, since `start` refuses without it.
 
 ## Session drift
 
