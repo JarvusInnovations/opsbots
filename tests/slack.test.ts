@@ -158,7 +158,7 @@ describe("the listener's pure parts", () => {
  * held in memory: an own root is remembered and nothing else; anything else goes through
  * classify() with the same inMyThread the process uses. Through node, no file, no network.
  */
-function listen(events: unknown[], files = { events: "", roots: "" }, botUser = BOT) {
+function listen(events: unknown[], files: { events: string; roots: string; joined?: string } = { events: "", roots: "" }, botUser = BOT) {
   const r = spawnSync(NODE, ["--input-type=module", "-e", `
     const m = await import(process.env.LISTENER);
     let s = ""; for await (const c of process.stdin) s += c;
@@ -167,12 +167,14 @@ function listen(events: unknown[], files = { events: "", roots: "" }, botUser = 
     for (const e of events) {
       const root = m.ownRoot(e, { botUser });
       if (root) { files.roots += JSON.stringify(root) + "\\n"; continue; }
+      const joined = files.joined === undefined ? null : m.joinedLine(e, { botUser });
+      if (joined) { files.joined += JSON.stringify(joined) + "\\n"; continue; }
       const it = m.classify(e, { botUser, inMyThread: (c, t) => m.rootIsMine(files.roots, c, t) || m.threadIsMine(files.events, c, t), threadState: (c, t) => m.threadStateOf(files, c, t) });
       if (it) { files.events += JSON.stringify(it) + "\\n"; kept.push(it); }
     }
     console.log(JSON.stringify({ kept, files }));`], { input: JSON.stringify({ events, files, botUser }), encoding: "utf8", env: { ...process.env, LISTENER } });
   if (r.status !== 0) throw new Error(r.stderr);
-  return JSON.parse(r.stdout) as { kept: Record<string, unknown>[]; files: { events: string; roots: string } };
+  return JSON.parse(r.stdout) as { kept: Record<string, unknown>[]; files: { events: string; roots: string; joined?: string } };
 }
 
 /** Call one of the listener's exported pure functions through node. */
@@ -210,13 +212,17 @@ describe("threads the bot started", () => {
     expect(listen([{ ...reply, parent_user_id: BOT }], undefined, "").kept).toEqual([]);
   });
 
-  test("a thread the bot only replied in, with no mention, still does not count", () => {
+  test("a thread the bot only replied in is not an own thread: its reply is no root; with joined threads off it does not count", () => {
     const { kept, files } = listen([
       { ...ownReply, parent_user_id: ANN },
       { ...reply, user: "U0BEN00001", parent_user_id: ANN },
     ]);
     expect(kept).toEqual([]);
     expect(files.roots).toBe("");
+    // With joined threads on (the default) the reply joins the thread: the later reply is heard as "joined thread".
+    const on = listen([{ ...ownReply, parent_user_id: ANN }, { ...reply, user: "U0BEN00001", parent_user_id: ANN }], { events: "", roots: "", joined: "" });
+    expect(on.kept.map((k) => [k.from, k.heard_as])).toEqual([["U0BEN00001", "joined thread"]]);
+    expect(on.files.roots).toBe("");
   });
 
   test("a root in one conversation does not claim the same ts in another, nor another thread", () => {
@@ -2465,5 +2471,255 @@ describe("the gate word counts only from an operator, on every path", () => {
     // the two items share their fields, so the check prints them as one table: gate_word is a column
     expect(r.out).toContain(`${STRANGER},"present, does not count: not from an operator"`);
     expect(r.out).toContain(`${OPS},present,`);
+  });
+});
+
+describe("joined threads: a thread the bot has replied in is heard like a tagged one", () => {
+  // Invented ids throughout. WCH is watched; CHAN is not; PCHAN is the peer's own channel.
+  const WCH = "C0WATCH001";
+  const OPS = "U0OPS00001";
+  const BEN = "U0BEN00001";
+  const OWN_BOT = "B0BOT00001";
+  const PEER = "U0PEER0001";
+  const PEER_BOT = "B0PEER0001";
+  const PCHAN = "C0PEERCH01";
+  const CI = "B0CI000001";
+  const MPIM = "G0MPIM0001";
+  const PEERS = [{ name: "deskbot", user: PEER, botId: PEER_BOT, channels: [PCHAN] }];
+  const RAW_PEERS = [{ name: "deskbot", user: PEER, bot_id: PEER_BOT, channels: [PCHAN] }];
+  const ROOT = "1794400400.000600";
+  const msg = (extra: Record<string, unknown> = {}) => ({ type: "message", channel_type: "channel", channel: WCH, user: ANN, text: "and the totals?", ts: "1794400500.000700", thread_ts: ROOT, ...extra });
+  const botReply = (extra: Record<string, unknown> = {}) => msg({ user: BOT, bot_id: OWN_BOT, text: "here they are", ts: "1794400450.000650", ...extra });
+  const joinedFile = JSON.stringify({ conv: WCH, thread_ts: ROOT, ts: "1794400450.000650" }) + "\n";
+
+  /** classify() and watchItem() over events with the given thread files. */
+  function judge(events: unknown[], files: Record<string, string>, extra: Record<string, unknown> = {}) {
+    const r = spawnSync(NODE, ["--input-type=module", "-e", `
+      const m = await import(process.env.LISTENER);
+      let s = ""; for await (const c of process.stdin) s += c;
+      const { events, files, extra } = JSON.parse(s);
+      const o = { botUser: ${JSON.stringify(BOT)}, botIds: [${JSON.stringify(OWN_BOT)}], operators: [${JSON.stringify(OPS)}], peers: ${JSON.stringify(PEERS)}, watch: [${JSON.stringify(WCH)}], ...extra,
+        inMyThread: (c, t) => m.rootIsMine(files.roots || "", c, t) || m.threadIsMine(files.events || "", c, t),
+        threadState: (c, t) => m.threadStateOf(files, c, t) };
+      console.log(JSON.stringify(events.map((e) => { const it = m.classify(e, o); return { heard_as: it?.heard_as ?? null, tagged_late: it?.tagged_late ?? null, watch: m.watchItem(e, o)?.kind ?? null }; })));`],
+    { input: JSON.stringify({ events, files, extra }), encoding: "utf8", env: { ...process.env, LISTENER } });
+    if (r.status !== 0) throw new Error(r.stderr);
+    return JSON.parse(r.stdout) as { heard_as: string | null; tagged_late: boolean | null; watch: string | null }[];
+  }
+
+  test("joinedLine: the bot's own reply in a channel, private channel or group DM thread; nothing else", () => {
+    const ids = { botUser: BOT, botIds: [OWN_BOT] };
+    expect(call("joinedLine", [botReply(), ids])).toEqual({ conv: WCH, thread_ts: ROOT, ts: "1794400450.000650" });
+    expect(call("joinedLine", [botReply({ channel: "G0PRIV0001", channel_type: "group" }), ids])).toMatchObject({ conv: "G0PRIV0001" });
+    expect(call("joinedLine", [botReply({ channel: MPIM, channel_type: "mpim" }), ids])).toMatchObject({ conv: MPIM });
+    // its own bot id with no user, a file, a reply also sent to the channel
+    expect(call("joinedLine", [botReply({ user: undefined, subtype: "bot_message" }), ids])).toMatchObject({ thread_ts: ROOT });
+    expect(call("joinedLine", [botReply({ subtype: "file_share" }), ids])).toMatchObject({ thread_ts: ROOT });
+    expect(call("joinedLine", [botReply({ subtype: "thread_broadcast" }), ids])).toMatchObject({ thread_ts: ROOT });
+    for (const e of [
+      botReply({ thread_ts: undefined }), // a top-level post is a root, not a join
+      botReply({ thread_ts: "1794400450.000650" }), // thread_ts equal to ts: top-level
+      botReply({ channel: DM, channel_type: "im" }), // a DM
+      msg(), // a person
+      botReply({ user: PEER, bot_id: PEER_BOT }), // a peer
+      botReply({ subtype: "message_changed" }), // an edit
+      { ...botReply(), type: "app_mention" },
+    ]) expect(call("joinedLine", [e, ids])).toBeNull();
+    expect(call("joinedLine", [botReply(), { botUser: "" }])).toBeNull();
+  });
+
+  test("threadStateOf: joined after tagged, own and peer; the joined file is read only for its own thread", () => {
+    expect(call("threadStateOf", [{ joined: joinedFile }, WCH, ROOT])).toBe("joined");
+    expect(call("threadStateOf", [{ joined: joinedFile }, CHAN, ROOT])).toBeNull();
+    expect(call("threadStateOf", [{ joined: joinedFile }, WCH, "1794400000.000001"])).toBeNull();
+    const tag = JSON.stringify({ conv: WCH, thread_ts: ROOT, ts: ROOT, by: ANN }) + "\n";
+    expect(call("threadStateOf", [{ joined: joinedFile, tags: tag }, WCH, ROOT])).toBe("tagged");
+    expect(call("threadStateOf", [{ joined: joinedFile, roots: JSON.stringify({ conv: WCH, ts: ROOT }) + "\n" }, WCH, ROOT])).toBe("own");
+    const peer = JSON.stringify({ key: "k", event: "app_mention", kind: "group", conv: WCH, ts: "1794400410.000610", thread_ts: ROOT, from_peer: "deskbot" }) + "\n";
+    expect(call("threadStateOf", [{ joined: joinedFile, events: peer }, WCH, ROOT])).toBe("peer");
+  });
+
+  test("in a joined thread a person is heard as 'joined thread', not watch; a thread the bot never posted in stays watch", () => {
+    const got = judge([msg(), msg({ thread_ts: "1794400000.000001" }), msg({ thread_ts: undefined, ts: "1794400510.000710" })], { joined: joinedFile });
+    expect(got).toEqual([
+      { heard_as: "joined thread", tagged_late: null, watch: null },
+      { heard_as: null, tagged_late: null, watch: "watch" },
+      { heard_as: null, tagged_late: null, watch: "watch" },
+    ]);
+    // the same thread with no joined line: watch, as before
+    expect(judge([msg()], {})).toEqual([{ heard_as: null, tagged_late: null, watch: "watch" }]);
+    // an @mention in a joined thread tags it, not late: the bot was already there
+    expect(judge([{ type: "app_mention", channel: WCH, user: ANN, text: `<@${BOT}> and?`, ts: "1794400520.000720", thread_ts: ROOT }], { joined: joinedFile }))
+      .toEqual([{ heard_as: "mention", tagged_late: null, watch: null }]);
+    // Slack's parent_user_id naming the bot still makes it an own thread
+    expect(judge([msg({ parent_user_id: BOT })], { joined: joinedFile })[0]?.heard_as).toBe("own thread");
+  });
+
+  test("listen_to still decides: under operators a non-operator in a joined thread stays watch; an operator is heard", () => {
+    const lt = { listenTo: "operators" };
+    expect(judge([msg(), msg({ user: OPS, ts: "1794400530.000730" })], { joined: joinedFile }, lt)).toEqual([
+      { heard_as: "joined thread", tagged_late: null, watch: "watch" },
+      { heard_as: "joined thread", tagged_late: null, watch: null },
+    ]);
+    expect(call("channelHeard", [{ heard_as: "joined thread" }])).toBe(false);
+  });
+
+  test("peers and other apps in a joined thread follow their usual rules: watch (or dropped), never 'joined thread'", () => {
+    const got = judge([
+      msg({ user: PEER, bot_id: PEER_BOT, text: `<@${BOT}> I can take it` }), // a peer outside its channels
+      msg({ user: undefined, subtype: "bot_message", bot_id: CI, text: "build passed" }), // another app
+    ], { joined: joinedFile });
+    expect(got).toEqual([{ heard_as: null, tagged_late: null, watch: "watch" }, { heard_as: null, tagged_late: null, watch: "watch" }]);
+    // In the peer's own channel (not watched), a plain reply in a joined thread holding no recorded item is dropped by the peer rules.
+    const own = JSON.stringify({ conv: PCHAN, thread_ts: ROOT, ts: "1794400450.000650" }) + "\n";
+    expect(judge([msg({ channel: PCHAN, user: PEER, bot_id: PEER_BOT, text: "done" })], { joined: own })).toEqual([{ heard_as: null, tagged_late: null, watch: null }]);
+    expect(call("droppedPeer", [msg({ channel: PCHAN, user: PEER, bot_id: PEER_BOT, text: "done" }), { botUser: BOT, botIds: [OWN_BOT], peers: PEERS }])).toBe(`dropped peer ${PCHAN} deskbot no mention or thread`);
+  });
+
+  test("a group DM thread the bot replied in hears a person's later reply, as 'joined thread'", () => {
+    const joined = JSON.stringify({ conv: MPIM, thread_ts: ROOT, ts: "1794400450.000650" }) + "\n";
+    const got = judge([msg({ channel: MPIM, channel_type: "mpim" }), msg({ channel: MPIM, channel_type: "mpim", thread_ts: "1794400000.000001" })], { joined }, { watch: [] });
+    expect(got.map((g) => g.heard_as)).toEqual(["joined thread", null]);
+  });
+
+  test("settings and the status row: on by default; false turns it off; anything else is differs and off", () => {
+    expect(call("settings", [{ name: "examplebot", streams: { slack: { events_file: "/x/ev.jsonl" } } }])).toMatchObject({ joinedThreads: true, joinedFile: "/x/slack-joined-threads.jsonl" });
+    expect(call("settings", [{ name: "examplebot", streams: { slack: { joined_threads: false } } }])).toMatchObject({ joinedThreads: false });
+    expect(call("settings", [{ name: "examplebot", streams: { slack: { joined_threads: "no" } } }])).toMatchObject({ joinedThreads: false });
+    const rows = (slack: Record<string, unknown>) => call("checkRows", [{ name: "examplebot", streams: { slack: { bot_user: BOT, ...slack } } }, "/srv/examplebot"]) as string[];
+    expect(rows({})).toEqual([]);
+    expect(rows({ joined_threads: true })).toEqual([expect.stringMatching(/^ok joined_threads on: /)]);
+    expect(rows({ joined_threads: false })).toEqual([expect.stringMatching(/^ok joined_threads off: /)]);
+    expect(rows({ joined_threads: "yes" })).toEqual(['differs joined_threads "yes" must be true or false; the listener treats it as false']);
+  });
+
+  describe("the running listener", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const at = (n: number) => `${now}.00${String(100 + n)}0`;
+    const ev = (n: number, extra: Record<string, unknown> = {}) => ({ type: "message", channel_type: "channel", channel: WCH, user: ANN, text: `message ${n}`, ts: at(n), thread_ts: at(1), ...extra });
+    const own = (n: number, extra: Record<string, unknown> = {}) => ev(n, { user: BOT, bot_id: OWN_BOT, text: `answer ${n}`, ...extra });
+    const watchLines = (r: ReturnType<typeof runListener>) => r.read("slack-watch.jsonl").map((l) => JSON.parse(l));
+    const keyed = (r: ReturnType<typeof runListener>) => r.recorded.filter((l) => l.key);
+
+    test("the bot replies in a watched thread: a person's follow-up gets the receipt, is recorded as joined, wakes at once and gets the read reaction; earlier messages stay watch", () => {
+      const r = runListener({ watch: [WCH], bot_id: OWN_BOT }, [
+        ev(1, { thread_ts: undefined }), // the root, from a person
+        ev(2, { user: BEN }), // a reply before the bot's
+        own(3), // the bot answers in the thread
+        ev(4), // the follow-up
+        ev(6, { thread_ts: at(5), user: BEN }), // another thread, never joined
+      ], { settleMs: 800, setup: (_repo, dir) => writeFileSync(join(dir, "branch-seen"), `slack:${WCH}:${at(4)}:msg\n`) });
+      expect(r.code).toBe(0);
+      expect(watchLines(r).map((l) => l.ts)).toEqual([at(1), at(2), at(6)]);
+      expect(keyed(r).map((l) => [l.key, l.heard_as, l.from])).toEqual([[`slack:${WCH}:${at(4)}:msg`, "joined thread", ANN]]);
+      expect(r.axi).toContain(`react ${WCH} ${at(4)} :eyes:`);
+      expect(r.axi).toContain(`react ${WCH} ${at(4)} :gear:`);
+      expect(r.axi.filter((l) => [1, 2, 3, 6].some((n) => l.includes(at(n))))).toEqual([]);
+      expect(r.nudges.some((n) => n.includes(`--key slack:${WCH}:${at(4)}:msg `) && n.includes("--reason slack message from"))).toBe(true);
+      expect(r.read("slack-joined-threads.jsonl").map((l) => JSON.parse(l))).toEqual([expect.objectContaining({ conv: WCH, thread_ts: at(1), ts: at(3) })]);
+      expect(r.out).toContain(`joined thread ${WCH} ${at(1)}`);
+      expect(r.out).toContain(`recorded message group ${WCH} ${ANN} (joined thread)`);
+    });
+
+    test("any channel, not only a watched one; a second reply by the bot adds no second line", () => {
+      const r = runListener({}, [ev(2, { channel: CHAN }), own(3, { channel: CHAN }), own(4, { channel: CHAN }), ev(5, { channel: CHAN })]);
+      expect(keyed(r).map((l) => [l.ts, l.heard_as])).toEqual([[at(5), "joined thread"]]);
+      expect(r.read("slack-joined-threads.jsonl")).toHaveLength(1);
+      expect(r.axi).toEqual([`react ${CHAN} ${at(5)} :eyes:`]);
+    });
+
+    test("a restart keeps the joined thread: the file alone is enough", () => {
+      const first = runListener({ watch: [WCH] }, [own(3)], { settleMs: 100 });
+      const lines = first.read("slack-joined-threads.jsonl");
+      expect(lines).toHaveLength(1);
+      const again = runListener({ watch: [WCH] }, [ev(4)], { setup: (_repo, dir) => writeFileSync(join(dir, "slack-joined-threads.jsonl"), lines.join("\n") + "\n") });
+      expect(keyed(again).map((l) => l.heard_as)).toEqual(["joined thread"]);
+      expect(watchLines(again)).toEqual([]);
+      const fresh = runListener({ watch: [WCH] }, [ev(4)]);
+      expect(keyed(fresh)).toEqual([]);
+      expect(watchLines(fresh).map((l) => l.ts)).toEqual([at(4)]);
+    });
+
+    test("expiry: a joined line older than 90 days no longer counts, and is pruned on the next append", () => {
+      const old = `${now - 100 * 86400}.000100`;
+      const stale = JSON.stringify({ conv: WCH, thread_ts: at(1), ts: old, recorded_at: new Date((now - 100 * 86400) * 1000).toISOString() });
+      const r = runListener({ watch: [WCH] }, [
+        ev(4), // the old line counts until it is pruned
+        own(5, { thread_ts: at(9) }), // the bot joins another thread: the append prunes the stale line
+        ev(6), // the first thread is no longer joined
+      ], { setup: (_repo, dir) => writeFileSync(join(dir, "slack-joined-threads.jsonl"), stale + "\n") });
+      expect(keyed(r).map((l) => l.ts)).toEqual([at(4)]);
+      expect(watchLines(r).map((l) => l.ts)).toEqual([at(6)]);
+      expect(r.read("slack-joined-threads.jsonl").map((l) => JSON.parse(l).thread_ts)).toEqual([at(9)]);
+      expect(r.out).toContain("joined threads pruned to 1");
+    });
+
+    test("joined_threads false: today's behaviour, no file, no reaction", () => {
+      const r = runListener({ watch: [WCH], joined_threads: false }, [own(3), ev(4)]);
+      expect(keyed(r)).toEqual([]);
+      expect(watchLines(r).map((l) => l.ts)).toEqual([at(4)]);
+      expect(r.axi).toEqual([]);
+      expect(existsSync(join(r.dir, "slack-joined-threads.jsonl"))).toBe(false);
+      // and a file left from before is not read
+      const left = runListener({ watch: [WCH], joined_threads: false }, [ev(4)], { setup: (_repo, dir) => writeFileSync(join(dir, "slack-joined-threads.jsonl"), JSON.stringify({ conv: WCH, thread_ts: at(1), ts: at(3) }) + "\n") });
+      expect(keyed(left)).toEqual([]);
+      const bad = runListener({ joined_threads: "off" }, [], { settleMs: 100 });
+      expect(bad.out).toContain('streams.slack.joined_threads "off" is not true or false; treated as false');
+    });
+
+    test("listen_to operators: a non-operator in a joined thread stays watch, with no reaction; the operator is heard", () => {
+      const r = runListener({ watch: [WCH], listen_to: "operators", operators: [OPS] }, [own(3), ev(4), ev(5, { user: OPS })], { tickMs: 100 });
+      expect(watchLines(r).map((l) => [l.ts, l.from])).toEqual([[at(4), ANN]]);
+      expect(keyed(r).map((l) => [l.ts, l.from, l.heard_as, l.from_operator ?? null])).toEqual([[at(5), OPS, "joined thread", null]]);
+      expect(r.axi).toEqual([`react ${WCH} ${at(5)} :eyes:`]);
+      expect(r.out).toContain(`dropped non-operator ${WCH} ${ANN} reply`);
+    });
+
+    test("a peer and another app in a joined thread follow the peer rules: watch, no reaction, no loop", () => {
+      const r = runListener({ watch: [WCH], peers: RAW_PEERS, bot_id: OWN_BOT }, [
+        own(3),
+        ev(4, { user: PEER, bot_id: PEER_BOT, text: `<@${BOT}> I can take it` }),
+        ev(5, { user: undefined, subtype: "bot_message", bot_id: CI, text: "build passed" }),
+      ]);
+      expect(keyed(r)).toEqual([]);
+      expect(watchLines(r).map((l) => [l.ts, l.from_peer ?? null, l.from_bot ?? null])).toEqual([[at(4), "deskbot", null], [at(5), null, CI]]);
+      expect(r.axi).toEqual([]);
+    });
+
+    test("a group DM thread the bot replied in: the next reply is heard", () => {
+      const r = runListener({}, [own(3, { channel: MPIM, channel_type: "mpim" }), ev(4, { channel: MPIM, channel_type: "mpim" })]);
+      expect(keyed(r).map((l) => [l.conv, l.heard_as])).toEqual([[MPIM, "joined thread"]]);
+      expect(r.axi).toEqual([`react ${MPIM} ${at(4)} :eyes:`]);
+    });
+  });
+
+  describe("the reader", () => {
+    const recorded_at = "2026-11-10T14:00:00.000Z";
+    const joinedItem = (from: string, ts: string) => ({ key: `slack:${WCH}:${ts}:msg`, at: recorded_at, event: "message", kind: "group", conv: WCH, from, text: "GOAHEAD then", ts, thread_ts: ROOT, heard_as: "joined thread", recorded_at });
+
+    function run(gateWord: string | null) {
+      const t = readerSetup();
+      const events = join(t.dir, "slack-events.jsonl");
+      writeFileSync(events, readFileSync(events, "utf8") + [joinedItem(ANN, "1794400500.000700"), joinedItem(OPS, "1794400510.000710")].map((l) => JSON.stringify(l)).join("\n") + "\n");
+      writeFileSync(join(t.root, "opsbot.json"), JSON.stringify({ name: "examplebot", ...(gateWord ? { gate_word: gateWord } : {}), streams: { slack: { events_file: events, bot_user: BOT, operators: [OPS] } } }));
+      const r = t.run();
+      expect(r.code).toBe(0);
+      return r.items;
+    }
+
+    test("a joined-thread item carries the tagged-thread fields and a note saying why it was heard; no other item has the note", () => {
+      const items = run(null);
+      const it = items.find((i) => i.ts === "1794400500.000700");
+      expect(it).toMatchObject({ kind: "group", from: ANN, reply: `${WCH} --reply ${ROOT}`, thread: { full: `slack-axi thread ${WCH} ${ROOT}` } });
+      expect(it.joined_note).toContain("a thread you replied in");
+      expect(it).not.toHaveProperty("gate_word_void");
+      for (const i of items.filter((i) => !String(i.key).startsWith(`slack:${WCH}:`))) expect(i).not.toHaveProperty("joined_note");
+    });
+
+    test("with gate_word set, a non-operator's item in a joined thread is void; the operator's is not", () => {
+      const items = run("GOAHEAD");
+      expect(items.find((i) => i.ts === "1794400500.000700")).toMatchObject({ gate_word_void: "not from an operator", joined_note: expect.any(String) });
+      expect(items.find((i) => i.ts === "1794400510.000710")).not.toHaveProperty("gate_word_void");
+    });
   });
 });
