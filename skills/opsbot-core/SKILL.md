@@ -170,7 +170,7 @@ required key (`name`, `mark`, `runtime.agent`), a `rule_card` that names a file 
 not have, and a cadence value over the cap; a `//`
 key is a comment. Leave `loop.prompt` unset: the kit builds the standard prompt from the
 bot's `display_name` (default `name`) and `loop.prompt_suffix` (a keyword an operator's hooks
-need in every automated prompt), `/loop `-prefixed with the self-paced schedule. An explicit
+need in every automated prompt), `/loop`-prefixed with the self-paced schedule. An explicit
 `loop.prompt` wins, and `settings validate` notes when it differs from the standard one. The check and every lifecycle script read the file as committed at
 `HEAD`, so what runs is what was reviewed.
 
@@ -322,6 +322,18 @@ wakes it when there is something to do, and tells the operator once about a wake
 `--now`) and the watchdog stand down. `infra status` says which installed units no longer
 match `opsbot.json`, and with `sleep` set, the sleep state. The session must run as a named agent in the runtime (herdr) for the
 nudge to reach it.
+
+Each service's `PATH` is `host.path_prepend`, then the bot user's login `PATH`: `bash -l` plus
+what `~/.bashrc` exports **above** its interactive guard. A line below the guard (where asdf,
+nvm and pyenv installers append theirs) is not seen. Before it writes, `install` checks every
+command the units need: each script's shebang interpreter, the names on its `requires:` line
+(`# requires: gh jq` or `// requires: slack-axi` among its first 30 lines), `git`, `herdr`, and
+the shim's `node`. When one that the installed units or the invoking shell can find would be
+lost, it refuses and writes nothing, naming the directory: move that line above the guard, or
+add the directory to `host.path_prepend`. `infra status` recommends `install` only when it would
+not refuse, and its `path` column says what an install adds (`+`) and drops (`-`). A script you
+add to `opsbot.d/` names the commands it calls on a `requires:` line.
+
 
 ## What the kit puts in every cold start
 
