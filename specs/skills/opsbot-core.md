@@ -44,7 +44,8 @@ The bot's own files the skill reads and writes:
 | `.git/opsbot-log-pending.json` | records made between a check and the cycle's end, or outside a cycle, waiting for the next log commit; readers include them; never committed |
 | `.git/opsbot-log-cache.json`, `.git/opsbot-seen` | the records already read, per sheet tree; the seen keys as a file for heartbeat scripts (`OPSBOT_SEEN`); never committed |
 | `.git/opsbot-cycle.lock` | the writer lock; never committed |
-| `.git/opsbot-{watchdog,nudge,nudge-now}` | the watchdog's told-once marker and the nudge cooldowns; never committed |
+| `.git/opsbot-{watchdog,watchdog-working,nudge,nudge-now}` | the watchdog's told-once markers (a stop, and a long turn without a cycle) and the nudge cooldowns; never committed |
+| `.git/opsbot-woke` | the last wake from sleep, `{at, woken_at, reason}`: written by the `cycle begin` that ends a sleep, just before it removes `.git/opsbot-sleep`, so the watchdog counts silence from the wake (*The watchdog*); `at` is when the sleep ended, `woken_at` when the wake was typed (null when none was); never committed |
 | `.git/opsbot-sleep` | present while the bot is going down, asleep, or woken and not yet answered: when it was decided and by which command, quiet since when, the earliest due time and what it is, each wake file's line count as the deciding cycle's check started (its wake base), when the sleep began and whether it compacted, the sleep timer's last look, every text the timer typed (`typed`), the wake (when, why, when the event was, whether the prompt landed) and whether an unanswered wake was escalated; removed by `cycle begin`; never committed; ignored while `sleep` is absent from `opsbot.json` |
 | `.scratch/` | the bot's scratch directory for files written to look at and throw away; `cold-start --write` creates it and adds a `.scratch/` line to the repository's `info/exclude` (`git rev-parse --git-path info/exclude`, so a worktree checkout works), never to `.gitignore`; never committed |
 | `.scratch/log/<ledger>.jsonl` | what the log client library appended in a checkout that does not write the log ([The log client library](#the-log-client-library)); never committed |
@@ -76,7 +77,7 @@ The bot's own files the skill reads and writes:
 | `cadence` | `{hot, warm, quiet_working, quiet, night, cap}` in seconds, plus `working_hours` (`days` as ISO weekday numbers 1–7, `start`, `end` as `HH:MM`) and `night_hours` (`start`, `end`, a span that may cross midnight) in the bot's timezone; every key optional, defaulting to the architecture's table (working hours Monday–Friday 09:00–17:00, night 22:00–07:00); for a dispatcher with `wake.files`, unset `quiet_working` and `quiet` default to `cap`, because its streams wake it and the timer only keeps the cache warm |
 | `lock_max_minutes` | after which a lock is abandoned |
 | `check` | `{full_minutes}`: how long after a full check a wake from a wake file may run a fast check ([A fast cycle](#a-fast-cycle)); `0` turns fast checks off | `10` |
-| `liveness` | `{watchdog_minutes, nudge_minutes, nudge_cooldown_minutes, wake_cooldown_minutes, interval_minutes}`: the stop limit (60), the quiet limit before a nudge (50; 35 with `loop.schedule: "monitor"`), the nudge's cooldown (50; 35 with `monitor`), the cooldown of `nudge --now` (10), and how often the watchdog and nudge timers fire (10; the nudge runs half an interval after the watchdog) |
+| `liveness` | `{watchdog_minutes, working_minutes, nudge_minutes, nudge_cooldown_minutes, wake_cooldown_minutes, interval_minutes}`: the stop limit (60), how long a session that is mid-turn may go without a cycle before the watchdog notes it (180; at least `watchdog_minutes`, *The watchdog*), the quiet limit before a nudge (50; 35 with `loop.schedule: "monitor"`), the nudge's cooldown (50; 35 with `monitor`), the cooldown of `nudge --now` (10), and how often the watchdog and nudge timers fire (10; the nudge runs half an interval after the watchdog) |
 | `sleep` | optional and, until a week's trial on a working bot is read, a trial setting; absent, the bot never sleeps. `{after_minutes, probe_minutes, max_minutes, compact}`: how long the loop must be quiet before it sleeps (60), how often the outside probe looks at the streams while it sleeps (10; 60 at most, so the compaction on the way down lands while the one-hour cache is warm), the longest one sleep may last (480), and whether the session is compacted on the way down (`true`). Requires `loop.schedule: "monitor"`; see *Sleep* below |
 | `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle` and `prompt`. The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name. herdr is the only adapter: a session run anywhere else (a plain terminal, tmux, screen) runs cycles, but the nudge, `wake backstop` and the sleep timer cannot reach it, so a stopped loop stays stopped until a person restarts it. The kit says so rather than failing quietly: `start` prints a `runtime` line when `HERDR_ENV` is not set in its environment (herdr sets it in every pane), and `infra status` prints a `runtime` line saying whether the adapter finds the bot's session now |
 | `streams.<name>` | per-stream values a heartbeat script reads (postures, ids, lookbacks); the script is found by name in `opsbot.d/heartbeat.d/`, not listed here |
@@ -166,7 +167,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status | release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
 | `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · session-ended · stopped`; times default to now; end closes the open one | 0 |
-| `watchdog [--dry-run]` | if no cycle has logged within `watchdog_minutes`, escalates once per outage through `escalate.d/` and records it; records the end when cycles resume. While `.git/opsbot-sleep` exists it says asleep and escalates nothing (the sleep timer watches a wake), but still records the end of an outage that cycles have closed | 0 · 1 could not escalate (no script, or every one failed) |
+| `watchdog [--dry-run]` | counts silence from the later of the last cycle and the last wake from sleep; past `watchdog_minutes` it says alive while a cycle holds the checkout, and while the session is mid-turn up to `working_minutes`, notes a longer turn once, and otherwise escalates once per outage through `escalate.d/` and records a `stopped` outage from the start of the silence; records the end when cycles resume ([The watchdog](#the-watchdog)). While `.git/opsbot-sleep` exists it says asleep and escalates nothing (the sleep timer watches a wake), but still records the end of an outage that cycles have closed | 0 · 1 could not escalate (no script, or every one failed) |
 | `nudge [--now [--reason TEXT]] [--dry-run]` | if quiet past `nudge_minutes`, no lock, cooldown passed, and the runtime reports idle, re-issues `loop.prompt` verbatim through the runtime adapter; `--now` skips the quiet test and has its own shorter cooldown | 0 · 1 |
 | `worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch]` | leases a worktree from the pool under the configured root for the bot's checkout or another repository, and prints its path and lease id; see *Worktrees* | 0 · 1 treehouse failed · 2 bad flag or setting |
 | `worktree return <path\|lease id> [--force]` | returns a leased worktree to the pool only when nothing would be lost, else refuses naming what is in it; `--force` discards uncommitted changes and lets treehouse stop its processes; see *Worktrees* | 0 · 1 refused or failed · 2 |
@@ -302,7 +303,7 @@ declared by the shebang itself. `infra install` checks both ([The units' PATH](#
 | `cycle.d/end/` | after records, before the commit | what to show at the close: due promises, fixes not yet told, anything the operator should see this cycle; stdout is appended to the closing line |
 | `wake.d/` | every cold start | one section of the reground pack each (what is owed, open escalations, …); each capped to its share of the byte budget |
 | `due.d/` | when a sleep is being decided | prints one line per thing due, `<ISO-8601 time> <what>` (a promise, the start of working hours); the earliest is the sleep's wake time; a script that exits non-zero, or a line that does not open with a time, keeps the bot awake, since what is due cannot be known. The core adds its own lines beside the scripts': the next time each routine that is not due now becomes due (see *Routines*) |
-| `escalate.d/` | when the core must reach the operator | receives the message on stdin; every script runs (a chat DM, a push notification); the core needs at least one or `watchdog` reports itself unable to escalate |
+| `escalate.d/` | when the core must reach the operator | receives the message on stdin and `OPSBOT_ESCALATE_LEVEL` in its environment: `urgent` (a stop, an unanswered wake) or `note` (a long turn without a cycle; see *The watchdog*); every script runs (a chat DM, a push notification); a script may treat a note more quietly (no push sound), and one that ignores the level sends both alike, the wording saying which it is; the core needs at least one or `watchdog` reports itself unable to escalate |
 
 The core runs nothing from these directories that the bot's repo did not put there; it ships one adapter as a template to copy (`templates/heartbeat.d/50-peer-sessions`, below) and test fixtures. A channel skill
 installs its adapter into `heartbeat.d/` and its listener into `monitor.d/` ([opsbot-slack](opsbot-slack.md) is the first); the record
@@ -1064,6 +1065,51 @@ field lists every need that is not `ok` (or says all resolve). Neither changes t
   last assistant entry means the turn ended, and the prompt is sent with a note saying so.
   No log to read, or a turn still open, stays a refusal.
 
+## The watchdog
+
+The watchdog runs from a system timer every `interval_minutes`, outside the session, with no
+model. It answers one question: has the loop stopped? Before this section it measured silence
+from the last logged cycle alone, and paged an operator a few minutes after every long sleep
+ended, while the bot was awake and running its first cycle: the last cycle was from before the
+sleep, and a cycle holding the checkout and a session mid-turn were not looked at.
+
+**Where silence starts.** The later of:
+
+- the last cycle line on the log (a check, a fast check, a finish, staged ones included); and
+- the last wake from sleep: `.git/opsbot-woke`'s `at`, which the `cycle begin` that ends a sleep
+  writes before it removes `.git/opsbot-sleep`, and otherwise the last `wake` line on the log
+  (its `at`, the moment the sleep ended).
+
+A bot gets the whole `watchdog_minutes` after it wakes. Time asleep is never silence: while
+`.git/opsbot-sleep` exists the watchdog stands down (*Sleep*), and after the wake it counts from
+the wake.
+
+**What it decides**, in this order, once the silence is `watchdog_minutes` or longer:
+
+1. **A cycle holds the checkout: alive.** `alive · a cycle holds the checkout since <time>`.
+   The same judgment the nudge makes (`judgeLock`): a hold whose process is gone, that has
+   lasted `lock_max_minutes`, that cannot be read, or that belongs to the reader's own session
+   is abandoned and does not count.
+2. **The session is mid-turn: alive, up to `working_minutes`.** Mid-turn is the test the nudge
+   and the sleep timer already use: the runtime says `working` and the session log shows a turn
+   that has not ended (a `working` the log cannot confirm is not mid-turn). While the silence is
+   under `working_minutes`: `alive · mid-turn since HH:MMZ; no cycle for <n> min (working limit
+   <m>)`.
+3. **Mid-turn past `working_minutes`: working, a note.** `working · working for <n> minutes
+   without a cycle`. The operator is told once per silence through `escalate.d/` with
+   `OPSBOT_ESCALATE_LEVEL=note`, in words that say the session is busy, not stopped (an
+   operator's long request is the usual cause); the marker is `.git/opsbot-watchdog-working`.
+   No outage is recorded: a working session is not an outage. If the turn then ends with no
+   cycle, the next run decides again and the stop below applies.
+4. **Otherwise: stopped.** As before: what can be seen from outside the session goes in the
+   message, every `escalate.d/` script runs with `OPSBOT_ESCALATE_LEVEL=urgent`, once per
+   outage (the marker `.git/opsbot-watchdog` holds the silence's start), and a `stopped` outage
+   is recorded **from the start of the silence**: after a wake, from the wake, never from the
+   last cycle before the sleep.
+
+When cycles resume, the next run records the end of an open outage at the first cycle after it
+(also while asleep). `--dry-run` decides and prints, and writes and tells nothing.
+
 ## The live wake
 
 Between cycles a stream's event reaches the model by two paths that do not depend on each
@@ -1215,7 +1261,7 @@ further call, and is woken from outside the model only when there is something t
 - **Waking.** Any of: a new line in a wake file (a listener's `wake backstop` nudges at once
   while the bot is asleep, with no grace), a peek that finds something or finds a stream failing,
   the recorded due time, `max_minutes`, or the operator typing into the session. The wake
-  types `loop.prompt` with the reason. `cycle begin` removes `.git/opsbot-sleep`, logs a
+  types `loop.prompt` with the reason. `cycle begin` writes `.git/opsbot-woke`, removes `.git/opsbot-sleep`, logs a
   `wake` entry with the reason and the seconds since the event, and the loop runs as usual.
   A cycle that wakes to nothing new may decide a new sleep at once: the stretch is still
   quiet.
@@ -1239,7 +1285,8 @@ further call, and is woken from outside the model only when there is something t
   text, which was read as the operator, while the timer's own `/compact` (typed after an
   ended turn) logged only the command record.
 - **Readers.** A `sleep`…`wake` span in the log is intended silence. The stopped-outage test
-  at `cycle begin` counts only the time since the wake; the 48-hour summary's longest gap
+  at `cycle begin` counts only the time since the wake, and the watchdog counts silence from the
+  wake (`.git/opsbot-woke`, written by that `cycle begin`; see [The watchdog](#the-watchdog)); the 48-hour summary's longest gap
   skips the span and adds a line, `slept N times, M min in all`.
 - **Never asleep unseen.** A bot can sleep at most `max_minutes` without one full cycle. A
   wake the session does not answer becomes an outage through `escalate.d/`, as a stopped
