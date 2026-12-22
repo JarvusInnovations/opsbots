@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-22
+pr: 239
 depends: [slack-files-write-default, slack-post-screen]
 specs:
   - specs/skills/opsbot-slack.md
@@ -37,6 +39,11 @@ In:
   in the core spec, and one sentence in each other chat skill's SKILL.md on how a file is
   attached there today.
 
+Added in review: a token without `files:write` is caught from `auth.test`'s scopes before the
+upload, with one `help` line, and `status` gets a `files-write` row; the pack section also says
+HTML mocks go as files, diagrams as images or HTML, a rendering is looked at first, and a failed
+attachment is said and asked about, never moved elsewhere unasked.
+
 Out: `--retry-id` for Slack (the text post has none); a `--title` (slack-axi takes none); file
 attachment for Google Chat (no guarded Chat post exists) or any change to Discord's or WhatsApp's
 post commands; a `status` row for `attach`.
@@ -46,12 +53,12 @@ it to one page, and the pack section rides every start already (as *Look before 
 
 ## Validation
 
-- [ ] Tests: a file posts once with the text, through `draft --file`/`--snippet`; each file rule
+- [x] Tests: a file posts once with the text, through `draft --file`/`--snippet`; each file rule
       refuses with exit 2 and no Slack call; text files are screened with the destination class
       and a block names the file; a binary file to `external`/`unknown` is refused unless
       `files_external`; `internal` and `operator-dm` take it; the dry run prints the files; the
       log holds name hashes, never names; `missing_scope` names the troubleshooting row; the
       snapshot is what is uploaded.
-- [ ] Tests: `11-deliver-files.md` carries the spec's text verbatim, sorts between writing and
+- [x] Tests: `11-deliver-files.md` carries the spec's text verbatim, sorts between writing and
       console, and rides every pack.
-- [ ] `bun run check`, type-check and the test suite pass.
+- [x] `bun run check`, type-check and the test suite pass.
