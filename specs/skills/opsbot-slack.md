@@ -74,6 +74,7 @@ In the repo:
 | `sender_lookup` | a repo path to the sender hook (below) | unset |
 | `operators` | the operator's user ids; a DM with one of them is `operator-dm`; an app's post as one of them is heard like their own ([Posts through an app](#posts-through-an-app)) | none; `escalate_dm` alone still counts |
 | `screen` | the screen ([Posting](#posting-opsbot-slack-post)) | unset: nothing is screened |
+| `attach` | `{max_bytes, screen_max_bytes}`: the limits on a file the post command attaches ([Files in a post](#files-in-a-post)) | `{max_bytes: 26214400, screen_max_bytes: 262144}` |
 | `post_log` | read only by `opsbot-core log migrate`: the file the decision log was kept in before the log branch. The log is now `posts/slack` on the log branch, written with `opsbot-core log append posts/slack` and counted for the loop guard with `opsbot-core log read`. A record that cannot be written after the send is a warning on stderr and the post still reports what happened | `logs/slack-posts.jsonl` |
 | `listen_to` | `anyone`, `trusted` or `operators`: who may reach the bot in a direct message or a group DM, and whose reactions and joins it keeps ([Owner-only listening](#owner-only-listening), [Trusted listening](#trusted-listening)). It does not limit channels: there, any person who @mentions the bot is heard, and so is everyone in that thread ([Tagged threads](#tagged-threads)) | `anyone` |
 | `trusted` | user ids (`U…`) heard in DMs and group DMs under `listen_to: "trusted"`, marked `from_trusted` ([Trusted listening](#trusted-listening)) | none |
@@ -920,20 +921,25 @@ goes (team membership, a customer), never into the kit.
 
 ## Posting (`opsbot-slack post`)
 
-`opsbot-slack post <conv> [--reply <ts>] [<markdown> | -]` is the only way a bot posts to Slack.
+`opsbot-slack post <conv> [--reply <ts>] [--file <path>]… [--snippet <path>]… [--dry-run]
+[<markdown> | -]` is the only way a bot posts to Slack, a file included.
 Its first arguments are the reader's `reply` column, whole: `opsbot-slack post <reply>
-"<markdown>"`. The text is the last argument, or stdin when it is `-` or left out. In order, it:
+"<markdown>"`. The text is the last argument, or stdin when it is `-` or left out. With files,
+the text is the message that carries them. In order, it:
 
 1. refuses bad usage: no conversation id (`C…`, `D…` or `G…`), a `--reply` that is not a Slack
-   `ts`, an empty text;
+   `ts`, an empty text (with files too: the message says what they are), and any file the file
+   rules refuse ([Files in a post](#files-in-a-post));
 2. checks the draft's mentions ([Mentions](#mentions)): turns a typed `@name` that is exactly
    one member of the destination into a real mention, and refuses (exit 7) a mention that would
    notify nobody;
 3. classifies the destination (below);
 4. runs the loop guard when the thread involves a peer ([Peer bots](#peer-bots));
-5. screens the draft when the settings name a policy for that class (below);
+5. refuses a file whose contents will not be screened to an `external` or `unknown` destination,
+   unless `screen.files_external` is `true`; then screens the draft, and each text file's
+   contents, when the settings name a policy for that class (below);
 6. checks the posting identity (below), then that slack-axi is in bot mode, then posts through
-   `slack-axi draft` and `draft send`;
+   `slack-axi draft` (with `--file` and `--snippet` for the files) and `draft send`;
 7. appends one record to the post log (`posts/slack`), whatever happened at 3 to 6;
 8. prints one JSON object on stdout and exits with its code.
 
@@ -1048,6 +1054,7 @@ How the categories count, and why:
 | `cache_seconds` | how long a class (and a member's lookup) is kept | `300` |
 | `max_members` | above this, a channel is `external` without listing everyone | `100` |
 | `key_file` | the file that holds the screen's Anthropic API key: mode 600, outside the repo (`~/.config/<bot>/anthropic-api-key`); the post command names it to the command as `ANTHROPIC_API_KEY_FILE` and never reads it | unset: the command finds its own key |
+| `files_external` | `true`: a file whose contents the screen did not read may go to an `external` or `unknown` destination ([Files in a post](#files-in-a-post)). Read with or without a `command` | `false` |
 
 The kit makes no model call. The command is the bot's own, and the reference one
 (`templates/screen/screen`) calls the Anthropic Messages API with an API key of the bot's own
@@ -1086,6 +1093,74 @@ What the post command does with it:
   executable, a policy file missing) is exit 2 for a class that would be screened: nothing is
   posted.
 
+### Files in a post
+
+`--file <path>` attaches a file; `--snippet <path>` attaches a text file as a Slack snippet
+(slack-axi's own `--snippet`, syntax from its extension). Both repeat; at most 10 files in all
+go in the one message the text starts, in the order given. slack-axi pins each file's size and
+SHA-256 at `draft` and uploads it only at `draft send` (it needs the `files:write` scope, which
+the manifest asks for). There is no `--title`: slack-axi takes none, and the text is what names
+the file.
+
+**The file rules**, checked before any Slack call; a file that breaks one is exit 2,
+`{posted: false, conv, files: [{name, problem}], error}`, written to no log (like bad usage):
+
+1. **Inside the checkout.** The path, resolved from the current directory with links followed,
+   is inside the repo root and not under `.git/`. `.scratch/` is inside the checkout, so a file
+   the bot writes there passes; a file in a worktree, a temporary directory or the home directory
+   does not, and is copied into `.scratch/<work>/` first.
+2. **A regular file**, not empty.
+3. **Not too large.** All the files of one post together are at most `attach.max_bytes`
+   (default 26214400, 25 MiB).
+4. **Never a secret.** The kit's deny list, checked on every file:
+   - by name (the base name, any case): `.env` and `.env.*`; `*.pem`, `*.key`, `*.p12`,
+     `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`; `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`;
+     `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`; `credentials.json`, `token.json`, `*.token`,
+     `*-token`, `*_token`; and any file under a directory named `.ssh`, `.gnupg` or `.aws`;
+   - by content (the bytes as stored): a private key block (`-----BEGIN … PRIVATE KEY-----`), a
+     Slack token (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-`, `xapp-` followed by a token body), an
+     Anthropic key (`sk-ant-`), a GitHub token (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+     `github_pat_`) or an AWS access key id (`AKIA` and 16 characters). The problem names the
+     kind and never the match. Compressed formats (a PDF's streams, an archive, an Office file)
+     are not looked inside.
+5. **A snippet is text**: a text file (below), or the post is refused.
+
+**What is screened.** A *text file* is one whose extension is `.md`, `.markdown`, `.txt`,
+`.text`, `.html`, `.htm`, `.csv`, `.tsv`, `.json`, `.yaml`, `.yml`, `.xml`, `.svg` or `.log`
+and whose bytes are UTF-8 with no NUL. When the settings name a policy for the destination's
+class, the message is screened first and then each text file of at most
+`attach.screen_max_bytes` (default 262144), each as its own request with the same contract and
+the file's text as `draft`. A `block` on any of them is exit 3 and the output names the file
+(`file`); a failure is exit 4, as for the message. Nothing else is screened: a binary file (a
+PDF, an image, an archive) and a text file over `screen_max_bytes` go unread by the screen, and
+the output says `screen: "not screened"` for each.
+
+**A file the screen did not read never leaves the team unasked.** To an `external` or `unknown`
+destination, a file whose contents were not screened (a binary file, a text file over the limit,
+or any file when the class has no policy) is refused, exit 3,
+`{posted: false, class, screen: "block", reason, next}`, before the screen is called, unless
+`screen.files_external` is `true` (the setting `opsbot-whatsapp` reads, same name and default:
+unset is `false`). `next` says to ask the operator: they can allow it, or deliver the file
+themselves. `internal` takes a file unscreened, as WhatsApp's `trusted` does, and `operator-dm`
+is never screened.
+
+**What is sent is what was checked.** Each file is copied, at the first rule, into a private
+temporary directory (mode 700) under its base name; the rules, the screen and slack-axi all read
+that copy, and it is removed when the command exits. A file changed after the copy changes
+nothing that is sent.
+
+**The output.** Every result with files carries `files: [{name, size, mime, kind, screen}]`:
+`kind` is `file` or `snippet`, `mime` comes from the extension (`application/octet-stream` when
+it is not known; Slack decides the type itself), `screen` is `pass`, `skipped` (the class is not
+screened) or `not screened`. `--dry-run` prints them with the class and the message's screen
+result and sends nothing.
+
+**Scope and retry.** A `missing_scope` from slack-axi is exit 1 with an `error` that says the
+bot token lacks `files:write` and a `help` naming the troubleshooting row (*A post with a file
+fails with `missing_scope`*). slack-axi's `ATTACHMENT_CHANGED` is exit 1 too. The Slack post has
+no `--retry-id`: as for text, a failed `draft send` may have reached Slack, so the bot reads the
+thread before posting again.
+
 ### The posting identity
 
 A bot that runs as a person's Unix user may share a slack-axi store with that person's own
@@ -1104,18 +1179,20 @@ once. Only a match is cached. With `bot_user` unset there is no check; `status` 
 ### The decision log
 
 One record per attempt in the post log (`posts/slack` on the log branch): `{at, conv, reply_to?, class, why, screen: "pass" | "block" |
-"error" | "skipped", reason?, error?, peer?, peer_guard?, draft_sha256, posted, ts?, dry_run?}`.
+"error" | "skipped", reason?, error?, file?, peer?, peer_guard?, draft_sha256, files?, posted, ts?, dry_run?}`.
 `peer` names the peers the thread involves, comma-separated, and `app` when another app wrote in it. The hash is of the
-text as given. Never the draft, never the passage.
+text as given. `files` is `[{name_sha256, size, mime, kind, screen}]`, one per file, `name_sha256` the SHA-256 of
+the base name; `file` is the `name_sha256` of the file a block or a failure was about. Never the
+draft, a file's name or contents, or the passage.
 
 ### Exit codes
 
 | Exit | Meaning | Posted |
 | --- | --- | --- |
 | 0 | posted (with `--dry-run`: would be) | yes |
-| 1 | Slack refused: slack-axi not in bot mode, the draft or the send failed | no, unless the send failed after Slack took it |
-| 2 | bad usage, no `opsbot.json`, or an unusable screen setting | no |
-| 3 | the screen blocked it | no |
+| 1 | Slack refused: slack-axi not in bot mode, the draft or the send failed (a file with `missing_scope`: the token lacks `files:write`) | no, unless the send failed after Slack took it |
+| 2 | bad usage, no `opsbot.json`, an unusable screen or `attach` setting, or a file the file rules refuse | no |
+| 3 | the screen blocked the message or a text file, or a file it did not read was bound for an `external` or `unknown` destination | no |
 | 4 | the screen could not be run or answered badly; the operator told once | no |
 | 5 | the token slack-axi would post with is not `bot_user`'s, or `auth.test` failed | no |
 | 6 | the loop guard refused it: too many turns between bots, the hourly cap to bots, or a guarded thread that could not be read | no |
@@ -1127,7 +1204,9 @@ The screen catches what looks confidential. It cannot know that a plain-looking 
 unless the policy says so. It complements a provenance rule (the session declares its sources,
 and code refuses the ones a class may not draw on) and does not replace one. A bot that posts
 another way (slack-axi directly, the API) goes around both: the bot's allow rules name
-`opsbot-slack post` and not `slack-axi draft` ([permissions](../permissions.md)).
+`opsbot-slack post` and not `slack-axi draft` ([permissions](../permissions.md)). The deny list
+catches a secret by its name or its shape, not every secret; the screen reads text files and
+nothing else.
 
 ## Commands (`scripts/opsbot-slack`)
 
@@ -1135,7 +1214,7 @@ another way (slack-axi directly, the API) goes around both: the bot's allow rule
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, mode 755; a matching file is left, a differing one is left unless `--force`; prints each file written or left, then the `streams.slack` block and the `wake.files` entry to merge, and the manifest's path. Never writes `opsbot.json` | 0 · 2 |
 | `status` | one row each with `ok`, `missing` or `differs` and the fix: the app-level token file (present, mode 600, `xapp-`), slack-axi signed in in bot mode, slack-axi 1.6.0 or later with the `audience` command (`missing` with the upgrade command otherwise), each of the three scripts present, matching its template and executable, `bot_user` and `escalate_dm` set, the events file in `wake.files`, the unit `opsbot-<bot>-monitor-10-slack-listener.service` active; with `bot_user` set, the posting identity (`auth.test`'s user id and name; `ok` only when it is `bot_user`, else `differs`, or `missing` when no token resolves or `auth.test` fails); with `config_dir` set, the directory present (the identity row then reads the token from it); with `screen` set, the command executable inside the repo and every policy file present; with `screen.key_file` set, the key file outside the repo, present, mode 600, its first five characters `sk-an` (only those are read; the key is never printed); with `listen_to` set, its value usable (`operators` and `trusted` need `operators` or `escalate_dm`); with `gate_word` set in `opsbot.json` and neither `operators` nor `escalate_dm`, a `differs` `operators` row: no Slack item could give the gate word ([The gate word](#the-gate-word)); with `trusted` set, the list usable; with `report_dropped` set, a boolean; with `intercept` set, every rule usable, and who can trigger them; with `files` set, the directory and limits; with `peers` set, every peer usable (one row naming each peer and its channels, or `differs` with what is wrong), and the bot's membership in each listed channel from `slack-axi audience`'s `is_member` (`differs` for a channel it is not in, with the invite as the fix; `missing` when it could not be read); with `listen_channels` set, one `ok` row saying it is no longer needed and can be removed; with `watch` set, the list and `watch_wake_seconds` usable, and the bot's membership in each watched channel, one row per channel it is not in ([Watched channels](#watched-channels)); with `joined_threads` set, `ok` on or off, or `differs` when it is not `true` or `false` ([Joined threads](#joined-threads)) | 0 all ok · 1 something to fix · 2 |
-| `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 · 7 |
+| `post <conv> [--reply <ts>] [--file <path>]… [--snippet <path>]… [--dry-run] [<markdown> \| -]` | [Posting](#posting-opsbot-slack-post) | 0 · 1 · 2 · 3 · 4 · 5 · 6 · 7 |
 | `classify <conv>` | the destination class alone, `{conv, class, why, cached}` | 0 · 2 |
 
 Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
@@ -1148,8 +1227,15 @@ Exit 2 is an unknown command or flag, or no `opsbot.json` at the repo root.
 - The bot posts as its bot user: the sink refuses when slack-axi is in human mode.
 - The reader computes `reply`; the loop answers there and nowhere else. Why: a bot that
   trimmed its digest answered two questions in a third thread.
-- The bot posts through `opsbot-slack post` and nothing else. Why: a check the session can
-  step around is a rule in prose; the class and the screen live in the one path to Slack.
+- The bot posts through `opsbot-slack post` and nothing else, a file included. Why: a check the
+  session can step around is a rule in prose; the class and the screen live in the one path to
+  Slack. Bots attached files with `slack-axi draft --file` while the post sent text only, so an
+  attachment went out unclassified, unscreened and unlogged; and a bot that kept the rule refused
+  a file its operator asked for.
+- A file the screen did not read goes outside the team only when the operator allowed it
+  (`screen.files_external`), and a file the deny list matches never goes. Why: the screen reads
+  text, so a PDF or an image would pass every guard unread; and a key in a scratch file is one
+  attachment away from a channel.
 - Who reads a destination is decided from Slack's data, and a doubt is `external`. Why: the
   session's sense of a channel is what a confused or injected session gets wrong.
 - That data is read through `slack-axi audience`, not by calling Slack with a token the kit
