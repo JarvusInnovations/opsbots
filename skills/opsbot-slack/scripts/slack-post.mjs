@@ -2,7 +2,7 @@
 // The one path a bot posts to Slack through, run by `opsbot-slack post` and `opsbot-slack classify`.
 // Node 22, no dependencies.
 //
-//   post <conv> [--reply <ts>] [--dry-run] [<markdown> | -]
+//   post <conv> [--reply <ts>] [--file <path>]… [--snippet <path>]… [--dry-run] [<markdown> | -]
 //   classify <conv>
 //   screen-check                       (for `opsbot-slack status`: one row on stdout)
 //   identity-check                     (for `opsbot-slack status`: the posting identity's row)
@@ -16,6 +16,15 @@
 // check that the token slack-axi will post with is bot_user's (auth.test); post through
 // `slack-axi draft` and `draft send` in bot mode; append one line to the decision log (a hash of
 // the draft, never the draft). Prints one JSON object.
+//
+// Files (--file, --snippet; at most 10, in the one message the text starts): each must be inside
+// the checkout (links followed, not under .git/), a regular non-empty file, all of them together
+// under attach.max_bytes, and clear of the deny list (secret-looking names and contents). Each is
+// copied into a private temp directory first, and the screen and slack-axi read only that copy.
+// With a screen policy for the class, each text file under attach.screen_max_bytes is screened as
+// its own request after the text. A file the screen did not read is refused to an external or
+// unknown destination unless screen.files_external is true. The log holds each file's name hash,
+// size, mime and kind; never its name or contents.
 //
 // Exit 0 posted (or would be, with --dry-run) · 1 Slack refused or failed · 2 bad usage or an
 // unusable setting · 3 the screen blocked it · 4 the screen failed; nothing posted, the operator
@@ -42,9 +51,9 @@
 // OPSBOT_SLACK_AXI names another slack-axi binary (a pinned copy, a test double).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, appendFileSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { GROUP_WORDS, mentionHelp, mentionProblems } from "./mentions.mjs";
 import { homedir as __kitHomedir } from "node:os";
 import { dirname as __kitDirname, resolve as __kitResolve } from "node:path";
@@ -76,7 +85,7 @@ function emit(obj, code) {
 }
 function usage(msg) {
   console.error(`error: ${msg}`);
-  console.error(`usage: ${SLACK_CMD} post <conv> [--reply <ts>] [--dry-run] [<markdown> | -]`);
+  console.error(`usage: ${SLACK_CMD} post <conv> [--reply <ts>] [--file <path>]… [--snippet <path>]… [--dry-run] [<markdown> | -]`);
   console.error(`       ${SLACK_CMD} classify <conv>`);
   process.exit(EXIT.usage);
 }
@@ -171,6 +180,9 @@ async function authTest() {
   let body;
   try { body = await res.json(); } catch { throw new Error(`auth.test: HTTP ${res.status}, not JSON`); }
   if (!body || body.ok !== true) throw new Error(`auth.test: ${(body && body.error) || `HTTP ${res.status}`}`);
+  // the token's granted scopes come in a response header, as slack-axi's own doctor reads them
+  const h = res.headers && typeof res.headers.get === "function" ? res.headers.get("x-oauth-scopes") : null;
+  body.scopes = typeof h === "string" ? h.split(",").map((x) => x.trim()).filter(Boolean) : null;
   return body;
 }
 
@@ -186,15 +198,23 @@ async function identity() {
   const key = createHash("sha256").update(token).digest("hex").slice(0, 16);
   const cache = loadCache();
   const c = cache.identity;
-  if (c && c.token === key && fresh(c) && c.user === String(slack.bot_user || "")) return { user: c.user, name: c.name, team: c.team, cached: true };
+  if (c && c.token === key && fresh(c) && c.user === String(slack.bot_user || "")) return { user: c.user, name: c.name, team: c.team, scopes: Array.isArray(c.scopes) ? c.scopes : null, cached: true };
   const a = await authTest();
   if (typeof a.user_id !== "string" || !a.user_id) throw new Error("auth.test gave no user_id");
-  const me = { user: a.user_id, name: typeof a.user === "string" ? a.user : "", team: typeof a.team_id === "string" ? a.team_id : "" };
+  const me = { user: a.user_id, name: typeof a.user === "string" ? a.user : "", team: typeof a.team_id === "string" ? a.team_id : "", scopes: a.scopes };
   if (slack.bot_user && me.user === String(slack.bot_user)) {
     cache.identity = { token: key, ...me, at: new Date().toISOString() };
     saveCache(cache);
   }
   return { ...me, cached: false };
+}
+
+/**
+ * The token's granted scopes from auth.test (cached with the identity), or null when they cannot
+ * be read: then the upload itself is what finds a missing scope.
+ */
+async function grantedScopes() {
+  try { return (await identity()).scopes ?? null; } catch { return null; }
 }
 
 /** null when the post may go out as bot_user (or bot_user is unset), else {error, identity?}. */
@@ -737,6 +757,114 @@ function checkMentions(conv, text) {
   return { text: out, resolved };
 }
 
+// ------------------------------------------------------------------------------- files
+
+const MAX_FILES = 10;
+const TROUBLE_SCOPE = 'docs/troubleshooting.md, Slack: "A post with a file fails with `missing_scope`"';
+const TEXT_EXT = new Set([".md", ".markdown", ".txt", ".text", ".html", ".htm", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".svg", ".log"]);
+const MIME = {
+  ".md": "text/markdown", ".markdown": "text/markdown", ".txt": "text/plain", ".text": "text/plain", ".log": "text/plain",
+  ".html": "text/html", ".htm": "text/html", ".csv": "text/csv", ".tsv": "text/tab-separated-values",
+  ".json": "application/json", ".yaml": "application/yaml", ".yml": "application/yaml", ".xml": "application/xml",
+  ".svg": "image/svg+xml", ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".gif": "image/gif", ".webp": "image/webp", ".zip": "application/zip", ".gz": "application/gzip",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+// The deny list: names the kit never sends, and contents that look like a credential. The match
+// itself is never printed or logged, only its kind.
+const DENY_NAMES = [
+  /^\.env$/, /^\.env\..+$/, /\.(pem|key|p12|pfx|jks|keystore|kdbx|token)$/, /^id_(rsa|dsa|ecdsa|ed25519)/,
+  /^\.(netrc|npmrc|pypirc|pgpass)$/, /^(credentials|token)\.json$/, /[-_]token$/,
+];
+const DENY_DIRS = new Set([".ssh", ".gnupg", ".aws"]);
+const DENY_CONTENT = [
+  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, "a private key"],
+  [/\bxox[abprs]-[0-9A-Za-z-]{10,}/, "a Slack token"],
+  [/\bxapp-\d-[0-9A-Za-z-]{10,}/, "a Slack app-level token"],
+  [/\bsk-ant-[0-9A-Za-z_-]{20,}/, "an Anthropic API key"],
+  [/\bgh[pousr]_[0-9A-Za-z]{36}/, "a GitHub token"],
+  [/\bgithub_pat_[0-9A-Za-z_]{22,}/, "a GitHub token"],
+  [/\bAKIA[0-9A-Z]{16}\b/, "an AWS access key id"],
+];
+
+/** streams.slack.attach, checked: {maxBytes, screenMaxBytes}; throws on a value it cannot use. */
+function attachLimits() {
+  const a = slack.attach;
+  if (a !== undefined && (a === null || typeof a !== "object" || Array.isArray(a))) throw new Error("streams.slack.attach must be an object");
+  const one = (k, d) => {
+    const v = a?.[k];
+    if (v === undefined) return d;
+    if (!Number.isInteger(v) || v <= 0) throw new Error(`streams.slack.attach.${k} must be a whole number of bytes above 0`);
+    return v;
+  };
+  return { maxBytes: one("max_bytes", 26214400), screenMaxBytes: one("screen_max_bytes", 262144) };
+}
+
+let snapDir;
+/** The private directory the files are copied into (0700), removed when the process exits. */
+function snapshotDir() {
+  if (!snapDir) {
+    snapDir = mkdtempSync(join(tmpdir(), "opsbot-slack-files-"));
+    chmodSync(snapDir, 0o700);
+    process.on("exit", () => rmSync(snapDir, { recursive: true, force: true }));
+  }
+  return snapDir;
+}
+
+/**
+ * The file rules, in order, on every file before any Slack call: inside the checkout and not
+ * under .git/, a regular non-empty file, the deny list by name, the size cap over all the files
+ * together, then a private copy whose bytes are checked against the deny list by content and,
+ * for a text file, decoded. Returns {files} or {refuse: [{name, problem}]}.
+ */
+function checkFiles(specs, limits) {
+  let rootReal;
+  try { rootReal = realpathSync(root); } catch { rootReal = resolve(root); }
+  const out = [], refuse = [];
+  let total = 0;
+  specs.forEach(({ path, kind }, n) => {
+    const name = basename(path);
+    const no = (problem) => { refuse.push({ name, problem }); };
+    let real;
+    try { real = realpathSync(resolve(process.cwd(), path)); } catch { return no("no such file"); }
+    const rel = relative(rootReal, real);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return no("outside the bot's checkout; copy it into .scratch/<work>/ and attach that");
+    const parts = rel.split(sep);
+    if (parts[0] === ".git") return no("inside .git/");
+    let st;
+    try { st = statSync(real); } catch { return no("no such file"); }
+    if (!st.isFile()) return no("not a regular file");
+    if (st.size === 0) return no("an empty file");
+    const realName = basename(real);
+    if (parts.slice(0, -1).some((d) => DENY_DIRS.has(d.toLowerCase())) || [name, realName].some((x) => DENY_NAMES.some((re) => re.test(x.toLowerCase())))) {
+      return no("a name on the kit's deny list (a key, a token, credentials or an env file); the kit never sends one");
+    }
+    total += st.size;
+    if (total > limits.maxBytes) return no(`the files together are over attach.max_bytes (${limits.maxBytes} bytes)`);
+    const dir = join(snapshotDir(), String(n));
+    mkdirSync(dir, { mode: 0o700 });
+    const copy = join(dir, name);
+    copyFileSync(real, copy);
+    const bytes = readFileSync(copy);
+    const hit = DENY_CONTENT.find(([re]) => re.test(bytes.toString("latin1")));
+    if (hit) return no(`holds what looks like ${hit[1]}; the kit never sends one`);
+    const ext = extname(name).toLowerCase();
+    let text = null;
+    if (TEXT_EXT.has(ext) && !bytes.includes(0)) {
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { text = null; }
+    }
+    if (kind === "snippet" && text === null) return no("a snippet must be a text file (.md, .txt, .csv, .json and the like, in UTF-8)");
+    out.push({ kind, name, path: copy, size: bytes.length, mime: MIME[ext] || "application/octet-stream", text, screen: "skipped" });
+  });
+  return refuse.length ? { refuse } : { files: out };
+}
+
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+const fileOut = (f) => ({ name: f.name, size: f.size, mime: f.mime, kind: f.kind, screen: f.screen });
+const fileLog = (f) => ({ name_sha256: sha(f.name), size: f.size, mime: f.mime, kind: f.kind, screen: f.screen });
+
 // ------------------------------------------------------------------------------- posting
 
 function axi(args) {
@@ -745,15 +873,22 @@ function axi(args) {
 }
 const firstError = (out) => (out.split("\n").find((l) => l.startsWith("error:")) || "").replace(/^error:\s*/, "").replace(/^"|"$/g, "");
 
-/** Post through slack-axi in bot mode: {ts} or {error}. */
-function postToSlack(conv, reply, text) {
+/** A slack-axi failure that is the token missing files:write: the error and where the fix is. */
+const SCOPE_HELP = `add files:write under Bot Token Scopes on the app's OAuth & Permissions page (or update the app from the kit's manifest), reinstall the app, and log slack-axi in again if Slack gives a new bot token; then post again (${TROUBLE_SCOPE}). Do not deliver the file another way on your own: say so and ask`;
+const scopeError = (step, out) => /missing_scope|SCOPE_MISSING|files:write/.test(out)
+  ? { error: `slack-axi ${step} failed: the bot token lacks the files:write scope, so it cannot attach a file; nothing was posted`, help: SCOPE_HELP, code: "SCOPE_MISSING" }
+  : null;
+
+/** Post through slack-axi in bot mode, with any files: {ts} or {error, help?}. */
+function postToSlack(conv, reply, text, files = []) {
   const mode = axi(["auth", "mode", ...teamArgs]);
   if (mode.code !== 0 || !/^\s*mode: bot\s*$/m.test(mode.out)) return { error: "slack-axi is not signed in in bot mode; the bot posts in its own name only (slack-axi auth login --token xoxb-...)" };
-  const draft = axi(["draft", conv, ...(reply ? ["--reply", reply] : []), text, ...teamArgs]);
+  const attach = files.flatMap((f) => [f.kind === "snippet" ? "--snippet" : "--file", f.path]);
+  const draft = axi(["draft", conv, ...(reply ? ["--reply", reply] : []), ...attach, text, ...teamArgs]);
   const id = (draft.out.match(/^draft: (d_[0-9a-f]+)/m) || [])[1];
-  if (draft.code !== 0 || !id) return { error: `slack-axi draft failed: ${firstError(draft.out) || `exit ${draft.code}, no draft id`}` };
+  if (draft.code !== 0 || !id) return (files.length && scopeError("draft", draft.out)) || { error: `slack-axi draft failed: ${firstError(draft.out) || `exit ${draft.code}, no draft id`}` };
   const send = axi(["draft", "send", id]);
-  if (send.code !== 0 || /^error:/m.test(send.out)) return { error: `slack-axi draft send failed: ${firstError(send.out) || `exit ${send.code}`}` };
+  if (send.code !== 0 || /^error:/m.test(send.out)) return (files.length && scopeError("draft send", send.out)) || { error: `slack-axi draft send failed: ${firstError(send.out) || `exit ${send.code}`}` };
   return { ts: ((send.out.match(/^ts: "?([0-9.]+)"?/m) || [])[1]) || null };
 }
 
@@ -797,10 +932,11 @@ function logDecision(line) {
 
 async function cmdPost(args) {
   let reply, dry = false;
-  const pos = [];
+  const pos = [], fileSpecs = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--reply") { reply = args[++i]; if (reply === undefined) usage("--reply needs a ts"); }
+    else if (a === "--file" || a === "--snippet") { const p = args[++i]; if (p === undefined || p === "") usage(`${a} needs a path`); fileSpecs.push({ path: p, kind: a === "--file" ? "file" : "snippet" }); }
     else if (a === "--dry-run") dry = true;
     else if (a === "-h" || a === "--help") usage("help");
     else if (a.startsWith("--")) usage(`unknown flag for post: ${a}`);
@@ -810,8 +946,21 @@ async function cmdPost(args) {
   if (!conv || !CONV_RE.test(conv)) usage(`not a conversation id: ${conv ?? "(none)"}`);
   if (reply !== undefined && !TS_RE.test(reply)) usage(`not a Slack ts: ${reply}`);
   if (extra !== undefined) usage("one text only; quote it, or pass - and send it on stdin");
+  if (fileSpecs.length > MAX_FILES) usage(`at most ${MAX_FILES} files in one post`);
   const draft = given === undefined || given === "-" ? readFileSync(0, "utf8") : given;
-  if (!draft.trim()) usage("empty text; nothing posted");
+  if (!draft.trim()) usage(fileSpecs.length ? "empty text; the message that carries a file says what it is. Nothing posted" : "empty text; nothing posted");
+
+  // the file rules, before any Slack call: a refused file is bad usage, written to no log
+  let files = [];
+  if (fileSpecs.length) {
+    let limits;
+    try { limits = attachLimits(); } catch (e) { console.error(`error: ${e.message}`); emit({ posted: false, conv, error: e.message }, EXIT.usage); }
+    const checked = checkFiles(fileSpecs, limits);
+    if (checked.refuse) emit({ posted: false, conv, ...(dry ? { dry_run: true } : {}), files: checked.refuse, error: "a file was refused; nothing was posted" }, EXIT.usage);
+    files = checked.files;
+  }
+  const withFiles = () => (files.length ? { files: files.map(fileOut) } : {});
+  const logFiles = () => (files.length ? { files: files.map(fileLog) } : {});
 
   // a mention that would notify nobody stops the post before anything else, a dry run too
   const ment = checkMentions(conv, draft);
@@ -822,56 +971,95 @@ async function cmdPost(args) {
   const resolved = ment.resolved.length ? { resolved: ment.resolved } : {};
 
   const c = await classify(conv);
-  const base = { at: new Date().toISOString(), conv, ...(reply ? { reply_to: reply } : {}), class: c.class, why: c.why, draft_sha256: createHash("sha256").update(draft).digest("hex"), ...(dry ? { dry_run: true } : {}) };
+  const base = { at: new Date().toISOString(), conv, ...(reply ? { reply_to: reply } : {}), class: c.class, why: c.why, draft_sha256: sha(draft), ...(dry ? { dry_run: true } : {}) };
 
   const guard = await peerGuard(conv, reply, text);
   if (guard && guard.refuse) {
     const g = guard.refuse;
-    logDecision({ ...base, screen: "skipped", ...(g.peer ? { peer: g.peer } : {}), peer_guard: g.peer_guard, error: g.error, posted: false });
-    emit({ posted: false, conv, class: c.class, why: c.why, screen: "skipped", ...g }, EXIT.peerGuard);
+    logDecision({ ...base, screen: "skipped", ...(g.peer ? { peer: g.peer } : {}), peer_guard: g.peer_guard, error: g.error, ...logFiles(), posted: false });
+    emit({ posted: false, conv, class: c.class, why: c.why, screen: "skipped", ...g, ...withFiles() }, EXIT.peerGuard);
   }
   if (guard) base.peer = guard.peer;
   if (guard && guard.exempt) base.peer_exempt = guard.exempt;
 
   let screen;
   try { screen = screenFor(c.class); } catch (e) {
-    logDecision({ ...base, screen: "error", error: e.message, posted: false });
-    emit({ posted: false, conv, class: c.class, why: c.why, screen: "error", error: e.message }, EXIT.usage);
+    logDecision({ ...base, screen: "error", error: e.message, ...logFiles(), posted: false });
+    emit({ posted: false, conv, class: c.class, why: c.why, screen: "error", error: e.message, ...withFiles() }, EXIT.usage);
+  }
+
+  // which files the screen will read; the rest are not screened. operator-dm is never screened.
+  if (files.length && c.class !== "operator-dm") {
+    let limits;
+    try { limits = attachLimits(); } catch { limits = { screenMaxBytes: 0 }; }
+    // a screened class reads each text file under the limit; any other file goes unread. With no
+    // policy for the class, internal takes files as it takes text; outside, a file is unread.
+    for (const f of files) {
+      if (screen) f.screen = f.text !== null && f.size <= limits.screenMaxBytes ? "pending" : "not screened";
+      else f.screen = c.class === "internal" ? "skipped" : "not screened";
+    }
+  }
+
+  // a file the screen does not read never goes outside the team unless the operator allowed it
+  const unread = files.filter((f) => f.screen === "not screened");
+  if (unread.length && (c.class === "external" || c.class === "unknown") && screenCfg?.files_external !== true) {
+    const reason = `${unread.length === 1 ? `a file the screen does not read (${unread[0].name})` : `${unread.length} files the screen does not read (${unread.map((f) => f.name).join(", ")})`} to an ${c.class} conversation; streams.slack.screen.files_external is not true`;
+    for (const f of files) if (f.screen === "pending") f.screen = "skipped";
+    logDecision({ ...base, screen: "block", reason: `${unread.length} unscreened file(s) to an ${c.class} conversation; files_external is not true`, ...logFiles(), posted: false });
+    emit({ posted: false, conv, class: c.class, why: c.why, screen: "block", reason, next: "ask the operator: they can allow it (screen.files_external) or deliver the file themselves; or post the text without the file", ...withFiles() }, EXIT.blocked);
   }
 
   let verdict = "skipped";
   if (screen) {
-    const v = runScreen(screen.command, { draft: text, destination_class: c.class, policy: screen.policy });
-    if (v.error) {
-      const told = screenOutage(c.class, v.error);
-      logDecision({ ...base, screen: "error", error: v.error, posted: false });
-      emit({ posted: false, conv, class: c.class, why: c.why, screen: "error", error: v.error, operator: told }, EXIT.screenFailed);
-    }
-    screenAnswered();
-    if (v.verdict === "block") {
-      logDecision({ ...base, screen: "block", reason: v.reason, posted: false });
-      emit({ posted: false, conv, class: c.class, why: c.why, screen: "block", passage: v.passage, reason: v.reason, next: "rewrite it without the passage, or take it to the operator" }, EXIT.blocked);
+    const pieces = [{ draft: text }, ...files.filter((f) => f.screen === "pending").map((f) => ({ draft: f.text, file: f }))];
+    for (const piece of pieces) {
+      const v = runScreen(screen.command, { draft: piece.draft, destination_class: c.class, policy: screen.policy });
+      const about = piece.file ? { file: piece.file.name } : {};
+      const aboutLog = piece.file ? { file: sha(piece.file.name) } : {};
+      if (v.error) {
+        for (const f of files) if (f.screen === "pending") f.screen = "skipped";
+        const told = screenOutage(c.class, v.error);
+        logDecision({ ...base, screen: "error", error: v.error, ...aboutLog, ...logFiles(), posted: false });
+        emit({ posted: false, conv, class: c.class, why: c.why, screen: "error", error: v.error, ...about, operator: told, ...withFiles() }, EXIT.screenFailed);
+      }
+      screenAnswered();
+      if (v.verdict === "block") {
+        if (piece.file) piece.file.screen = "block";
+        for (const f of files) if (f.screen === "pending") f.screen = "skipped";
+        logDecision({ ...base, screen: "block", reason: v.reason, ...aboutLog, ...logFiles(), posted: false });
+        emit({ posted: false, conv, class: c.class, why: c.why, screen: "block", ...about, passage: v.passage, reason: v.reason, next: piece.file ? "remove the passage from the file, or take it to the operator" : "rewrite it without the passage, or take it to the operator", ...withFiles() }, EXIT.blocked);
+      }
+      if (piece.file) piece.file.screen = "pass";
     }
     verdict = "pass";
   }
 
   if (dry) {
-    logDecision({ ...base, screen: verdict, posted: false });
-    emit({ posted: false, dry_run: true, would_post: true, conv, class: c.class, why: c.why, screen: verdict, ...resolved }, EXIT.ok);
+    logDecision({ ...base, screen: verdict, ...logFiles(), posted: false });
+    emit({ posted: false, dry_run: true, would_post: true, conv, class: c.class, why: c.why, screen: verdict, ...resolved, ...withFiles() }, EXIT.ok);
   }
   const refusal = await identityRefusal();
   if (refusal) {
-    logDecision({ ...base, screen: verdict, error: refusal.error, posted: false });
-    emit({ posted: false, conv, class: c.class, why: c.why, screen: verdict, ...refusal }, EXIT.identity);
+    logDecision({ ...base, screen: verdict, error: refusal.error, ...logFiles(), posted: false });
+    emit({ posted: false, conv, class: c.class, why: c.why, screen: verdict, ...refusal, ...withFiles() }, EXIT.identity);
   }
-  const sent = postToSlack(conv, reply, text);
+  // a token without files:write is found before anything is uploaded, when its scopes can be read
+  if (files.length) {
+    const scopes = await grantedScopes();
+    if (Array.isArray(scopes) && !scopes.includes("files:write")) {
+      const error = "the bot token lacks the files:write scope, so it cannot attach a file; nothing was posted";
+      logDecision({ ...base, screen: verdict, error, ...logFiles(), posted: false });
+      emit({ posted: false, conv, class: c.class, why: c.why, screen: verdict, error, code: "SCOPE_MISSING", help: SCOPE_HELP, ...withFiles() }, EXIT.slack);
+    }
+  }
+  const sent = postToSlack(conv, reply, text, files);
   if (sent.error) {
-    logDecision({ ...base, screen: verdict, error: sent.error, posted: false });
-    emit({ posted: false, conv, class: c.class, why: c.why, screen: verdict, error: sent.error }, EXIT.slack);
+    logDecision({ ...base, screen: verdict, error: sent.error, ...logFiles(), posted: false });
+    emit({ posted: false, conv, class: c.class, why: c.why, screen: verdict, error: sent.error, ...(sent.code ? { code: sent.code } : {}), ...(sent.help ? { help: sent.help } : {}), ...withFiles() }, EXIT.slack);
   }
-  logDecision({ ...base, screen: verdict, posted: true, ...(sent.ts ? { ts: sent.ts } : {}) });
+  logDecision({ ...base, screen: verdict, ...logFiles(), posted: true, ...(sent.ts ? { ts: sent.ts } : {}) });
   if (guard && reply) rememberOwnPost(conv, reply, guard.kind);
-  emit({ posted: true, conv, ...(sent.ts ? { ts: sent.ts } : {}), class: c.class, why: c.why, screen: verdict, ...resolved, ...(guard ? { peer: guard.peer } : {}), ...(guard && guard.exempt ? { peer_exempt: guard.exempt } : {}) }, EXIT.ok);
+  emit({ posted: true, conv, ...(sent.ts ? { ts: sent.ts } : {}), class: c.class, why: c.why, screen: verdict, ...resolved, ...withFiles(), ...(guard ? { peer: guard.peer } : {}), ...(guard && guard.exempt ? { peer_exempt: guard.exempt } : {}) }, EXIT.ok);
 }
 
 async function cmdClassify(args) {
@@ -884,6 +1072,14 @@ async function cmdClassify(args) {
 function cmdScreenCheck() {
   const problems = [];
   const lists = screenCfg?.policy && typeof screenCfg.policy === "object" ? screenCfg.policy : {};
+  // a screen block that only sets files_external screens nothing and needs no command
+  const listed = ["internal", "external"].some((k) => Array.isArray(lists[k]) && lists[k].length);
+  if (screenCfg && screenCfg.command === undefined && !listed && screenCfg.policy === undefined) {
+    if (screenCfg.files_external !== undefined && typeof screenCfg.files_external !== "boolean") { console.log("differs files_external must be true or false"); process.exit(1); }
+    console.log(`ok no screen command; screens nothing; files_external is ${screenCfg.files_external === true}`);
+    process.exit(0);
+  }
+  if (screenCfg?.files_external !== undefined && typeof screenCfg.files_external !== "boolean") problems.push("files_external must be true or false");
   const command = inRepo(screenCfg?.command);
   if (!command) problems.push(`command must be a path inside the repo: ${screenCfg?.command ?? "(unset)"}`);
   else {
@@ -916,6 +1112,16 @@ async function cmdIdentityCheck() {
   const who = `${me.user}${me.name ? ` (${me.name})` : ""}`;
   if (me.user === String(slack.bot_user || "")) { console.log(`ok posts as ${who}, bot_user`); process.exit(0); }
   console.log(`differs posts as ${who}, not bot_user ${slack.bot_user || "(unset)"}`);
+  process.exit(1);
+}
+
+/** One status row for files:write: `ok`, or `missing <detail>` (not granted, or not readable). */
+async function cmdScopesCheck() {
+  let me;
+  try { me = await identity(); } catch (e) { console.log(`missing could not read the token's scopes: ${e.message}`); process.exit(1); }
+  if (!Array.isArray(me.scopes)) { console.log("missing could not read the token's scopes: auth.test gave no x-oauth-scopes"); process.exit(1); }
+  if (me.scopes.includes("files:write")) { console.log("ok the bot token has files:write: post --file can attach"); process.exit(0); }
+  console.log("missing the bot token lacks files:write: post --file cannot attach a file");
   process.exit(1);
 }
 
@@ -974,6 +1180,7 @@ if (cmd === "post") await cmdPost(rest);
 else if (cmd === "classify") await cmdClassify(rest);
 else if (cmd === "screen-check") cmdScreenCheck();
 else if (cmd === "identity-check") await cmdIdentityCheck();
+else if (cmd === "scopes-check") await cmdScopesCheck();
 else if (cmd === "peers-check") cmdPeersCheck();
 else if (cmd === "watch-check") cmdWatchCheck();
 else usage(`unknown command: ${cmd ?? "(none)"}`);

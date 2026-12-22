@@ -19,8 +19,10 @@ each skill's command.
 - **What it gives you:** the bot as its own Slack bot user. A listener reacts 👀 the moment a DM
   or @mention lands and wakes the loop; ⚙️ follows once the bot has read it. Once a person tags
   the bot in a thread, it hears everything in that thread. `opsbot-slack post` is the only way
-  it posts: it refuses to post as anyone but the bot, stops two bots answering each other
-  forever, and can screen the draft. It DMs you when the loop stops.
+  it posts, a file included (`post --file`): it refuses to post as anyone but the bot, stops two
+  bots answering each other forever, can screen the draft and any text file, and never sends a
+  file from outside the bot's checkout or one that looks like a secret. It DMs you when the loop
+  stops.
 - **Add it when:** your teams work in Slack. It is the most complete control surface.
 - **Steps:** [docs/surfaces/slack.md](surfaces/slack.md); every option in
   [skills/opsbot-slack/README.md](../skills/opsbot-slack/README.md).
@@ -235,9 +237,8 @@ conflicts at the next update.
 
 - **One bot in two Slack workspaces.** A bot has one Slack stream and one listener, for one
   workspace.
-- **Attaching a file through the guarded Slack post.** `opsbot-slack post` sends text only. The
-  manifest asks for `files:write`, so a bot can attach a file with `slack-axi`, outside the
-  guarded post ([#222](https://github.com/JarvusInnovations/opsbots/issues/222)).
+- **Attaching a file in Google Chat.** The kit has no guarded post for Google Chat, so a bot
+  there says it cannot attach and asks where to deliver the file.
 - **Being told when the bot is added to a Slack channel.** The listener gets no event for it.
   To follow a channel, a person adds its id to `streams.slack.watch`, or @mentions the bot there
   so it hears the request; a routine can also list the bot's channels with `slack-axi channels`

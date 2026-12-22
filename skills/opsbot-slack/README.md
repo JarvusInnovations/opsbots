@@ -201,6 +201,22 @@ To turn it on:
 The check catches what looks confidential. It cannot know a fact is private unless the policy
 says so.
 
+## Files the bot sends
+
+Ask the bot for a report, a mock, a chart or an export and it attaches the file in your thread,
+through the same command (`post --file`), with a line saying what it is. That command:
+
+- sends only files inside the bot's own checkout, never one whose name or contents look like a
+  key, a token, credentials or an env file, and at most 25 MiB in one post (`attach.max_bytes`);
+- has the screen read the message and each text file (Markdown, HTML, CSV, JSON and the like);
+- never sends a file the screen cannot read (a PDF, an image) to an external channel unless you
+  allow it: `"screen": {"files_external": true}` in `streams.slack`. Otherwise the bot asks you.
+
+It needs the `files:write` scope, which the manifest asks for. An app made from an older manifest
+lacks it: `status` shows `files-write missing`, and the bot says so instead of attaching. Add the
+scope on the app's **OAuth & Permissions** page, reinstall the app, and log slack-axi in again if
+Slack gives a new bot token.
+
 ## Changing a scope
 
 1. Edit the manifest in the repo, in a pull request, with the reason in a comment beside the
