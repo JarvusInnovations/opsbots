@@ -199,7 +199,9 @@ do. The class is cached for `cache_seconds` in `whatsapp-classes.json` beside th
 
 **Files.** `--file` sends through `whatsapp-axi send-file`. The caption is the draft and is
 screened; the file itself is not. A file to an `external` or `unknown` chat is refused (exit 3)
-unless `screen.files_external` is `true`.
+unless `screen.files_external` is `true`. A file someone asked for goes this way, in the chat
+where they asked (the core pack's *Deliver a file where it was asked for*); never through
+`whatsapp-axi send-file` directly.
 
 **The screen** is optional and is the bot's own command, with opsbot-slack's contract unchanged:
 
