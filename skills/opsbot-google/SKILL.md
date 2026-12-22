@@ -435,6 +435,12 @@ on stdin. It prints one JSON object; each key is added to the item unless the it
 not a JSON object fails the input after every item is printed. This is where a bot's knowledge
 of its meetings goes, never into the kit.
 
+## Files in Google Chat
+
+The kit has no guarded post for Google Chat, so it attaches no file there. When someone in Chat
+asks for a file, say you cannot attach it there and ask where they want it (the core pack's
+*Deliver a file where it was asked for*); `mail-send` attaches no new file either.
+
 ## Looking before you ask: the chat and the mail around it
 
 Step 4 of the core pack's *Look before you ask*, in Google Workspace, as the bot's own account

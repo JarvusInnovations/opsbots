@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -106,10 +107,13 @@ globalThis.fetch = async (url, init) => {
   const p = Object.fromEntries(new URLSearchParams(init.body));
   appendFileSync(process.env.FAKE_SLACK_LOG, JSON.stringify({ method, p, auth: init.headers.Authorization }) + "\\n");
   let v = fx[method];
+  // auth.test's granted scopes ride a header; _scopes null sends none
+  const scopes = fx._scopes === undefined ? "chat:write,files:write,reactions:write" : fx._scopes;
+  const headers = { get: (k) => (k.toLowerCase() === "x-oauth-scopes" ? scopes : null) };
   // A list is pages: the cursor names the page, the first page has none.
   if (Array.isArray(v)) v = v[Number(p.cursor || 0)];
   if (v === "network") throw new Error("network down");
-  return { status: 200, json: async () => v ?? { ok: false, error: "not_in_fixture" } };
+  return { status: 200, headers, json: async () => v ?? { ok: false, error: "not_in_fixture" } };
 };
 `;
 
@@ -124,6 +128,7 @@ if (mode === "pass") console.log(JSON.stringify({ verdict: "pass" }));
 else if (mode === "block") console.log(JSON.stringify({ verdict: "block", passage: "the rate is 180 an hour", reason: "prices are not said outside" }));
 else if (mode === "garbage") console.log("looks fine to me");
 else if (mode === "maybe") console.log(JSON.stringify({ verdict: "maybe" }));
+else if (mode === "block-file") console.log(JSON.stringify(JSON.parse(input).draft.includes("confidential") ? { verdict: "block", passage: "confidential", reason: "not for this channel" } : { verdict: "pass" }));
 else if (mode === "sleep") setTimeout(() => console.log(JSON.stringify({ verdict: "pass" })), 5000);
 else { console.error("model gateway refused the key"); process.exit(1); }
 `;
@@ -180,7 +185,8 @@ if [ "$1" = audience ]; then
 fi
 case "$1 $2" in
   "auth mode") if [ -e "${dir}/human-mode" ]; then printf 'mode:\\n  mode: human\\n'; else printf 'mode:\\n  workspace: Example (${TEAM})\\n  mode: bot\\n'; fi ;;
-  "draft send") if [ -e "${dir}/fail-send" ]; then echo 'error: "stand-in failure for send"'; exit 1; fi; printf 'sent: d_1a2b3c4d\\nts: "1794400999.000100"\\n' ;;
+  "draft send") if [ -e "${dir}/fail-send" ]; then echo 'error: "stand-in failure for send"'; exit 1; fi
+    if [ -e "${dir}/scope-send" ]; then printf 'error: "Cannot upload attachments: token is missing the \`files:write\` scope; nothing was posted"\\ncode: SCOPE_MISSING\\n'; exit 1; fi; printf 'sent: d_1a2b3c4d\\nts: "1794400999.000100"\\n' ;;
   draft*) printf 'draft: d_1a2b3c4d\\nmode: bot\\n' ;;
   "members "*) f="${dir}/members/$2"; if [ -f "$f" ]; then cat "$f"; else echo 'error: "no canned members"'; exit 1; fi ;;
   "user "*) f="${dir}/users/$2"; if [ -f "$f" ]; then cat "$f"; else printf 'error: "No user found for %s"\\ncode: USER_NOT_FOUND\\n' "$2"; exit 1; fi ;;
@@ -1269,5 +1275,183 @@ console.log(JSON.stringify({ verdict: "pass" }));
     const none = run({});
     expect(none.status).toBe(1);
     expect(none.stderr).toContain("no API key");
+  });
+});
+
+describe("post with files: the guarded way to attach", () => {
+  /** A file in the bot's checkout (under .scratch/work/ unless the path says otherwise). */
+  const put = (b: ReturnType<typeof bot>, rel: string, body: string | Buffer) => {
+    const p = join(b.root, rel.includes("/") ? rel : join(".scratch", "work", rel));
+    mkdirSync(join(p, ".."), { recursive: true });
+    writeFileSync(p, body);
+    return p;
+  };
+  const PDF = Buffer.from("%PDF-1.7\n\u0000\u0001binary\n");
+  const drafts = (b: ReturnType<typeof bot>) => b.axi().filter((l) => l.startsWith("draft ") && !l.startsWith("draft send"));
+
+  test("a file and a snippet go with the text in one message, from a private copy; the log has name hashes, never names", () => {
+    const b = bot();
+    const md = put(b, "report.md", "# Weekly report\n\nAll good.\n");
+    put(b, "query.sql.txt", "select 1;\n");
+    const r = b.run(["post", CHAN, "--reply", TS, "--file", md, "--snippet", ".scratch/work/query.sql.txt", "The weekly report, and the query behind it."]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ posted: true, class: "internal", screen: "skipped" });
+    expect(r.json.files).toEqual([
+      { name: "report.md", size: 27, mime: "text/markdown", kind: "file", screen: "skipped" },
+      { name: "query.sql.txt", size: 10, mime: "text/plain", kind: "snippet", screen: "skipped" },
+    ]);
+    const [d] = drafts(b);
+    expect(d).toMatch(new RegExp(`^draft ${CHAN} --reply ${TS} --file (\\S+)/0/report\\.md --snippet (\\S+)/1/query\\.sql\\.txt The weekly report, and the query behind it\\.$`));
+    const copy = d!.split(" ")[4]!;
+    expect(copy).not.toBe(md);
+    expect(existsSync(copy)).toBe(false); // the private copy is gone once the command exits
+    expect(posted(b)).toHaveLength(1);
+    const [line] = b.log();
+    expect(line!.files).toEqual([
+      { name_sha256: createHash("sha256").update("report.md").digest("hex"), size: 27, mime: "text/markdown", kind: "file", screen: "skipped" },
+      { name_sha256: createHash("sha256").update("query.sql.txt").digest("hex"), size: 10, mime: "text/plain", kind: "snippet", screen: "skipped" },
+    ]);
+    expect(JSON.stringify(b.log())).not.toContain("report.md");
+  });
+
+  test("the file rules refuse before any Slack call, exit 2, and write no log", () => {
+    const b = bot({ attach: { max_bytes: 4096 } });
+    const outside = join(b.dir, "outside.md");
+    writeFileSync(outside, "x");
+    put(b, "ok.md", "fine");
+    symlinkSync(outside, join(b.root, ".scratch", "work", "link.md"));
+    put(b, ".git/notes.md", "x");
+    put(b, "empty.md", "");
+    put(b, "big.bin", Buffer.alloc(5000, 1));
+    put(b, ".env", "A=1");
+    put(b, "id_ed25519", "x");
+    put(b, "server.pem", "x");
+    put(b, "deploy/.ssh/config", "x");
+    put(b, "bot-token", "x");
+    put(b, "notes.md", "the token is xoxb-1234567890-abcdefghij\n");
+    put(b, "chart.png", PDF);
+    const refused = (args: string[], problem: RegExp) => {
+      const r = b.run(["post", CHAN, ...args, "here it is"]);
+      expect(r.code).toBe(2);
+      expect(r.json.posted).toBe(false);
+      expect(r.json.files[0].problem).toMatch(problem);
+      expect(JSON.stringify(r.json)).not.toContain("xoxb-1234567890");
+    };
+    refused(["--file", outside], /outside the bot's checkout/);
+    refused(["--file", ".scratch/work/link.md"], /outside the bot's checkout/);
+    refused(["--file", ".git/notes.md"], /inside \.git/);
+    refused(["--file", ".scratch/work"], /not a regular file/);
+    refused(["--file", ".scratch/work/missing.md"], /no such file/);
+    refused(["--file", ".scratch/work/empty.md"], /empty file/);
+    refused(["--file", ".scratch/work/big.bin"], /over attach\.max_bytes/);
+    for (const f of [".scratch/work/.env", ".scratch/work/id_ed25519", ".scratch/work/server.pem", "deploy/.ssh/config", ".scratch/work/bot-token"]) refused(["--file", f], /deny list/);
+    refused(["--file", ".scratch/work/notes.md"], /looks like a Slack token/);
+    refused(["--snippet", ".scratch/work/chart.png"], /snippet must be a text file/);
+    expect(b.run(["post", CHAN, ...Array.from({ length: 11 }, () => ["--file", ".scratch/work/ok.md"]).flat(), "x"]).code).toBe(2);
+    expect(b.run(["post", CHAN, "--file", ".scratch/work/ok.md", "  "]).code).toBe(2);
+    expect(b.axi()).toEqual([]);
+    expect(b.audience()).toEqual([]);
+    expect(b.log()).toEqual([]);
+    const bad = bot({ attach: { max_bytes: "lots" } });
+    put(bad, "ok.md", "fine");
+    expect(bad.run(["post", CHAN, "--file", ".scratch/work/ok.md", "x"]).code).toBe(2);
+  });
+
+  test("a text file is screened with the destination's class after the message; a block names the file", () => {
+    const b = bot(SCREEN_ALL);
+    put(b, "summary.md", "Numbers for the quarter.\n");
+    const r = b.run(["post", GUESTS, "--reply", TS, "--file", ".scratch/work/summary.md", "The summary."]);
+    expect(r.code).toBe(0);
+    expect(r.json.files[0].screen).toBe("pass");
+    expect(b.screens()).toEqual([
+      { draft: "The summary.", destination_class: "external", policy: "- no personal information\n\n- no prices" },
+      { draft: "Numbers for the quarter.\n", destination_class: "external", policy: "- no personal information\n\n- no prices" },
+    ]);
+    b.mode("block-file");
+    put(b, "plan.md", "This is confidential.\n");
+    const x = b.run(["post", GUESTS, "--file", ".scratch/work/plan.md", "The plan."]);
+    expect(x.code).toBe(3);
+    expect(x.json).toMatchObject({ posted: false, screen: "block", file: "plan.md", passage: "confidential" });
+    expect(posted(b)).toHaveLength(1);
+    const last = b.log().at(-1)!;
+    expect(last).toMatchObject({ screen: "block", file: createHash("sha256").update("plan.md").digest("hex"), posted: false });
+    expect(JSON.stringify(last)).not.toContain("confidential");
+  });
+
+  test("a file the screen does not read is refused outside the team unless files_external; internal and the operator's DM take it", () => {
+    const b = bot(SCREEN_ALL);
+    put(b, "chart.pdf", PDF);
+    const args = ["--file", ".scratch/work/chart.pdf", "The chart."];
+    for (const conv of [GUESTS, MISSING]) {
+      const r = b.run(["post", conv, ...args]);
+      expect(r.code).toBe(3);
+      expect(r.json).toMatchObject({ posted: false, screen: "block" });
+      expect(r.json.reason).toContain("files_external is not true");
+      expect(r.json.next).toContain("ask the operator");
+    }
+    expect(b.screens()).toEqual([]); // refused before the screen is asked
+    const i = b.run(["post", CHAN, ...args]);
+    expect(i.code).toBe(0);
+    expect(i.json.files[0]).toMatchObject({ mime: "application/pdf", screen: "not screened" });
+    const o = b.run(["post", ESC, ...args]);
+    expect(o.code).toBe(0);
+    expect(o.json).toMatchObject({ class: "operator-dm", screen: "skipped" });
+    expect(o.json.files[0].screen).toBe("skipped");
+    const allowed = bot({ screen: { ...SCREEN_ALL.screen, files_external: true } });
+    put(allowed, "chart.pdf", PDF);
+    expect(allowed.run(["post", GUESTS, ...args]).code).toBe(0);
+    // no screen at all: a file outside the team is unread, so refused; files_external alone allows it
+    const none = bot();
+    put(none, "notes.md", "plain notes\n");
+    expect(none.run(["post", GUESTS, "--file", ".scratch/work/notes.md", "Notes."]).code).toBe(3);
+    const only = bot({ screen: { files_external: true } });
+    put(only, "notes.md", "plain notes\n");
+    expect(only.run(["post", GUESTS, "--file", ".scratch/work/notes.md", "Notes."]).code).toBe(0);
+    expect(only.run(["status"]).out).toMatch(/^ok\s+screen\s+/m);
+    // a text file over screen_max_bytes is not read either
+    const big = bot({ ...SCREEN_ALL, attach: { screen_max_bytes: 8 } });
+    put(big, "long.md", "more than eight bytes\n");
+    expect(big.run(["post", GUESTS, "--file", ".scratch/work/long.md", "Long."]).code).toBe(3);
+  });
+
+  test("the dry run prints each file with the class and the screen, and uploads nothing", () => {
+    const b = bot(SCREEN_ALL);
+    put(b, "mock.html", "<h1>Mock</h1>\n");
+    const r = b.run(["post", CHAN, "--dry-run", "--file", ".scratch/work/mock.html", "The mock."]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ posted: false, dry_run: true, would_post: true, class: "internal", screen: "pass" });
+    expect(r.json.files).toEqual([{ name: "mock.html", size: 14, mime: "text/html", kind: "file", screen: "pass" }]);
+    expect(drafts(b)).toEqual([]);
+    expect(b.log()[0]).toMatchObject({ dry_run: true, posted: false });
+  });
+
+  test("a token without files:write is refused before the upload, with one line on the fix; a missing scope at the upload says the same", () => {
+    const b = bot({}, { fixture: { ...FIXTURE, _scopes: "chat:write,reactions:write" } });
+    put(b, "a.md", "x\n");
+    const r = b.run(["post", CHAN, "--file", ".scratch/work/a.md", "A file."]);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ posted: false, code: "SCOPE_MISSING" });
+    expect(r.json.error).toContain("lacks the files:write scope");
+    expect(r.json.help).toContain("reinstall the app");
+    expect(r.json.help).toContain("A post with a file fails with `missing_scope`");
+    expect(r.json.help).toContain("Do not deliver the file another way on your own");
+    expect(drafts(b)).toEqual([]);
+    expect(b.log()[0]).toMatchObject({ posted: false });
+    // a text post needs no files:write
+    expect(b.run(["post", CHAN, "text only"]).code).toBe(0);
+    const u = bot({}, { fixture: { ...FIXTURE, _scopes: null } });
+    put(u, "a.md", "x\n");
+    writeFileSync(join(u.dir, "scope-send"), "");
+    const s = u.run(["post", CHAN, "--file", ".scratch/work/a.md", "A file."]);
+    expect(s.code).toBe(1);
+    expect(s.json).toMatchObject({ posted: false, code: "SCOPE_MISSING" });
+    expect(s.json.help).toContain("A post with a file fails with `missing_scope`");
+  });
+
+  test("status reads files:write from auth.test's scopes, without posting", () => {
+    expect(bot().run(["status"]).out).toMatch(/^ok\s+files-write\s+the bot token has files:write/m);
+    const out = bot({}, { fixture: { ...FIXTURE, _scopes: "chat:write" } }).run(["status"]).out;
+    expect(out).toMatch(/^missing\s+files-write\s+the bot token lacks files:write/m);
+    expect(out).toContain("reinstall the app");
   });
 });
