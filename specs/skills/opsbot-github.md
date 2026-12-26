@@ -221,7 +221,8 @@ from `<checkout>/.agents/skills/opsbot-github` (its self-check refuses any other
 form is always right where it runs. This is the one exception to the kit's real-path rule
 ([architecture](../architecture.md#the-composition)): copying the printed line must land on the
 narrow rule, not a permission prompt. A test runs the command in each mode and checks every
-printed command line against the allow rule as the docs give it.
+printed command line against the allow rule as the docs give it. Options weighed:
+[0009](../decisions/0009-merge-prints-repo-relative-commands.md).
 
 ### It verifies itself first
 

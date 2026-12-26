@@ -38,7 +38,8 @@ way (`.agents/skills/opsbot-core/scripts/opsbot-core`, which the core's rule
 step the command prints; a `~/…` or absolute path misses the rule and stops on a permission
 prompt, or goes to the classifier, for the one command the rule was written for. Such a command
 always knows the root, because its own check resolved it, so the relative form is always right
-where it runs. Every other command keeps the real path.
+where it runs. Every other command keeps the real path. Options weighed:
+[0009](decisions/0009-merge-prints-repo-relative-commands.md).
 
 A mothership is a repo with the `mothership` skill: the fleet sheets and, later, the
 mechanic. Many motherships; each tracks its own fleet.
