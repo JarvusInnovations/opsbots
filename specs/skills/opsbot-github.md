@@ -235,6 +235,8 @@ exit 3 with the reason.
    entry whose `source` is the kit's repository, `sourceType` is `github`, `skillPath` is
    `skills/opsbot-github/SKILL.md`, and `ref` is a release tag (`vMAJOR.MINOR.PATCH`). An
    install from a branch (`#develop`) or with no `ref` refuses: install the release by its tag.
+   Not a branch or commit-only install, because with no tag there is nothing outside the bot to
+   compare against.
 3. **Identical to the default branch.** After `git fetch origin <default>` (the default branch
    named by origin's `HEAD`), the skill folder and `skills-lock.json` in the working checkout
    have no difference from `origin/<default>`: no change, staged or not, and no untracked file
