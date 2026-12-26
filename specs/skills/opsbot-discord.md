@@ -31,7 +31,8 @@ skills/opsbot-discord/
 `opsbot-discord install` copies the three templates into the bot's `opsbot.d/`; the core runs
 them by its directory contract ([opsbot-core](opsbot-core.md#lifecycle-directories-opsbotd)).
 Each template runs `.agents/skills/opsbot-discord/scripts/opsbot-discord.mjs` (or
-`OPSBOT_DISCORD` when set), so a kit update changes what runs without a reinstall.
+`OPSBOT_DISCORD` when set), so a kit update changes what runs without a reinstall. Why one
+bundle and not self-contained templates: [0006](../decisions/0006-discord-code-as-one-typescript-bundle.md).
 
 Outside the repo, on the bot's user:
 
