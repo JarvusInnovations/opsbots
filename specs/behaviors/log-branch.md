@@ -18,7 +18,7 @@ not, it is the loop's, and it goes on the log branch.
 > Why: on an adopting bot, 1,731 of 1,749 commits ahead of the main branch were cycle commits,
 > 717 of them "nothing new". A bot whose repo people also work in needed a second branch and a
 > rebase-and-promote script to keep those commits off main, and that script failed three ways
-> in one day.
+> in one day. Options weighed: [0004](../decisions/0004-loop-log-on-its-own-branch.md).
 
 ## What is on the log branch
 
