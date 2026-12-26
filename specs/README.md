@@ -24,7 +24,6 @@ kept true as each skill was built: every spec below is implemented, except a par
 | `skills/opsbot-google.md` | Google push: Gmail, Meet transcripts and Chat; the Gmail readers; the cloud objects | built; some details not yet confirmed against Google (its plans list them) |
 | `skills/opsbot-discord.md` | Discord: the bot user, the Gateway listener, the reader, the escalation DM, the guarded post command, install and status | built; tested against a stand-in Discord API |
 | `skills/opsbot-github.md` | GitHub: the activity input, the ETag watcher, failed runs, notifications, the start-pack section, the guarded merge command (`opsbot-github merge`) | built |
-| `decisions/` | Decision records: the options weighed for a choice and why one won, frozen once accepted (protocol: `.agents/skills/specops/references/decisions-protocol.md`; list with `specops decisions`). Not specs: a spec still says what is true now | proposed, awaiting review |
 
 The `mothership` skill has no spec of its own yet: its fleet sheets are described in its
 `SKILL.md`, and the mechanic that examines bots from outside is not built.
