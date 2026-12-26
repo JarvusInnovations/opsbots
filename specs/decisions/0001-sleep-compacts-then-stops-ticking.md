@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: proposed
 date: 2026-11-11
 supersedes: []
 superseded_by:
@@ -7,7 +7,7 @@ governs:
   - specs/skills/opsbot-core.md#sleep
 ---
 
-# 0003: A quiet bot compacts and then stops ticking
+# 0001: A quiet bot compacts and then stops ticking
 
 ## Question
 What should a loop that is finding nothing do to cut its cost: keep ticking, compact, stop
@@ -23,13 +23,11 @@ ticking, or both? This record was written after the fact from the cited sources:
 ## Options
 
 ### A: Keep ticking (no change)
-- **Buys:** no new mechanism; the context is never compacted on a timer.
 - **Costs:** the full daily cost: 6.7M, 3.6M and 21.8M input-token equivalents for the three
   replayed cases.
 
 ### B: Compact only
 - **Buys:** cost down to 45%, 76% and 48% of today.
-- **Costs:** every quiet tick still re-reads the context.
 
 ### C: Sleep only
 - **Buys:** cost down to 51%, 49% and 89% of today.
@@ -40,15 +38,14 @@ ticking, or both? This record was written after the fact from the cited sources:
 - **Buys:** cost down to 23%, 36% and 43% of today; the dispatcher would have slept 88% of the
   time.
 - **Costs:** more compactions a day (the dispatcher from 0.4 to 1.3, the strategist from 0.6 to
-  3.5), whose effect on the work is unmeasured. Needs an outside timer to compact and to wake.
+  3.5), whose effect on the work the replay could not measure.
 
 ## Choice
-D, compact and sleep, off unless `sleep` is set. It was the cheapest rule in every replayed case.
+D, compact and sleep. It was the cheapest rule in every replayed case.
 
 - A lost on cost.
-- B lost because quiet ticks still re-read the context.
+- B lost because it saved less than D in every case.
 - C lost because for the large-context bot the saving is the compaction.
 
 ## Revisit if
-- A trial shows the extra compactions make the work worse.
-- The cost of a cold wake or of a quiet tick changes enough to reorder the table.
+- The trial the plan calls for shows that the extra compactions make the work worse.
