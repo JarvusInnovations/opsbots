@@ -376,7 +376,7 @@ output says which ids went out) · 2 bad usage, a bad setting, or a channel outs
 - No SDK: the gateway and the REST calls are written against Discord's documentation, Node 22's
   `fetch` and `WebSocket`, bundled. Why: the kit's other channel scripts carry no runtime
   dependencies, a bundle must run under plain `node`, and the part of Discord a bot uses is
-  small.
+  small. Options weighed: [0005](../decisions/0005-discord-without-a-client-library.md).
 - The reader computes `reply`; a top-level mention is answered in a thread started from it.
   Why: the thread is what keeps the conversation heard (the tagged-thread rule), and the loop
   never picks a destination.
