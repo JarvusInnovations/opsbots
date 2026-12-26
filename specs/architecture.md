@@ -134,8 +134,7 @@ watermark, without the model. "Whole or not at all."
 - State is committed, on the bot's log branch (`opsbot/log`, never checked out;
   [the log branch](behaviors/log-branch.md)): a typed seen-key set (`chat:<conv>:<msg>`,
   `mail:<id>`, `log:<service>:<id>`), one UTC watermark (a trailer of the newest log commit),
-  and any baselines. Nothing lives only in a cache directory. Why:
-  [0002](decisions/0002-loop-log-on-its-own-branch.md).
+  and any baselines. Nothing lives only in a cache directory.
 - One watermark, read with a lookback margin; seen keys stop the margin from
   double-reporting.
 - Exit codes: `0` nothing new (the script itself logs, commits and advances the
