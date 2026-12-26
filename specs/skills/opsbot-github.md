@@ -251,7 +251,8 @@ but `metadata.json`, `.git/` and `__pycache__/`; sorted by path; each path, its 
 bytes framed with NUL separators; CRLF made LF; SHA-256) in its current line, and before that
 hashed path and bytes run together, sorted by locale. The lock does not say which wrote it, and
 a later change to the framing would refuse every bot at once. Rule 4 compares with a reference
-the bot cannot write, which the lock hash, written by the bot's own install, is not.
+the bot cannot write, which the lock hash, written by the bot's own install, is not. Why:
+[0007](../decisions/0007-merge-self-check-trusts-the-release-tree.md).
 
 **The limit.** A check inside the command cannot stop a bot that edits the command and runs its
 edit: the edited copy can skip the check. What the checks give is that the copy a bot's allow
