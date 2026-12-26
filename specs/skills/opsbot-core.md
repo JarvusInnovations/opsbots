@@ -1342,7 +1342,8 @@ A loop that mostly watches spends most of its calls finding nothing. On one revi
 dispatcher, 77 of every 100 calls were quiet ticks, each re-reading the whole context. With
 `sleep` set, a bot that has been quiet long enough stops ticking: it compacts, makes no
 further call, and is woken from outside the model only when there is something to do.
-Why compact and sleep: [0001](../decisions/0001-sleep-compacts-then-stops-ticking.md).
+Not compaction alone or sleep alone, because a replay of two bots' logs found compact-and-sleep
+cheapest in every case (`plans/sleep-and-wake.md`).
 
 - **Going down.** `cycle end` and a `cycle begin` that finds nothing decide it: the last
   cycle that found anything, or the operator's last message, is `after_minutes` or more ago
