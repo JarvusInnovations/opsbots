@@ -313,7 +313,8 @@ accounts, clips, tasks) are its own.
   find ([The units' PATH](skills/opsbot-core.md#the-units-path)).
 - **Watchdog** (system timer, every 10 minutes): if no cycle has logged within the limit,
   escalates once per outage with what it can see (rebase, lock held, agent missing),
-  records the outage, and records its end when cycles resume.
+  records the outage, and records its end when cycles resume. Why timers outside the
+  session: [0001](decisions/0001-liveness-on-system-timers.md).
 - **Nudge** (system timer, offset from the watchdog): if the loop is quiet past the
   threshold, no lock is held, it has not nudged recently, and the runtime reports the
   agent idle, it re-issues the loop prompt. The nudge is the only thing that restarts the
