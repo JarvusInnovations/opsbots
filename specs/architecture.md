@@ -207,7 +207,7 @@ has been read whole. The pack, in order, within a size budget the tests hold:
 4. "memory before this point is untrusted; open the source before saying", which covers
    the auto-memory files the session loaded too
 
-Why a gate and not inline hook output: [0002](decisions/0002-cold-start-read-gate.md).
+Not inline hook output alone, because truncated hook output went unread.
 
 Auto memory, the notes Claude Code keeps between sessions, lives in the bot's repo and is
 committed with its cycles; a routine review folds each note into the record, updates it,
