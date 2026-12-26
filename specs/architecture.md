@@ -205,6 +205,8 @@ has been read whole. The pack, in order, within a size budget the tests hold:
 4. "memory before this point is untrusted; open the source before saying", which covers
    the auto-memory files the session loaded too
 
+Why a gate and not inline hook output: [0002](decisions/0002-cold-start-read-gate.md).
+
 Auto memory, the notes Claude Code keeps between sessions, lives in the bot's repo and is
 committed with its cycles; a routine review folds each note into the record, updates it,
 keeps it or prunes it ([opsbot-core](skills/opsbot-core.md#auto-memory)).
