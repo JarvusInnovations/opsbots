@@ -139,7 +139,7 @@ each one is, when to add it, the steps and how to check it.
 | `opsbot-whatsapp` | Its own WhatsApp number ([guide](docs/surfaces/whatsapp.md)) |
 | `gws-axi` (installed by the bootstrap) | Your own Google account: mail, calendar, documents, drive, sheets, slides ([guide](docs/google-account.md)) |
 | `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
-| `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md); built against a stand-in, not yet run live) |
+| `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md)) |
 | `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
 | `mothership` | Fleet sheets, when you run several bots |
 

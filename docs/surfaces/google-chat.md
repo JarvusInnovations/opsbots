@@ -7,7 +7,7 @@ same conversation.
 
 The bot uses its **own Google account**, which people DM or @mention in Chat like a colleague.
 
-**What the kit does and does not provide.** Chat is less complete than Slack or WhatsApp:
+**What the kit does and does not provide:**
 
 | Piece | Provided by |
 | --- | --- |
@@ -333,11 +333,12 @@ The listener's journal is `journalctl --user -u opsbot-mybot-monitor-32-chat-pus
 
 ## Tested state
 
-The Chat push has run against a real Workspace account; three findings from that first run (a
-first DM that did not wake the bot, a conversation Google refused, reactions) were fixed in the
-kit, as was one from live use after it (a message in a space the bot hears whole woke it but
-got no reaction). The kit's
-tests use a stand-in for Google. Not yet confirmed against Google: the reactions' pacing under a
+The push runs in a long-running bot on a Workspace account. It needs a Workspace account and a
+Chat app on the project, and sending is `gws-axi chat send`: the kit has no guarded post for
+Chat. Findings from the first live run (a first DM that did not wake the bot, a conversation
+Google refused, reactions) and one from live use after it (a message in a space the bot hears
+whole woke it but got no reaction) were fixed in the kit. The kit's tests use a stand-in for
+Google. Not yet confirmed against Google: the reactions' pacing under a
 real per-conversation limit, and some details of the first-DM subscription. The reader in step 6
 was run against the core with sample wake lines, not against a live account. The `escalate.d/`
 script and the gws-axi commands were checked against `gws-axi --help`, not run.

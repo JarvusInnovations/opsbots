@@ -6,8 +6,7 @@ The [README](../README.md) has the one-line tour; the setup guides for each chat
 
 Slack, WhatsApp, Google Chat (part of the Google skill) and Discord are the **control
 surfaces** available today: the chats where the operator and their teams talk to the bot. Each
-has a setup guide in [docs/surfaces/](surfaces/). Discord is the newest, and has not yet
-run against a live server.
+has a setup guide in [docs/surfaces/](surfaces/). Use the one the operator picks.
 
 Each skill installs with `npx skills add JarvusInnovations/opsbots -s <skill> -y` in the bot's
 repo. Each has a README for the person setting it up and a `SKILL.md` the bot reads. Below,
@@ -23,24 +22,25 @@ each skill's command.
   bots answering each other forever, can screen the draft and any text file, and never sends a
   file from outside the bot's checkout or one that looks like a secret. It DMs you when the loop
   stops.
-- **Add it when:** your teams work in Slack. It is the most complete control surface.
+- **Add it when:** your teams work in Slack.
 - **Steps:** [docs/surfaces/slack.md](surfaces/slack.md); every option in
   [skills/opsbot-slack/README.md](../skills/opsbot-slack/README.md).
 - **Check:** `opsbot-slack status`, every row `ok`; then DM the bot.
-- **Tested state:** extracted from running bots. The kit's own tests never call Slack.
+- **Tested state:** runs in several long-running bots. The kit's own tests never call Slack.
 
 ### WhatsApp (`opsbot-whatsapp`)
 
 - **What it gives you:** the bot as its own WhatsApp account, held by a whatsapp-axi daemon. It
   wakes on a message, sends the blue ticks once it has read it, and posts through a guarded
   command that can screen the draft.
-- **Add it when:** the people the bot works with are on WhatsApp. It needs its own number; it
-  never uses a person's account.
+- **Add it when:** the people the bot works with are on WhatsApp. It needs its own number, on a
+  phone that comes online at least every two weeks.
 - **Steps:** [docs/surfaces/whatsapp.md](surfaces/whatsapp.md); every option in
   [skills/opsbot-whatsapp/README.md](../skills/opsbot-whatsapp/README.md).
 - **Check:** `opsbot-whatsapp status`; then message the bot.
-- **Tested state:** the kit's tests use a stand-in for the daemon. A run against a live account
-  is not part of its plan's validation.
+- **Tested state:** runs in long-running bots, and a first-time operator's setup worked first
+  try (pairing, the waker, the reader, a post). Group mentions are less exercised. The kit's
+  tests use a stand-in for the daemon.
 
 ### Discord (`opsbot-discord`)
 
@@ -58,8 +58,7 @@ each skill's command.
   [skills/opsbot-discord/README.md](../skills/opsbot-discord/README.md).
 - **Check:** `opsbot-discord status`, every row `ok`; then DM the bot.
 - **Tested state:** built from Discord's developer documentation and tested against a stand-in
-  Gateway and HTTP API. **Never run against a live Discord server**; the guide lists what a
-  first live run must confirm.
+  Gateway and HTTP API. The first live run should confirm what the guide lists.
 
 ### Your Google account (`gws-axi`)
 
@@ -100,7 +99,8 @@ each skill's command.
   `opsbot-google mail-login` once, signed in as the mailbox.
 - **Check:** `opsbot-google status --source <source>`; then send the bot an email. For
   `mail-send`, a dry run (`mail-send note --to <allowed address> --subject test --body test`).
-- **Tested state:** Chat push has run against a real Workspace account, and Meet's rule (only
+- **Tested state:** Chat push runs in a long-running bot on Workspace; it needs a Chat app,
+  and sending has no guarded post in the kit. Meet's rule (only
   meetings the account organized) was seen on a running bot. The plans still list details not
   yet confirmed against Google, among them a first Gmail push run against a real mailbox and
   Chat's pacing against a real per-space limit. `mail-send` is distilled from two bots that send

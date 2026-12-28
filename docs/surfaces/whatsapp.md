@@ -180,7 +180,7 @@ post attempt is on the log branch: `$core log read posts/whatsapp`.
 
 ## Tested state
 
-The kit's tests use a stand-in for the whatsapp-axi daemon. A run against a live account was
-not part of the skill's validation: a mention in a `tagged` group waking the session, the blue
-ticks after the check, a post to the operator's chat, and `status` against a real daemon are
-still to be confirmed on a bot linked to its own number.
+Runs in long-running bots, and a first-time operator's setup worked first try: pairing, the
+waker, the reader and a post. It needs its own number, on a phone that comes online at least
+every two weeks. Mentions in groups are less exercised than direct chats. The kit's own tests
+use a stand-in for the whatsapp-axi daemon.

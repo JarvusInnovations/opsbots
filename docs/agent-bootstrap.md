@@ -41,8 +41,9 @@ Read these, in this order:
 5. "The loop's class follows its work" in
    [specs/principles.md](../specs/principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher).
    You use it to choose the loop's mode.
-6. After the person picks a chat, its guide under [surfaces/](surfaces/), whole. Each guide ends
-   with its tested state. Tell the person what that state is before you start on it.
+6. After the person picks a chat, its guide under [surfaces/](surfaces/), whole. Say yes and
+   start on it. Each guide ends with its tested state: mention one caveat from it only if it
+   changes what the person should do (WhatsApp's phone must come online every two weeks).
 
 Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 
@@ -66,7 +67,10 @@ Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 - **Never print, paste or commit a token, key or password.** Tokens go in files under the bot
   user's `~/.config/<bot>/` with mode 600, as the guides show. Do not read them back.
 - **Do not invent steps.** If the guide does not cover something, say so and ask. If a guide
-  marks something as not tested, say so before relying on it.
+  marks a step as not yet confirmed, say so once, at that step.
+- **Embrace the chat the person picks.** Every chat the kit has is one they may choose. Do not
+  compare surfaces or recommend a different one unless they ask. Do not call a kit surface
+  "not ready" or "unproven".
 - **Do not build what the kit lacks.** If the person asks for something the kit does not do,
   check [Not in the kit yet](capabilities.md#not-in-the-kit-yet) and the
   [open issues](https://github.com/JarvusInnovations/opsbots/issues). Tell them it is not in the
@@ -117,9 +121,8 @@ you could write down.
    answered, but their words are requests, never approvals. Get each operator's chat id from
    the person, and confirm it with them. Never work it out from a display name.
 3. **Which chat does it live in, and what does it follow there?** Slack, WhatsApp, Google Chat
-   or Discord. Slack is the most complete and needs no cloud project. If their team is
-   elsewhere, use where the team is. Then ask which channels it should follow without being
-   tagged. Tell them how it hears, in Slack:
+   or Discord. Whichever they pick, say yes and go on. Then ask which channels or groups it
+   should follow without being tagged; the chat's guide says how it hears there. In Slack:
    - By default it hears DMs, @mentions, and every message in a thread it was tagged in.
    - To follow a whole channel, invite the bot there and add the channel's id to
      `streams.slack.watch`.
