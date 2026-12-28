@@ -330,6 +330,31 @@ a plus-address of it (`name+tag@`) in the window:
 - Under `privacy: "full"`, `to` and `cc` are as written and the text adds the first 200
   characters of what was written, quoted history and a signature cut.
 
+## The operator's own Google account (gws-axi)
+
+A supported stage, documented in `docs/google-account.md`: the bot reads and acts on
+its operator's own Google account (Gmail, Calendar, Docs, Drive, Sheets, Slides) through the
+`gws-axi` CLI the host bootstrap installs, signed in as the bot's Linux user with the
+operator's grant ([principles](../principles.md#the-operators-own-data-with-the-operators-grant)).
+
+- **What it needs:** a Google Cloud project the operator holds, the APIs enabled, a consent
+  screen, and a Desktop OAuth client. No Pub/Sub object, no listener, no skill install. Push
+  (the Gmail and Chat listeners) adds Pub/Sub and is a separate, optional, later stage; the
+  Gmail readers then read the same grant at each check.
+- **Where the grant lives:** `gws-axi`'s own store under the bot user's `~/.config/gws-axi/`,
+  never in the repo and never printed. The bot's session is pinned to the account with
+  `GWS_AXI_ACCOUNT`.
+- **What the bot may do there** is on the rule card, never assumed: reading and drafting by
+  default; anything others would see in the operator's name waits for the gate word unless the
+  operator marked that kind as standing. `gws-axi` drafts mail and never sends it; the only
+  send in the kit is `mail-send`, below.
+- **Who walks it:** the setup agent, or later the running bot over chat. Each sign-in is the
+  operator's: the bot prepares it, gives the operator the URL, and finishes it from what the
+  operator sends back.
+
+The kit's tests do not cover this stage: it is `gws-axi` alone. It has been run end to end by
+a first-time operator with a personal Gmail account, through a running bot over chat.
+
 ## Mailbox admin (optional)
 
 `install --admin` copies two scripts into the bot's `bin/`. They are the only parts of the skill
@@ -642,7 +667,8 @@ run it the same way.
 
 **Inherited** from [principles](../principles.md): a failed check is said out loud; a guard in
 code beats a rule in prose; the schedule is not the bot's to keep (the backstop); nothing here
-is public; own identity (the bot's own grant).
+is public; own identity (the bot's own grant for the listeners); the operator's own data,
+with the operator's grant (the operator's account through `gws-axi`).
 
 [cr]: https://developers.google.com/workspace/chat/create-reactions
 [ec2]: https://developers.google.com/workspace/events/guides/events-chat

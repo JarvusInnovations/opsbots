@@ -6,11 +6,11 @@ type the steps yourself. For what each step prints and why, see the full walk-th
 [getting-started.md](getting-started.md).
 
 This takes you from nothing to a bot that runs cycles and answers you in **Slack**. Slack is the
-worked example, and the first control surface to add if your teams use it, because it is the
-kit's most complete one and needs no cloud project: an app made from a manifest, and two
-tokens. It brings a listener that reacts as soon as you write, a reader, a guarded post
-command, and a DM to you when the loop stops. GitHub is a
-lighter first input (one `gh` sign-in), but it has no way to tell you when the loop stops.
+worked example; with another chat, follow its guide at step 7 and the rest is the same. In
+Slack it is an app made from a manifest, and two tokens. It brings a listener that reacts as
+soon as you write, a reader, a guarded post command, and a DM to you when the loop stops.
+GitHub is a lighter first input (one `gh` sign-in), but it has no way to tell you when the loop
+stops.
 
 The full walk-through, with what each step prints, is
 [docs/getting-started.md](getting-started.md). The short form:
@@ -117,8 +117,8 @@ files by hand instead, see [getting started](getting-started.md#by-hand).
 **7. Add a control surface**: the chat where you and your teams talk to the bot. Slack,
 WhatsApp, Google Chat and Discord are available, each with its own setup guide:
 [Slack](surfaces/slack.md), [WhatsApp](surfaces/whatsapp.md),
-[Google Chat](surfaces/google-chat.md), [Discord](surfaces/discord.md) (built and
-tested against a stand-in, not yet run against a live server). With Slack, create the
+[Google Chat](surfaces/google-chat.md), [Discord](surfaces/discord.md). Use the one you
+picked. With Slack, create the
 app from the kit's manifest, store its two tokens, and install the scripts.
 [The Slack guide](surfaces/slack.md) has every click; the commands are:
 
@@ -146,8 +146,8 @@ nothing needs fixing.
 logged for 60 minutes, or at its first run, within 10 minutes, when no cycle has ever run.
 Start the session (step 8) soon after, or expect that one DM. The first cycle closes it.
 
-**8. Start the session in herdr.** herdr needs a real terminal, so a person does this, not an
-agent. From your own terminal on the host:
+**8. Start the session in herdr.** From your own terminal on the host (a setup agent can
+instead start it in a headless herdr server: [agent-bootstrap.md](agent-bootstrap.md#starting-the-session-in-herdr)):
 
 ```bash
 sudo -u mybot -i herdr

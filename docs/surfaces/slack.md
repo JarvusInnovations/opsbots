@@ -203,6 +203,6 @@ More are in [troubleshooting](../troubleshooting.md#slack).
 
 ## Tested state
 
-Extracted from running bots, where the listener, the reader and the DM sink had run for days
-before the skill was made. The kit's own tests use a stand-in for slack-axi and never call
+Runs in several long-running bots; the listener, the reader and the DM sink ran for days in
+them before the skill was made. The kit's own tests use a stand-in for slack-axi and never call
 Slack.

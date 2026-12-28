@@ -20,8 +20,8 @@ kept true as each skill was built: every spec below is implemented, except a par
 | `skills/opsbot-core.md` | The loop: cycle, check, cold start, liveness, the `opsbot.d/` contracts, routines, memory, records, worktrees | built |
 | `skills/opsbot-host.md` | The Linux user under a bot: bootstrap, status, desktop, browser, worktree pool | built |
 | `skills/opsbot-slack.md` | Slack: the app manifest, listener, event reader, escalation DM, guarded post, screening, install and status | built |
-| `skills/opsbot-whatsapp.md` | WhatsApp: the bot's own account through whatsapp-axi; waker, reader, escalation, guarded post, install and status | built; tested against a stand-in daemon |
-| `skills/opsbot-google.md` | Google push: Gmail, Meet transcripts and Chat; the Gmail readers; the cloud objects | built; some details not yet confirmed against Google (its plans list them) |
+| `skills/opsbot-whatsapp.md` | WhatsApp: the bot's own account through whatsapp-axi; waker, reader, escalation, guarded post, install and status | built; runs in long-running bots; the kit's tests use a stand-in daemon |
+| `skills/opsbot-google.md` | Google push: Gmail, Meet transcripts and Chat; the Gmail readers; the cloud objects; the operator's own account through gws-axi | built; some details not yet confirmed against Google (its plans list them) |
 | `skills/opsbot-discord.md` | Discord: the bot user, the Gateway listener, the reader, the escalation DM, the guarded post command, install and status | built; tested against a stand-in Discord API |
 | `skills/opsbot-github.md` | GitHub: the activity input, the ETag watcher, failed runs, notifications, the start-pack section, the guarded merge command (`opsbot-github merge`) | built |
 

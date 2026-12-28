@@ -59,7 +59,9 @@ name is drafted by the bot and sent by a person.
 
 One narrow exception, in code: `opsbot-google`'s `mail-send` sends three kinds of mail from a
 mailbox to recipients a person listed in a setting only a person can merge, and marks the bot's
-own words in them as AI. Any other mail is still a draft a person sends.
+own words in them as AI. Any other mail is still a draft a person sends. In the operator's
+own accounts, the rest of what others see in the operator's name follows
+[the operator's grant](#the-operators-own-data-with-the-operators-grant).
 
 ## Nothing here is public
 
@@ -103,10 +105,26 @@ time.
 ## Own identity, or configuration that makes it one setting
 
 A bot has its own number, accounts and host user, or, where it starts on someone else's,
-the account it speaks from is one configuration value so the switch is a flip.
+the account it speaks from is one configuration value so the switch is a flip. Its identity
+is where it speaks and signs in as itself: its chat account or app, its GitHub account, its
+Claude Code sign-in. It never posts or chats as a person.
 
 > Why: moving a bot off its operator's accounts after three weeks took a day and broke
 > six things.
+
+## The operator's own data, with the operator's grant
+
+The bot may read and act on its operator's own accounts (mail, calendar, documents) when the
+operator signs it in to them, with a grant from a cloud project the operator holds. That is
+not the bot's identity: it works on the operator's data, it does not chat as the operator.
+What it may do there unasked, and what waits for the gate word, is written on the rule card.
+Anything others would see in the operator's name (an invitation answered, a file shared or
+created, a document edited that others read) waits for the gate word, unless the operator
+marked that kind as standing. Mail from the operator's account stays a draft the operator
+sends ([the bot speaks for itself](#the-bot-speaks-for-itself)).
+
+Not "the bot never touches a person's account", because that refused the help operators set
+bots up for: an assistant that cannot read its operator's calendar cannot help with it.
 
 ## Start slim, leave room
 

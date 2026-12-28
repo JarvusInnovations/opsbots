@@ -4,6 +4,13 @@ For Meet, Google sends the event only for meetings the account organized. A meet
 account was only invited to produces no event, so the bot never hears of its transcript. Make the
 bot's account the organizer of the meetings it should hear about.
 
+**To read and act on a Google account, you need none of this.** The bot reads Gmail, Calendar,
+Docs, Drive, Sheets and Slides through `gws-axi`, which the host bootstrap installs, signed in
+with a Google Cloud project and a Desktop OAuth client: no Pub/Sub, no listener, no install.
+For the operator's own account, follow [docs/google-account.md](../../docs/google-account.md).
+This skill adds what that leaves out: hearing within seconds (push, which needs Pub/Sub), the
+Gmail readers that turn mail into items at every check, and one guarded mail send.
+
 This skill makes an ops bot hear, within seconds, that mail reached its Gmail inbox, that
 Google Meet wrote a transcript for one of its meetings, or that someone sent its Google account a
 direct message or mentioned it in a Google Chat space. Without it, the bot sees these only at its
@@ -19,11 +26,11 @@ Meet listener writes the transcript's resource name and nothing else, and the sk
 looks up only when and where the meeting was and where the transcript document is. It never
 reads the transcript itself; the bot's own tools, with their own credential, do that.
 
-You need: the bot's repo with `opsbot-core` installed; a shell as the bot's Linux user; Node 22;
-and a Google Cloud project you can create Pub/Sub objects and an OAuth client in. For Gmail, the
-`gws-axi` CLI signed in as the bot's user to each mailbox (`gws-axi auth`), for the skill's
-readers, or an inbox reader of the bot's own (a `heartbeat.d/` script that turns mail into
-items). For Meet, a
+You need: the bot's repo with `opsbot-core` installed; a shell as the bot's Linux user; Node 22.
+For the Gmail readers alone: the `gws-axi` CLI signed in as the bot's user to each mailbox
+(`gws-axi auth`), nothing more. For a push, also a Google Cloud project you can create Pub/Sub
+objects and an OAuth client in, and for Gmail push the skill's readers or an inbox reader of the
+bot's own (a `heartbeat.d/` script that turns mail into items). For Meet, a
 Google Workspace account (the Meet API's events need one) and its directory id (step 4). For
 Chat, a chat reader of the bot's own (a `heartbeat.d/` script) and the account's Chat user id
 (step 4).
