@@ -209,8 +209,11 @@ A clone you keep for reading (a person's checkout of the bot's repo) should say 
       screen's API key, the VNC password.
 - [ ] Nothing secret is in the repo, `opsbot.json`, `.claude/settings.json`, a chat, an issue or
       a commit message.
-- [ ] The bot has its own Slack bot user, Google account, GitHub account and phone number.
+- [ ] The bot has its own chat account or app (Slack bot user, WhatsApp number, Google Chat
+      account or Discord application), GitHub account and Claude Code sign-in.
       `opsbot-slack status` shows `identity` as `ok`.
+- [ ] Any of the operator's own accounts the bot is signed in to (`gws-axi auth accounts`) is
+      one the operator chose, and the rule card says what the bot may do there.
 - [ ] The screen, if used, has an API key of the bot's own, never a person's Claude Code login.
 - [ ] `.claude/settings.json` allow rules each name one script or command. A person reviews
       every change to it and to `bin/`.

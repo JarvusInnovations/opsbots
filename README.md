@@ -1,7 +1,7 @@
 # opsbots: a kit for running an ops bot
 
 An **ops bot** works for one person, its **operator**. It has its own identity in each chat it
-joins (its own Slack app, WhatsApp number or Google account), which anyone there can DM or
+joins (its own Slack app, WhatsApp number or Google Chat account), which anyone there can DM or
 @mention. Through it, the bot handles its operator's dealings with one or more teams. Teammates
 talk to it directly, but it acts on its operator's authority.
 
@@ -21,7 +21,8 @@ This kit gives that bot:
 
 It is a set of [agent skills](https://skills.sh/) you install into the bot's own git repo. It is
 not a hosted service, a chatbot framework, or a way to run a bot on a person's chat accounts.
-You run the bot on your own Linux host, as its own Linux user, with its own accounts.
+You run the bot on your own Linux host, as its own Linux user, with its own accounts. It can
+also work on your own mail, calendar and documents once you sign it in to them.
 
 ## Quick start for humans
 
@@ -148,6 +149,9 @@ are sent, with the bot's own API key.
 - **A rule card**: one page the bot rereads at every start, resume and compaction.
 - **Guards in code, with no override:** it posts only as itself, never to nobody, never in a
   loop with another bot, and nothing at all when the screen blocks.
+- **Its identity and your data are two things.** It chats and signs in as itself, never as a
+  person. In your own accounts, signed in with your grant, it does what the rule card allows,
+  and what others would see in your name waits for the gate word.
 - **A gate word** you choose approves one named action: sending in your organization's name,
   spending, deleting, changing access, deploying.
 - **It evolves its own repo** when you ask: routines, rule card, protocols, skills, settings.

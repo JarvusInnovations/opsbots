@@ -249,8 +249,9 @@ forward's note) are capped, followed by a line saying an AI wrote them, and scre
 set a screen. Threads with a label you name (`keep_labels`) are never forwarded or copied in.
 Each run is recorded in a ledger with ids, addresses, sizes and hashes, never the text.
 
-**Whose mailbox.** The kit's rule is that a bot never runs on a person's account. A shared
-organization mailbox (an ops@ or a hello@) is not a person's account, but mail from it goes out
+**Whose mailbox.** The bot never chats as a person. In its operator's own account it works
+with the operator's grant ([the Google account stage](google-account.md)), and mail it writes
+there stays a draft the operator sends. A shared organization mailbox (an ops@ or a hello@) is not a person's account, but mail from it goes out
 in the organization's name, to people who read it as the organization speaking. So you decide:
 the bot signs in to the shared mailbox itself, or it gets its own account with delegated access
 to it. Either way, `account` below is the address the mail comes from, and the kinds you mark

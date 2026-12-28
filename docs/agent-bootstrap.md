@@ -48,10 +48,16 @@ Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 
 ## Rules for you
 
-- **The bot never runs on a person's accounts.** It gets its own Slack app, WhatsApp number,
-  Google account or Discord application, its own GitHub account, and its own Claude Code
-  sign-in. If the person asks to use their own, say why not: other people could not tell who
-  is speaking, and on some services it breaks the terms.
+- **The bot's own identity is its own.** It speaks and signs in as itself: its own chat
+  account or app (a Slack app, a WhatsApp number, a Google Chat account, a Discord
+  application), its own GitHub account, its own Claude Code sign-in. It never posts or chats as
+  a person. If the person asks to have it chat as them, say why not: other people could not
+  tell who is speaking, and on some services it breaks the terms.
+- **The operator's own data, with the operator's grant, is supported.** The bot may read and
+  act on the operator's own accounts (mail, calendar, documents) once the operator signs it in
+  to them. For a Google account that is the
+  [Google account stage](surfaces/google-account.md). What it may do there unasked, and what
+  waits for the gate word, goes on the rule card. Do not refuse this or put it off as risky.
 - **Stop for the person** at every step that needs root, a sign-in, an account or app made in
   their name, a payment, or a message sent to anyone. Say what the step is and what it changes,
   then wait.
@@ -225,8 +231,10 @@ Tell the person plainly, before any command:
 **Only you can do these:**
 
 - make the bot's Linux user (one root command) and turn on lingering for it;
-- create the bot's chat identity (the Slack app, the WhatsApp number, the Google account or the
-  Discord application) and hand over its tokens by pasting them into a file, never into chat;
+- create the bot's chat identity (the Slack app, the WhatsApp number, the Google Chat account
+  or the Discord application) and hand over its tokens by pasting them into a file, never into
+  chat;
+- sign the bot in to your own accounts, if it is to work on your mail, calendar or documents;
 - create the bot's GitHub account and its empty private repo, and give the account push access;
 - sign Claude Code in as the bot's user, and sign `gh` in as the bot's GitHub account;
 - read and approve the rule card;
