@@ -61,9 +61,26 @@ each skill's command.
   Gateway and HTTP API. **Never run against a live Discord server**; the guide lists what a
   first live run must confirm.
 
+### Your Google account (`gws-axi`)
+
+- **What it gives you:** the bot reads and acts on the operator's own Google account: Gmail
+  search, read and drafts, Calendar, Docs, Drive, Sheets and Slides, as the operator, through
+  `gws-axi`. The grant comes from a Google Cloud project the operator owns, so no third party
+  holds it. Mail stays a draft the operator sends; the rule card says what else waits for the
+  gate word.
+- **Add it when:** the operator wants help with their own mail, calendar or documents. It needs
+  no skill install and no Pub/Sub: a project, the APIs, a consent screen and a Desktop OAuth
+  client.
+- **Steps:** [docs/google-account.md](google-account.md). The setup agent or the running bot
+  walks the operator through it, over chat if need be.
+- **Check:** `gws-axi auth accounts` lists the account; `gws-axi calendar events --today`.
+- **Tested state:** a first-time operator with a personal Gmail account did every step through
+  a running bot, over chat. The kit's tests do not cover it: it is `gws-axi` alone.
+
 ### Google (`opsbot-google`)
 
-- **What it gives you:** push from Google. The bot hears within seconds that mail reached its
+- **What it gives you:** reading the operator's account needs none of this skill (above). This
+  skill adds push from Google. The bot hears within seconds that mail reached its
   inbox, that Meet wrote a transcript for a meeting its account organized, or that someone sent
   its Google Chat account a direct message or a mention. Chat can react on receipt and on read,
   as Slack does. Two Gmail readers turn the inbox and sent mail into items. No listener or reader
@@ -73,7 +90,9 @@ each skill's command.
   marked unasked wait for your gate word. OpenTofu modules for the cloud objects are included. For Chat the kit
   only wakes the bot and reacts: it reads and answers through gws-axi and a reader you add, with
   no guarded post command.
-- **Add it when:** the bot has its own Google account and should hear its mail, meetings or chat.
+- **Add it when:** the bot should hear mail, meetings or chat within seconds, or read new mail
+  into its check. The push needs Pub/Sub objects in the project; the Gmail readers alone
+  (`install --source gmail-read`) need only the `gws-axi` sign-in.
 - **Steps:** for Chat as a control surface, [docs/surfaces/google-chat.md](surfaces/google-chat.md);
   for mail and Meet, [skills/opsbot-google/README.md](../skills/opsbot-google/README.md): the cloud
   objects, an OAuth client, `install --source …`, `login`, `ensure`, then `opsbot-core infra install`.

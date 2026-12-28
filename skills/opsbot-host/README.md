@@ -49,9 +49,12 @@ The script lists the sign-ins it leaves to you. Do the ones you need:
 ```bash
 claude              # sign in once, then /exit
 gh auth login
-gws-axi auth setup  # only if you will read Google Workspace
+gws-axi auth setup  # only if the bot will read a Google account
 slack-axi auth      # only if you will read or post to Slack
 ```
+
+For the operator's own Google account (mail, calendar, documents), `gws-axi auth setup` is
+the start of [docs/google-account.md](../../docs/google-account.md), which has every step.
 
 ## Options
 

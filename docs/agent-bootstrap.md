@@ -56,7 +56,7 @@ Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 - **The operator's own data, with the operator's grant, is supported.** The bot may read and
   act on the operator's own accounts (mail, calendar, documents) once the operator signs it in
   to them. For a Google account that is the
-  [Google account stage](surfaces/google-account.md). What it may do there unasked, and what
+  [Google account stage](google-account.md). What it may do there unasked, and what
   waits for the gate word, goes on the rule card. Do not refuse this or put it off as risky.
 - **Stop for the person** at every step that needs root, a sign-in, an account or app made in
   their name, a payment, or a message sent to anyone. Say what the step is and what it changes,
@@ -130,13 +130,23 @@ you could write down.
      back from the channel's history (`slack-axi read <channel>`).
 4. **What else must it read or write?** Mail, calendar, documents, accounting, code. Write the
    answer as a list of later stages, each one marked:
-   - in the kit: mail in, a guarded mail send, and Meet transcripts (`opsbot-google`); issues
-     and pull requests (`opsbot-github`); a website it signs in to (the browser in
-     `opsbot-host`); WhatsApp (`opsbot-whatsapp`);
-   - not in the kit: calendar, documents, accounting, anything else. Mark it "ask the
-     maintainers before building", as the rules above say.
+   - in the kit: **the operator's own Google account** (Gmail, Calendar, Docs, Drive, Sheets,
+     Slides through `gws-axi`, with the operator's grant:
+     [google-account.md](google-account.md)); mail push, a guarded mail send, and Meet
+     transcripts (`opsbot-google`); issues and pull requests (`opsbot-github`); a website it
+     signs in to (the browser in `opsbot-host`); WhatsApp (`opsbot-whatsapp`);
+   - through the installed tools: anything else a tool the bootstrap installs can do
+     ([capabilities](capabilities.md#through-the-installed-tools)). Check `<tool> --help`
+     before you answer;
+   - not in the kit: accounting, anything else. Mark it "ask the maintainers before building",
+     as the rules above say.
 
-   The first setup is the chat alone. Later stages come after the bot answers in its chat.
+   For the Google account, ask which kinds of action may be **standing**, done without the gate
+   word each time: answering invitations, creating or editing documents others can see, sharing
+   files. The rest wait for the gate word. Mail stays a draft the operator sends.
+
+   The first setup is the chat alone. Later stages come after the bot answers in its chat, and
+   the running bot can walk the operator through them over chat.
 5. **Where will its repo live?** Which GitHub organization or account holds the bot's private
    repo? Which other repos will it work in, and does it write there or only read?
 6. **Who makes its own accounts?** The bot needs its own GitHub account and its own Claude Code
@@ -320,6 +330,9 @@ one page, numbered rules, plain sentences. From the interview, write:
 - where it answers (in the thread a message came from);
 - how it sends in the organization's name: one rule, never two (below);
 - what waits for the gate word, in the person's own terms;
+- if the bot works in the operator's own accounts, what it may do there unasked and what waits
+  for the gate word ([google-account.md](google-account.md#6-what-the-bot-may-do-there) has a
+  line to start from);
 - what its records may hold, and that secrets never go in the repo;
 - what it never posts (private details the person named);
 - what it does when a check is degraded (says what it could not read once the check marks it `tell: yes`).

@@ -118,7 +118,8 @@ lives in git, a restart or a context compaction loses nothing.
 | Channel | You need | What it is for |
 | --- | --- | --- |
 | Slack | A workspace where you may create and install an app | The bot's own bot user: it reads DMs and mentions and posts as itself |
-| Google | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
+| Your Google account | A Google Cloud project of yours with a Desktop OAuth client. No Pub/Sub | The bot reads and acts on your Gmail, Calendar, Docs, Drive, Sheets and Slides through `gws-axi`, with your grant ([guide](docs/google-account.md)) |
+| Google push and Chat | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
 | GitHub | A GitHub account for the bot, and `jq` (a root install; the bootstrap prints the command) | Reads issue and pull request activity; merges the bot's own pull requests |
 | WhatsApp | A phone number and a phone for the bot, and [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) | The bot's own WhatsApp account |
 
@@ -130,12 +131,13 @@ browser over VNC; Google Chrome, for a signed-in browser; Docker.
 Each is a skill you add when you need it. [docs/capabilities.md](docs/capabilities.md) has what
 each one is, when to add it, the steps and how to check it.
 
-| Skill | Gives the bot |
+| Skill or tool | Gives the bot |
 | --- | --- |
 | `opsbot-core` | The loop, the log, routines, memory and records, the cold-start pack, the worktree pool |
 | `opsbot-host` | Its Linux user set up: tools, a desktop and a signed-in browser, status checks |
 | `opsbot-slack` | Slack as itself: a listener, a reader, a guarded post command, a DM when the loop stops ([guide](docs/surfaces/slack.md)) |
 | `opsbot-whatsapp` | Its own WhatsApp number ([guide](docs/surfaces/whatsapp.md)) |
+| `gws-axi` (installed by the bootstrap) | Your own Google account: mail, calendar, documents, drive, sheets, slides ([guide](docs/google-account.md)) |
 | `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
 | `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md); built against a stand-in, not yet run live) |
 | `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
@@ -169,6 +171,7 @@ are sent, with the bot's own API key.
 | Setting up with an agent | [docs/agent-bootstrap.md](docs/agent-bootstrap.md) |
 | Setting up by hand | [docs/manual-setup.md](docs/manual-setup.md), then [docs/getting-started.md](docs/getting-started.md) for every step in full |
 | Each chat | [Slack](docs/surfaces/slack.md) · [WhatsApp](docs/surfaces/whatsapp.md) · [Google Chat](docs/surfaces/google-chat.md) · [Discord](docs/surfaces/discord.md) |
+| Your mail, calendar and documents | [docs/google-account.md](docs/google-account.md) |
 | What each skill does | [docs/capabilities.md](docs/capabilities.md), and each skill's own README under [skills/](skills/) |
 | Running it day to day | [docs/operations.md](docs/operations.md): updating the kit, reading the log, a stopped loop, a stuck lock, moving hosts |
 | When something fails | [docs/troubleshooting.md](docs/troubleshooting.md) |

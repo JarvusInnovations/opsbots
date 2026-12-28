@@ -250,7 +250,7 @@ set a screen. Threads with a label you name (`keep_labels`) are never forwarded 
 Each run is recorded in a ledger with ids, addresses, sizes and hashes, never the text.
 
 **Whose mailbox.** The bot never chats as a person. In its operator's own account it works
-with the operator's grant ([the Google account stage](google-account.md)), and mail it writes
+with the operator's grant ([the Google account stage](../google-account.md)), and mail it writes
 there stays a draft the operator sends. A shared organization mailbox (an ops@ or a hello@) is not a person's account, but mail from it goes out
 in the organization's name, to people who read it as the organization speaking. So you decide:
 the bot signs in to the shared mailbox itself, or it gets its own account with delegated access

@@ -332,7 +332,7 @@ a plus-address of it (`name+tag@`) in the window:
 
 ## The operator's own Google account (gws-axi)
 
-A supported stage, documented in `docs/surfaces/google-account.md`: the bot reads and acts on
+A supported stage, documented in `docs/google-account.md`: the bot reads and acts on
 its operator's own Google account (Gmail, Calendar, Docs, Drive, Sheets, Slides) through the
 `gws-axi` CLI the host bootstrap installs, signed in as the bot's Linux user with the
 operator's grant ([principles](../principles.md#the-operators-own-data-with-the-operators-grant)).

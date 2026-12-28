@@ -13,7 +13,7 @@
   `streams.slack.config_dir` to the bot's own slack-axi store.
 - **The operator's own accounts, with the operator's grant.** The bot may read and act on the
   operator's mail, calendar and documents once the operator signs it in, from the operator's
-  own Google Cloud project ([guide](surfaces/google-account.md)). The grant sits in the bot
+  own Google Cloud project ([guide](google-account.md)). The grant sits in the bot
   user's `~/.config/gws-axi/`, mode 600, and is never printed. The rule card says what the bot
   may do there unasked; what others would see in the operator's name waits for the gate word.
 - **The permissions file.** `.claude/settings.json` in the bot's repo holds its allow rules. Keep
