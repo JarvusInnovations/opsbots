@@ -1,15 +1,15 @@
 # Wake an ops bot when mail arrives, a meeting transcript is written, or someone messages it in Google Chat
 
+For Meet, Google sends the event only for meetings the account organized. A meeting the bot's
+account was only invited to produces no event, so the bot never hears of its transcript. Make the
+bot's account the organizer of the meetings it should hear about.
+
 **To read and act on a Google account, you need none of this.** The bot reads Gmail, Calendar,
 Docs, Drive, Sheets and Slides through `gws-axi`, which the host bootstrap installs, signed in
 with a Google Cloud project and a Desktop OAuth client: no Pub/Sub, no listener, no install.
 For the operator's own account, follow [docs/google-account.md](../../docs/google-account.md).
 This skill adds what that leaves out: hearing within seconds (push, which needs Pub/Sub), the
 Gmail readers that turn mail into items at every check, and one guarded mail send.
-
-For Meet, Google sends the event only for meetings the account organized. A meeting the bot's
-account was only invited to produces no event, so the bot never hears of its transcript. Make the
-bot's account the organizer of the meetings it should hear about.
 
 This skill makes an ops bot hear, within seconds, that mail reached its Gmail inbox, that
 Google Meet wrote a transcript for one of its meetings, or that someone sent its Google account a
