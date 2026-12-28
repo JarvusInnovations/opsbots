@@ -247,6 +247,22 @@ purpose.
   commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
   The mechanic that examines bots from outside is not built yet.
 
+## Through the installed tools
+
+The host bootstrap installs these for the bot's user. What they can do, the bot can do once the
+tool is signed in, with no skill of the kit's. Before you answer "can it do X", run
+`<tool> --help`: each lists its commands, and which are not built yet.
+
+| Tool | What it gives the bot |
+| --- | --- |
+| `gws-axi` | A Google account: Gmail (search, read, drafts, labels; it never sends), Calendar (events, free/busy, create, answer), Docs, Drive, Sheets, Slides, Chat and Meet transcripts. For the operator's own account, [google-account.md](google-account.md) |
+| `gh` and `gh-axi` | GitHub: issues, pull requests, runs, releases, repos, search |
+| `slack-axi` | Slack as the bot: channels, DMs, threads, search, files, reactions |
+| `gitsheets-axi` | Structured records in the bot's repo: query, upsert, check |
+| `chrome-devtools-axi` | A browser the bot drives: open, click, fill, read, screenshot. It needs a Chrome on the host ([the host](#the-host-opsbot-host)) |
+| `agent-recall-axi` | The bot's own past sessions: search and read them back |
+| Claude Code and herdr | The session itself, and the terminal it runs in |
+
 ## Not in the kit yet
 
 Things operators have asked for that the kit does not do today. Check this list and the
@@ -258,6 +274,9 @@ conflicts at the next update.
   workspace.
 - **Attaching a file in Google Chat.** The kit has no guarded post for Google Chat, so a bot
   there says it cannot attach and asks where to deliver the file.
+- **Phone health data** (steps, sleep, heart rate). The phone platforms have no server-side
+  API for it; it needs an export the person sets up on the phone first, to somewhere the bot
+  can read.
 - **Being told when the bot is added to a Slack channel.** The listener gets no event for it.
   To follow a channel, a person adds its id to `streams.slack.watch`, or @mentions the bot there
   so it hears the request; a routine can also list the bot's channels with `slack-axi channels`

@@ -71,11 +71,18 @@ Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 - **Embrace the chat the person picks.** Every chat the kit has is one they may choose. Do not
   compare surfaces or recommend a different one unless they ask. Do not call a kit surface
   "not ready" or "unproven".
-- **Do not build what the kit lacks.** If the person asks for something the kit does not do,
-  check [Not in the kit yet](capabilities.md#not-in-the-kit-yet) and the
+- **Check the installed tools before you say no.** The bootstrap installs AXI tools that do a
+  lot on their own: `gws-axi` covers mail, calendar, documents, drive, sheets and slides. Before
+  you answer "can it do X", run `<tool> --help` and read
+  [Through the installed tools](capabilities.md#through-the-installed-tools). Using a tool the
+  bootstrap installed is not building anything.
+- **Do not build what the kit lacks.** If the person asks for something neither the kit nor an
+  installed tool does, check [Not in the kit yet](capabilities.md#not-in-the-kit-yet) and the
   [open issues](https://github.com/JarvusInnovations/opsbots/issues). Tell them it is not in the
   kit, and that the maintainers should be asked before anyone builds it. Do not build it during
   setup. Put it on the list of later stages.
+- **Do not comment on the person's Claude plan,** usage tier, pricing or licensing. If a usage
+  limit stops a step, say what stopped, and go on when it clears.
 - **Do not start the bot's loop for real** until the person has read the rule card and said to.
 
 ### Acting as the bot
