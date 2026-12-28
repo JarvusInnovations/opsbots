@@ -1,5 +1,6 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-28
 depends: [first-run-findings]
 specs:
   - specs/principles.md
@@ -49,8 +50,13 @@ In:
   `docs/operations.md`.
 - G. Phone health data under "Not in the kit yet"; an optional later stage for private access
   to the host and a static web root, offered only if asked.
+- I. The interview opens with the broad strokes and one character brainstorm (name, persona,
+  gate word, emoji), written to the bot's `specs/persona.md`; the detail questions follow, the
+  name and gate-word questions merged into the brainstorm. README "Have ready" follows.
+- J. For a person with no team chat, the chat question suggests WhatsApp once; the WhatsApp
+  guide says a second number is enough (a Google Voice number, a spare SIM or an eSIM).
 
-Out: any code. H's two gaps are follow-ups.
+Out: any code. H's two gaps are follow-ups. `bootstrap.sh`'s closing hint line is unchanged.
 
 ## Approach
 
@@ -61,16 +67,18 @@ the tool's own `--help` first; nothing is signed in or created.
 
 ## Validation
 
-- [ ] Every `gws-axi` command in the new guide checked against `gws-axi --help` and the
+- [x] Every `gws-axi` command in the new guide checked against `gws-axi --help` and the
       `auth`, `gmail`, `calendar`, `docs`, `drive`, `sheets` and `slides` helps (version named
       in the PR).
-- [ ] Every `herdr` command written checked against `herdr --help` and its subcommand helps.
-- [ ] No page says the bot may not use the operator's own Google account; the GitHub and
+- [x] Every `herdr` command written checked against `herdr --help` and its subcommand helps.
+- [x] No page says the bot may not use the operator's own Google account; the GitHub and
       Claude Code borrowing guidance is unchanged.
-- [ ] No surface guide says "has not been run live" for WhatsApp; no page tells the agent to
+- [x] No surface guide says "has not been run live" for WhatsApp; no page tells the agent to
       compare surfaces or call one "not ready".
-- [ ] `bun run check` and `bun run type-check` pass; the test suite passes.
-- [ ] No person, bot, organization, host or channel names or ids, and no real addresses, in the
+- [x] `bun run check` and `bun run type-check` pass. `bun test --timeout 30000`: 1249 pass,
+      2 skip, 1 fail (a `30-gmail-push` timing case in `tests/google.test.ts`, the known load
+      flake of issue 229); that file rerun alone passes, 22 of 22.
+- [x] No person, bot, organization, host or channel names or ids, and no real addresses, in the
       diff.
 
 ## Risks / unknowns
@@ -79,4 +87,19 @@ the tool's own `--help` first; nothing is signed in or created.
 
 ## Notes
 
+- The guide lives at `docs/google-account.md`, not under `surfaces/`: it is not a control
+  surface.
+- The persona from the character brainstorm goes in the bot repo's `specs/persona.md`, the
+  home the kit already names; no new template.
+- `gws-axi gmail send` is not supported by the tool ("drafts mail for human review but never
+  sends"), so the docs say mail from the operator's account stays a draft the operator sends.
+- `tests/google-meet.test.ts` holds the `opsbot-google` README's first paragraph to the Meet
+  organizer note; the new paragraph comes second.
+- Not run here: the headless herdr start (from `herdr` 0.9.1's help and a first-run report).
+
 ## Follow-ups
+
+- Issue: the first loop prompt is sometimes not submitted on `start` (seen on a first run);
+  the docs tell the agent to check and resend with `nudge --now`.
+- Issue: the WhatsApp daemon stays "reconnecting" right after pairing until restarted.
+- Issue: a boot-time unit for herdr's server (listed under Not in the kit yet).
