@@ -4,8 +4,8 @@
 #   opsbot-slack install [--dry-run] [--force]   copy the templates into opsbot.d/; print the
 #                                                opsbot.json blocks to merge (never writes it)
 #   opsbot-slack status                          one row per piece: ok, missing or differs
-#   opsbot-slack post <conv> [--reply <ts>] [--dry-run] [<markdown> | -]
-#                                                the only way the bot posts: classify the
+#   opsbot-slack post <conv> [--reply <ts>] [--file <path>]... [--snippet <path>]... [--dry-run] [<markdown> | -]
+#                                                the only way the bot posts, a file included: classify the
 #                                                destination, screen the draft when configured,
 #                                                post in bot mode, log the decision
 #   opsbot-slack classify <conv>                 the destination's class alone
@@ -41,10 +41,11 @@ commands:
                                  print the opsbot.json blocks to merge and the manifest path
   status                         check the token file, slack-axi, the scripts, opsbot.json
                                  and the listener's unit; exit 0 all ok, 1 something to fix
-  post <conv> [--reply <ts>] [--dry-run] [<markdown> | -]
-                                 the only way the bot posts. The first arguments are an
-                                 item's reply column, whole; the text is the last argument,
-                                 or stdin. Classifies the destination, screens the draft when
+  post <conv> [--reply <ts>] [--file <path>]... [--snippet <path>]... [--dry-run] [<markdown> | -]
+                                 the only way the bot posts, a file included. The first
+                                 arguments are an item's reply column, whole; the text is the
+                                 last argument, or stdin (with files, the message that says
+                                 what they are; at most 10 files, inside the checkout). Classifies the destination, screens the draft when
                                  streams.slack.screen names a policy for its class, posts in
                                  bot mode, logs the decision. Exit 0 posted, 1 Slack refused,
                                  2 bad usage or setting, 3 blocked, 4 the screen failed,
@@ -297,6 +298,16 @@ cmd_status() {
       "differs "*) row differs identity "${id#differs }" "$id_fix   (the bot's own token)$id_more" ;;
       "missing "*) row missing identity "${id#missing }" "$id_fix   (the Bot User OAuth Token)" ;;
       *) row missing identity "could not check: $(printf '%s\n' "$id" | head -1)" ;;
+    esac
+    # files:write, read from auth.test's granted scopes (nothing is posted): post --file needs it.
+    # Only for the bot's own token: another token's scopes say nothing about the bot's.
+    case "$id" in "ok "*)
+      local scr; scr=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$SKILL/scripts/slack-post.mjs" scopes-check 2>&1)
+      case "$scr" in
+        "ok "*) row ok files-write "${scr#ok }" ;;
+        "missing "*) row missing files-write "${scr#missing }" "add files:write under Bot Token Scopes (or update the app from the manifest), reinstall the app, and log slack-axi in again if Slack gives a new bot token (docs/troubleshooting.md, Slack)" ;;
+        *) row missing files-write "could not check: $(printf '%s\n' "$scr" | head -1)" ;;
+      esac ;;
     esac
   fi
 

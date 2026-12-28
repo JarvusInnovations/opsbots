@@ -125,6 +125,28 @@ describe("the pack sections", () => {
     }
   });
 
+  test("11-deliver-files.md carries the spec's text verbatim, sorts between the writing and console sections, and rides every pack", () => {
+    const text = readFileSync(join(PACK, "11-deliver-files.md"), "utf8");
+    const [header, ...rest] = text.split("\n");
+    expect(header).toMatch(/^<!-- .* -->$/);
+    expect(rest.join("\n")).toBe(fromSpec("11-deliver-files.md"));
+    const files = readdirSync(PACK).filter((f) => f.endsWith(".md")).sort();
+    expect(files.indexOf("11-deliver-files.md")).toBe(files.indexOf("10-writing.md") + 1);
+    expect(files.indexOf("12-console.md")).toBe(files.indexOf("11-deliver-files.md") + 1);
+    for (const settings of [{ loop: { prompt: "p", mode: "dispatcher" } }, { loop: { prompt: "p", mode: "strategist" } }, { memory: false }]) {
+      bot = makeBot();
+      setSettings(bot, settings);
+      const out = cli(bot, ["cold-start"], { now: T0 }).out;
+      const w = out.indexOf("Writing (the kit's");
+      const f = out.indexOf("Deliver a file where it was asked for (the kit's");
+      const c = out.indexOf("Your terminal is a log, not a channel (the kit's");
+      expect(f).toBeGreaterThan(w);
+      expect(c).toBeGreaterThan(f);
+      expect(out).toContain("When attaching fails, say so and ask.");
+      bot.cleanup();
+    }
+  });
+
   test("16-references.md carries the spec's text verbatim under a one-line comment header", () => {
     const text = readFileSync(join(PACK, "16-references.md"), "utf8");
     const [header, ...rest] = text.split("\n");

@@ -30,7 +30,8 @@ npx skills add JarvusInnovations/opsbots -s opsbot-slack -y
 1. Copy `.agents/skills/opsbot-slack/templates/manifest.yaml` to `slack/manifest.yaml`. Replace
    the placeholders in angle brackets: the bot's name, one line on what it does, and who is
    responsible for it. Commit it. The manifest asks for the scopes and events the listener
-   needs, including `files:write` so the bot can attach a file to a post, and leaves
+   needs, including `files:write` so the bot can attach a file to a post
+   (`opsbot-slack post --file`), and leaves
    `users:read.email` out on purpose.
 2. Open <https://api.slack.com/apps?new_app=1>, choose **From a manifest**, pick the
    workspace, paste the file, and create the app.
@@ -157,9 +158,14 @@ follow, @mention it there and ask, or add the channel's id to `watch` yourself. 
 before the channel is on the list are not recorded; the bot can read them back with
 `slack-axi read <channel>`.
 
-The bot posts through one command, `opsbot-slack post`. It refuses to post as anyone but the
-bot, refuses a mention that would notify nobody, and stops two bots answering each other
-forever. Allow it in `.claude/settings.json` by its path:
+The bot posts through one command, `opsbot-slack post`, a file included. It refuses to post as
+anyone but the bot, refuses a mention that would notify nobody, and stops two bots answering each
+other forever. Ask it for a report, a mock or a chart and it attaches the file in your thread
+(`post --file`); it sends only files inside its own checkout, never one that looks like a key or
+a token, and a file the screen cannot read (a PDF, an image) goes to a channel outside your team
+only when you allow it with `"screen": {"files_external": true}`. `status` has a `files-write`
+row: an app made before the manifest asked for `files:write` needs the scope added and the app
+reinstalled. Allow it in `.claude/settings.json` by its path:
 `Bash(.agents/skills/opsbot-slack/scripts/opsbot-slack post:*)`.
 
 ## Options
@@ -176,6 +182,8 @@ Each is a key under `streams.slack`, described in the skill's
 - **Screening** each draft against a written policy before it goes to an internal or external
   channel: `screen`, with an Anthropic API key of the bot's own.
 - **Files** you send it, saved where it can open them: `files`.
+- **Files it sends**: `attach` (`max_bytes`, 25 MiB per post; `screen_max_bytes`, the largest
+  text file the screen reads), and `screen.files_external`.
 
 ## When it does not work
 
@@ -187,6 +195,7 @@ Each is a key under `streams.slack`, described in the skill's
 | The listener will not start | The token file is readable by others | `chmod 600 ~/.config/mybot/slack-app-token` |
 | `slack-axi: signed in, but not in bot mode` | slack-axi holds a user token | `slack-axi auth login --token xoxb-...` with the Bot User OAuth Token |
 | `identity differs` | slack-axi on this Linux user holds a person's login | Sign the bot's token in, or set `streams.slack.config_dir` to a store of the bot's own |
+| `post --file` exits 1 with `SCOPE_MISSING`, or `status` says `files-write missing` | The app was created before the manifest asked for `files:write` | Add `files:write` under the app's bot token scopes, reinstall the app, and log slack-axi in again if Slack gives a new bot token |
 | No 👀 on an @mention | The `app_mentions:read` scope or the `app_mention` event is missing, or the bot is not in the channel | Look for `app_mention` lines in the listener's journal; fix the manifest and reinstall the app; `/invite @<bot>` |
 | The listener's journal says `nudged after <n>s` for most messages | The session is not arming its own watch | Restart the session with `$core start --continue` |
 

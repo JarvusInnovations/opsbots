@@ -38,7 +38,9 @@ way (`.agents/skills/opsbot-core/scripts/opsbot-core`, which the core's rule
 step the command prints; a `~/…` or absolute path misses the rule and stops on a permission
 prompt, or goes to the classifier, for the one command the rule was written for. Such a command
 always knows the root, because its own check resolved it, so the relative form is always right
-where it runs. Every other command keeps the real path.
+where it runs. Every other command keeps the real path. Not every command
+that has an allow rule, because the core also runs outside bot checkouts (on the host, from a
+mothership, by a person), where a repo-relative path is wrong.
 
 A mothership is a repo with the `mothership` skill: the fleet sheets and, later, the
 mechanic. Many motherships; each tracks its own fleet.
@@ -205,6 +207,8 @@ has been read whole. The pack, in order, within a size budget the tests hold:
 4. "memory before this point is untrusted; open the source before saying", which covers
    the auto-memory files the session loaded too
 
+Not inline hook output alone, because truncated hook output went unread.
+
 Auto memory, the notes Claude Code keeps between sessions, lives in the bot's repo and is
 committed with its cycles; a routine review folds each note into the record, updates it,
 keeps it or prunes it ([opsbot-core](skills/opsbot-core.md#auto-memory)).
@@ -313,7 +317,8 @@ accounts, clips, tasks) are its own.
   find ([The units' PATH](skills/opsbot-core.md#the-units-path)).
 - **Watchdog** (system timer, every 10 minutes): if no cycle has logged within the limit,
   escalates once per outage with what it can see (rebase, lock held, agent missing),
-  records the outage, and records its end when cycles resume.
+  records the outage, and records its end when cycles resume. Not an in-session cron or
+  monitor, because about 100 hours were lost to loops that re-armed themselves.
 - **Nudge** (system timer, offset from the watchdog): if the loop is quiet past the
   threshold, no lock is held, it has not nudged recently, and the runtime reports the
   agent idle, it re-issues the loop prompt. The nudge is the only thing that restarts the

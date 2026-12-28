@@ -31,7 +31,9 @@ skills/opsbot-discord/
 `opsbot-discord install` copies the three templates into the bot's `opsbot.d/`; the core runs
 them by its directory contract ([opsbot-core](opsbot-core.md#lifecycle-directories-opsbotd)).
 Each template runs `.agents/skills/opsbot-discord/scripts/opsbot-discord.mjs` (or
-`OPSBOT_DISCORD` when set), so a kit update changes what runs without a reinstall.
+`OPSBOT_DISCORD` when set), so a kit update changes what runs without a reinstall. Not
+self-contained `.mjs` templates like Slack's, because the settings validator could not then be
+shared with `settings validate` without a second copy.
 
 Outside the repo, on the bot's user:
 
@@ -376,7 +378,8 @@ output says which ids went out) · 2 bad usage, a bad setting, or a channel outs
 - No SDK: the gateway and the REST calls are written against Discord's documentation, Node 22's
   `fetch` and `WebSocket`, bundled. Why: the kit's other channel scripts carry no runtime
   dependencies, a bundle must run under plain `node`, and the part of Discord a bot uses is
-  small.
+  small. Not discord.js, because it is a large dependency
+  tree to bundle and track for the small part of Discord a bot uses.
 - The reader computes `reply`; a top-level mention is answered in a thread started from it.
   Why: the thread is what keeps the conversation heard (the tagged-thread rule), and the loop
   never picks a destination.

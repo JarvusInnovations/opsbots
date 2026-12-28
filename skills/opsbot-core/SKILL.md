@@ -365,7 +365,10 @@ is lost, the fix it names is the shims directory
 
 `references/pack/*.md` ship with this skill and are read into the reground pack right
 after the rule card, whole, at every start, resume, clear and compaction: the house
-writing style (`10-writing.md`: tone, shape, Slack mrkdwn, email, records, logs), that the
+writing style (`10-writing.md`: tone, shape, Slack mrkdwn, email, records, logs), that a file
+someone asks for is attached in their thread through the chat skill's post command unless they
+asked for another place, and that a failed attachment is said and asked about
+(`11-deliver-files.md`), that the
 terminal is a log and not a channel (`12-console.md`), that what must outlive a compaction
 goes in a sheet with a recall (`14-record.md`), that every issue and pull request a person reads
 about is a link in the form `TAG#123` or `TAG PR#123` (`16-references.md`, followed by the bot's

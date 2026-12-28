@@ -56,7 +56,7 @@ oauth_config:
       - reactions:write      # the receipt and read reactions the listener adds
       - users:read           # names for the people it reads; no email addresses
       - files:read           # attachments in the conversations it reads; streams.slack.files saves them
-      - files:write          # attach a file or a snippet to what it posts (slack-axi draft --file / --snippet)
+      - files:write          # attach a file or a snippet to what it posts (opsbot-slack post --file / --snippet)
 settings:
   event_subscriptions:
     bot_events:

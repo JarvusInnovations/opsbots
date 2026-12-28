@@ -123,6 +123,9 @@ Answer an item at its `reply`, whole:
   usage, a bad setting, or a channel outside `guild_ids` · 3 the screen blocked it · 4 the
   screen failed (the operator is told once) · 5 the token is not the bot's · 6 the loop guard ·
   7 a mention. No flag overrides a refusal.
+- **A file someone asked for** goes with `--file <path>` (repeatable, at most 10, 25 MiB
+  together), in the thread where they asked (the core pack's *Deliver a file where it was asked
+  for*); never through the API directly.
 - `--dry-run` says what would happen and posts nothing. `opsbot-discord classify <channel>`
   prints the destination class: `operator-dm`, `internal` (listed in `internal_channels`, or a
   thread under one), `external` (everything else, a DM with anyone but an operator included),

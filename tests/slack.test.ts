@@ -679,7 +679,8 @@ function fakeIdentity(home: string, env: Record<string, string>, user: string) {
   const preload = join(home, "fake-auth.mjs");
   writeFileSync(preload, `globalThis.fetch = async (url) => {
     if (!String(url).endsWith("/auth.test")) throw new Error("the stub only answers auth.test");
-    return { status: 200, json: async () => ({ ok: true, team_id: "T0EXAMPLE1", user_id: ${JSON.stringify(user)}, user: "examplebot" }) };
+    const headers = { get: (k) => (k.toLowerCase() === "x-oauth-scopes" ? "chat:write,files:write" : null) };
+    return { status: 200, headers, json: async () => ({ ok: true, team_id: "T0EXAMPLE1", user_id: ${JSON.stringify(user)}, user: "examplebot" }) };
   };\n`);
   env.NODE_OPTIONS = `--import ${preload}`;
   // The store under this HOME and nothing else: a runner's own XDG_CONFIG_HOME or slack-axi
@@ -771,7 +772,8 @@ describe("scripts/opsbot-slack", () => {
     fakeIdentity(b.home, b.env, BOT);
     const all = b.cli("status");
     expect(all.out).toMatch(/^ok\s+app-token\s+~\/\.config\/examplebot\/slack-app-token \(600, xapp-\)/m);
-    expect(all.out).toContain("status: all 10 ok");
+    expect(all.out).toContain("status: all 11 ok");
+    expect(all.out).toMatch(/^ok\s+files-write\s+the bot token has files:write/m);
     expect(all.out).toMatch(/^ok\s+wake.files\s+names ~\/\.cache\/examplebot\/slack-events\.jsonl \(no inputs named/m);
     expect(all.code).toBe(0);
     // the object form, as install prints it, is read the same way, and says the wake is fast
@@ -782,7 +784,7 @@ describe("scripts/opsbot-slack", () => {
     }));
     const obj = b.cli("status");
     expect(obj.out).toMatch(/^ok\s+wake.files\s+names ~\/\.cache\/examplebot\/slack-events\.jsonl, read by 20-slack-events/m);
-    expect(obj.out).toContain("status: all 10 ok");
+    expect(obj.out).toContain("status: all 11 ok");
     expect(all.out + all.err).not.toContain("FAKE");
     expect(readFileSync(join(b.home, "systemctl.log"), "utf8")).toContain("--user is-active opsbot-examplebot-monitor-10-slack-listener.service");
   });

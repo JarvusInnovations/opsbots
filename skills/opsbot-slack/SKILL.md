@@ -5,8 +5,8 @@ description: >-
   thread reply or a reaction arrives and wakes the loop; a heartbeat reader that turns those
   events into check items with the exact reply address and thread context; an escalation sink
   that DMs the operator in the bot's own name; an app manifest; an install and status command;
-  and `opsbot-slack post`, the only way the bot posts, which classifies who reads the
-  destination and can screen the draft first. Use when giving a bot a Slack presence, creating
+  and `opsbot-slack post`, the only way the bot posts (a file included, with `--file`), which
+  classifies who reads the destination and can screen the draft first. Use when giving a bot a Slack presence, creating
   its Slack app, installing or checking its listener, posting a reply, setting up the reply
   screen, when a DM or @mention to the bot gets no reaction or no answer, when a reply lands in
   the wrong thread or was blocked, when the watchdog cannot escalate, or when a bot should hear
@@ -17,7 +17,7 @@ description: >-
   the bot", "Slack listener", "slack app manifest", "the bot did not react", "bot missed my
   DM", "app-level token", "xapp", "escalate to Slack", "screen replies", "post to Slack",
   "opsbot-slack", "listen_to", "listen_channels", "tagged thread", "intercept", "slack files", "peer bots", "bot to bot",
-  "watch a channel", "follow a channel".
+  "watch a channel", "follow a channel", "attach a file", "send the PDF", "post --file".
 ---
 
 # opsbot-slack: the bot in Slack
@@ -245,11 +245,13 @@ token. Read instead, as the bot, in channels it is in:
 
 ## Posting: `opsbot-slack post`
 
-The bot posts with this command and nothing else. Not `slack-axi draft`, not the API.
+The bot posts with this command and nothing else, a file included. Not `slack-axi draft`
+(with or without `--file`), not the API.
 
 ```sh
 .agents/skills/opsbot-slack/scripts/opsbot-slack post <reply> "<markdown>"
 .agents/skills/opsbot-slack/scripts/opsbot-slack post <conv> - < reply.md   # text on stdin
+.agents/skills/opsbot-slack/scripts/opsbot-slack post <reply> --file .scratch/report/report.pdf "The March report, as a PDF."
 ```
 
 It works out who reads the destination, screens the draft when the settings ask for it, posts
@@ -258,9 +260,9 @@ through slack-axi in bot mode, and logs the decision. It prints one JSON object.
 | Exit | Means | What to do |
 | --- | --- | --- |
 | 0 | posted: `{posted: true, conv, ts, class, screen}` | nothing |
-| 1 | Slack refused (not in bot mode, the draft or send failed) | fix slack-axi; say so |
-| 2 | bad usage, or a screen setting it cannot use | fix the call or `opsbot.json` |
-| 3 | blocked: `{screen: "block", passage, reason}` | rewrite without the passage, or ask the operator. Never post it another way |
+| 1 | Slack refused (not in bot mode, the draft or send failed); `code: "SCOPE_MISSING"`: the token lacks `files:write` | fix slack-axi; say so. For `SCOPE_MISSING`, tell the operator the `help` line and ask; never deliver the file another way on your own |
+| 2 | bad usage, a screen or `attach` setting it cannot use, or a file refused: `{files: [{name, problem}]}` | fix the call or `opsbot.json`; copy a file from outside the checkout into `.scratch/<work>/`. A file the deny list matched is never sent |
+| 3 | blocked: `{screen: "block", passage, reason, file?}`, or a file the screen cannot read bound outside the team (`files_external is not true`) | rewrite without the passage, or ask the operator. Never post it another way |
 | 4 | the screen failed; the operator was told once | wait for it, or ask the operator; nothing was posted |
 | 5 | the token slack-axi would post with is not `bot_user`'s (`auth.test`), or that could not be checked | fix the slack-axi login (`opsbot-slack status`); never post another way |
 | 6 | the loop guard: `{peer_guard: "turns" \| "hourly" \| "unreadable", error, next}` | stop answering the peer; do what `next` says. Never post another way |
@@ -275,6 +277,30 @@ call. Write a list of people as `• <@U…>: …` lines, or name them in a sent
 
 `--dry-run` classifies and screens and posts nothing. A mention problem is refused the same way. `opsbot-slack classify <conv>` prints the
 class alone.
+
+**Files.** `--file <path>` attaches a file and `--snippet <path>` a text file as a Slack snippet;
+both repeat, up to 10, all in the one message your text starts. The text is required: it says
+what the files are. The command, before any Slack call:
+
+- takes a file only from inside the bot's checkout (links followed, never under `.git/`). Write
+  what you make under `.scratch/<work>/`, or copy it there from a worktree;
+- refuses a directory, an empty file, files over `attach.max_bytes` together (25 MiB), and
+  anything on the deny list: a name like `.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`,
+  `*-token`, or a file under `.ssh/`, `.gnupg/` or `.aws/`; or contents that look like a private
+  key, a Slack, Anthropic, GitHub or AWS credential;
+- sends a private copy, so what was checked is what goes up.
+
+What the screen reads: with a policy for the class, the message, then each text file (`.md`,
+`.txt`, `.html`, `.csv`, `.json`, `.yaml`, `.xml`, `.svg`, `.log` and the like, UTF-8, at most
+`attach.screen_max_bytes`, 256 KiB) as its own draft; a block names the `file`. A PDF, an image,
+an archive or a longer text file is **not screened**, so it goes to an `external` or `unknown`
+conversation only when `screen.files_external` is `true` (exit 3 otherwise: ask the operator).
+`internal` takes it; the operator's DM is never screened. Every result lists `files: [{name,
+size, mime, kind, screen}]`; the post log keeps a hash of each name, its size and mime, never
+the name or contents. A token without `files:write` is caught from `auth.test`'s scopes before
+anything uploads (exit 1, `code: "SCOPE_MISSING"`, one `help` line); `status` shows it as
+`files-write missing`. There is no `--retry-id` on Slack: after an exit 1 from the send, read
+the thread before posting again.
 
 **The posting identity.** A bot that runs as a person's Unix user may share a slack-axi store
 with that person's own login, and `slack-axi auth mode bot` can be set over a person's token. So
@@ -503,7 +529,8 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | `team` | the workspace id, when slack-axi holds more than one | slack-axi's default |
 | `sender_lookup` | the hook above | unset |
 | `operators` | the operator's user ids; a DM with one is `operator-dm`, and an app's post as one is heard as theirs | none; `escalate_dm` still counts |
-| `screen` | the screen (Posting, above) | unset: nothing screened, the class still logged |
+| `screen` | the screen (Posting, above); `screen.files_external: true` lets a file the screen does not read go to an `external` or `unknown` conversation | unset: nothing screened, the class still logged; `files_external` false |
+| `attach` | `{max_bytes, screen_max_bytes}`: the most bytes of files in one post, and the largest text file the screen reads (Posting, *Files*) | `26214400`, `262144` |
 | `post_log` | read only by `opsbot-core log migrate`: the file the decision log was kept in before the log branch; the log is `posts/slack` on the log branch (`opsbot-core log read posts/slack`) | `logs/slack-posts.jsonl` |
 | `listen_to` | who may reach the bot in a **DM or group DM** (and whose reactions and joins are kept): `anyone`; `operators`: only operators, silently; or `trusted`: operators, plus people in `trusted` and people in an operator's or the bot's group DM thread or an operator's group DM, marked `from_trusted`. Never limits channels: a person who tags the bot there is heard, marked `from_operator: false` when `listen_to` would not hear them | `anyone` |
 | `trusted` | user ids (`U…`) heard in DMs and group DMs under `listen_to: "trusted"` (`status` says `differs` for a non-user id, a repeat, the bot, an operator or an empty list) | none |
@@ -528,8 +555,8 @@ which customer they belong to. That knowledge is the bot's own, so the reader ta
 | Command | Does | Exit |
 | --- | --- | --- |
 | `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, executable. A file that already matches is left; one that differs is left unless `--force`. Prints what it wrote and left, then the `streams.slack` block and `wake.files` entry (the object form, naming `heartbeat.d/20-slack-events` as its input) to merge (it never writes `opsbot.json`), and the manifest's path | 0 · 2 |
-| `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`); with `config_dir` set, that the store exists; with `screen` set, its command and policy files, and with `screen.key_file` its key file (outside the repo, mode 600, `sk-an`; never printed); with `listen_to`, `trusted`, `report_dropped`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` or `trusted` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok`, saying it is no longer needed and can be removed); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of; with `joined_threads` set, on or off (`differs` for anything but `true` or `false`) | 0 all ok · 1 something to fix · 2 |
-| `post <conv> [--reply <ts>] [--dry-run] [<markdown> \| -]` | classifies, runs the loop guard in a thread with a peer or another app, screens when configured, checks the posting identity, posts in bot mode, logs (Posting, above) | 0 · 1 · 2 · 3 blocked · 4 screen failed · 5 not the bot · 6 loop guard · 7 a mention that notifies nobody |
+| `status` | one row each, `ok`, `missing` or `differs`, with the fix: the app-level token file (present, mode 600, `xapp-`; never printed), slack-axi signed in in bot mode, slack-axi 1.6.0 or later (the `audience` command), each script present and matching its template, `bot_user` and `escalate_dm` in `streams.slack`, the events file in `wake.files` (a path or the `{file, inputs}` form; the row says whether a wake from it is fast), the listener's unit active; with `bot_user` set, the posting identity (`ok` only when `auth.test` names `bot_user`) and, when that is `ok`, `files-write` (the token's scopes from the same `auth.test` include `files:write`; nothing is posted); with `config_dir` set, that the store exists; with `screen` set, its command and policy files, and with `screen.key_file` its key file (outside the repo, mode 600, `sk-an`; never printed); with `listen_to`, `trusted`, `report_dropped`, `listen_channels`, `intercept` or `files` set, that setting (`listen_to: operators` or `trusted` with no `operators` and no `escalate_dm` is refused; `listen_channels` is `ok`, saying it is no longer needed and can be removed); with `peers` set, each peer and the bot's membership in each listed channel; with `watch` set, the list, and one row per watched channel the bot is not a member of; with `joined_threads` set, on or off (`differs` for anything but `true` or `false`) | 0 all ok · 1 something to fix · 2 |
+| `post <conv> [--reply <ts>] [--file <path>]… [--snippet <path>]… [--dry-run] [<markdown> \| -]` | checks the files, classifies, runs the loop guard in a thread with a peer or another app, screens when configured, checks the posting identity (and `files:write` for a post with files), posts in bot mode, logs (Posting, above) | 0 · 1 · 2 · 3 blocked · 4 screen failed · 5 not the bot · 6 loop guard · 7 a mention that notifies nobody |
 | `classify <conv>` | `{conv, class, why, cached}` | 0 · 2 |
 
 Exit 2 is bad usage (an unknown command or flag) or not a bot's repo (no `opsbot.json`).
@@ -542,8 +569,9 @@ Exit 2 is bad usage (an unknown command or flag) or not a bot's repo (no `opsbot
   post command refuses when the token is not `bot_user`'s.
 - Answer at `reply`, whole, through `opsbot-slack post`. The column is the address; a trimmed
   digest once put two answers in a third thread.
-- Post only through `opsbot-slack post`. A blocked draft is rewritten or taken to the operator,
-  never posted another way.
+- Post only through `opsbot-slack post`, a file included. A blocked draft or file is rewritten or
+  taken to the operator, never posted another way. When an attachment fails, say so and ask;
+  do not move the file to another place (a web page, a document link) on your own.
 - The listener only listens. It never answers; the cycle does.
 - Once a person tags the bot into a channel thread, it hears everything there, from anyone, in
   any channel. No setting in the repo filters that: people adding the bot to the channel and
