@@ -113,15 +113,36 @@ script with `bash -x`, and do not echo a variable that holds one.
 ## 1. Interview the person
 
 Ask one question at a time. Ask its follow-ups in turn. Do not move on until you have an answer
-you could write down.
+you could write down. The first two are quick and open; the detail comes after.
 
-1. **Who does the bot work for, and what should it handle?** One person is the operator. Ask
-   for the two or three kinds of work they most want off their plate. Then ask how they will
-   work with it. Will they talk with it all day, or mostly let it watch and hear from it when
-   something comes up? Does what arrives usually follow a known procedure, or does most of it
-   need a fresh decision? What does a wrong call cost? You choose the loop's mode from these
-   answers ([step 2](#2-choose-the-loops-mode)).
-2. **Who else will talk to it, and what may they do?** Ask in turn:
+1. **Broad strokes.** Ask: "In a sentence or two, what do you want your agent to help you with,
+   broadly? Paste in any brainstorming or documents you already have. Then we'll invent your
+   agent's character, and after that dig into how it will work for you." Read what they paste
+   and say back your understanding in two or three lines. Do not drill into details yet.
+2. **The character, as one brainstorm.** Ask who they picture their agent being, and whether any
+   fictional or historical figures inspire them, or are who they would want it to be like. From
+   the answer, offer a few options, each with all four together:
+   - a **name**. Its short form becomes the bot's Linux user, its units and its config folders:
+     lowercase letters, digits and dashes;
+   - a **persona**: a couple of lines of voice and manner, a character lightly worn
+     ([principles](../specs/principles.md#a-character-lightly-worn)). The bot always says it is
+     an AI;
+   - a **gate word**: one word in capital letters the operator types to approve one named
+     action. It must never come up in ordinary talk: steer off words the group will say in
+     passing;
+   - an **emoji** for its mark.
+
+   Keep it playful and quick, and change the options until they pick one. Inspiration is fine,
+   but never use a real living person's name or likeness as the bot's identity. You write the
+   persona into the bot repo's `specs/persona.md`, in the shape
+   [specs/persona.md](../specs/persona.md) gives (identity, backstory, models, how it talks).
+3. **The work, in detail.** Build on the broad strokes; do not ask them again. One person is the
+   operator. Ask for the two or three kinds of work they most want off their plate. Then ask how
+   they will work with it. Will they talk with it all day, or mostly let it watch and hear from
+   it when something comes up? Does what arrives usually follow a known procedure, or does most
+   of it need a fresh decision? What does a wrong call cost? You choose the loop's mode from
+   these answers ([step 2](#2-choose-the-loops-mode)).
+4. **Who else will talk to it, and what may they do?** Ask in turn:
    - May any of them direct its work? On what?
    - What stays the operator's alone?
    - May any of them approve the actions that wait for the gate word?
@@ -131,8 +152,13 @@ you could write down.
    card who may direct what, and that only they may give the gate word. Everyone else is
    answered, but their words are requests, never approvals. Get each operator's chat id from
    the person, and confirm it with them. Never work it out from a display name.
-3. **Which chat does it live in, and what does it follow there?** Slack, WhatsApp, Google Chat
-   or Discord. Whichever they pick, say yes and go on. Then ask which channels or groups it
+5. **Which chat does it live in, and what does it follow there?** Slack, WhatsApp, Google Chat
+   or Discord. Whichever they pick, say yes and go on. If they have not picked, or ask: where
+   they already have a team chat (a Slack workspace, a Discord server, Google Chat on
+   Workspace), use that. For a personal agent with no such space, suggest WhatsApp, once: it
+   lives on the phone they already use and needs no workspace or server. The bot needs a
+   WhatsApp account on a second number; a Google Voice number is one good way to get one
+   ([the guide](surfaces/whatsapp.md#what-you-need)). Then ask which channels or groups it
    should follow without being tagged; the chat's guide says how it hears there. In Slack:
    - By default it hears DMs, @mentions, and every message in a thread it was tagged in.
    - To follow a whole channel, invite the bot there and add the channel's id to
@@ -142,7 +168,7 @@ you could write down.
      routine that lists its channels (`slack-axi channels`) and adds the new ones.
    - Messages posted before a channel is on the list are not recorded. The bot can read them
      back from the channel's history (`slack-axi read <channel>`).
-4. **What else must it read or write?** Mail, calendar, documents, accounting, code. Write the
+6. **What else must it read or write?** Mail, calendar, documents, accounting, code. Write the
    answer as a list of later stages, each one marked:
    - in the kit: **the operator's own Google account** (Gmail, Calendar, Docs, Drive, Sheets,
      Slides through `gws-axi`, with the operator's grant:
@@ -161,9 +187,9 @@ you could write down.
 
    The first setup is the chat alone. Later stages come after the bot answers in its chat, and
    the running bot can walk the operator through them over chat.
-5. **Where will its repo live?** Which GitHub organization or account holds the bot's private
+7. **Where will its repo live?** Which GitHub organization or account holds the bot's private
    repo? Which other repos will it work in, and does it write there or only read?
-6. **Who makes its own accounts?** The bot needs its own GitHub account and its own Claude Code
+8. **Who makes its own accounts?** The bot needs its own GitHub account and its own Claude Code
    sign-in. Tell the person how to make a GitHub account for a bot (GitHub calls it a machine
    user):
    - give it its own email address, and sign up for a new GitHub account with it;
@@ -179,8 +205,8 @@ you could write down.
    - the two share one set of usage limits.
 
    If they still want it, put it on the list of things to undo.
-7. **Which host will it run on?** It needs a Linux host that stays on, with systemd, and the
-   person needs root there once, to make the bot's user. Ask in turn:
+9. **Which host will it run on?** It needs a Linux host that stays on, with systemd, and
+   root there once, to make the bot's user. Ask in turn:
    - How do you reach it? Are you already on it, or do you go by ssh? If they have no host,
      stop here and help them choose one. A small always-on Linux machine or VM is enough.
    - What else runs there that must not be touched: other bots, a database, containers? Then
@@ -191,17 +217,21 @@ you could write down.
    - Will the bot move to another host later? If yes, keep everything bot-specific under the
      bot user's home, put no absolute paths in the repo, and keep a short file in the repo that
      lists what lives outside it ([step 7](#7-finish)).
-8. **What must it never do without asking, and what word approves it?** Sending in the
+   - Is the host yours to administer, and does `sudo` need a password? If it is theirs and
+     needs none, you run the root steps on one yes ([the rules](#rules-for-you)).
+
+   Only if the person asks: private access to the host from their own devices (a mesh VPN) and
+   a static web root the bot can publish pages to are optional later stages. Do not offer them
+   unasked.
+10. **What must it never do without asking?** Sending in the
    organization's name, spending, deleting anything outside its own scratch space, changing
    who has access. For sending, ask whether it drafts and a person sends, or sends itself once
    the operator approves. These become rules on the rule card, and actions that wait for the
-   **gate word**: a word in capital letters the operator types to approve one named action.
-   Pick one that would never appear in ordinary talk.
-9. **What may its records hold?** Git keeps what is written forever, even after a file is
+   gate word chosen in question 2.
+11. **What may its records hold?** Git keeps what is written forever, even after a file is
    deleted. May the bot's repo hold sensitive data, such as people's contact details or money
    amounts? Or only point to where that data lives in the systems of record? The answer goes on
    the rule card. Secrets (passwords, tokens, keys) never go in the repo, whatever the answer.
-10. **What is it called?** A name and, if they like, an emoji. The bot says it is an AI.
 
 ## 2. Choose the loop's mode
 
@@ -238,13 +268,14 @@ first commit. To change the mode later, edit `loop.mode` in `opsbot.json`, commi
 
 Read your notes back in a few lines and get a yes before you go on. Include:
 
+- the character first: the name, the persona in a line, the emoji and the gate word;
 - the operator, the other people and what each may do, and the operator ids you confirmed;
 - the chat, and the channels it follows untagged;
 - the mode, and its model;
 - where the repo lives, the other repos, and who makes the bot's GitHub account and Claude
   Code sign-in;
 - the host, what else runs there, its free memory, and whether the bot will move;
-- what waits for the gate word, the gate word, and what the records may hold;
+- what waits for the gate word, and what the records may hold;
 - the later stages, each marked in the kit or not;
 - anything borrowed for now, to undo later.
 

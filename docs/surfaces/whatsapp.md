@@ -16,6 +16,12 @@ to the repo). `$core` stands for `.agents/skills/opsbot-core/scripts/opsbot-core
 - A phone number for the bot, and a phone to register WhatsApp on with that number. The phone
   must stay on and online now and then: WhatsApp logs out a linked device whose phone has been
   away for about two weeks.
+
+  A second number is enough. A Google Voice number is one good way to get one; a spare SIM or
+  an eSIM works too. A virtual number usually works; if WhatsApp's registration refuses it, use
+  a SIM. The bot's account can be a second account in the WhatsApp app on your own phone, which
+  comes online every day anyway. In order: get the number, register a WhatsApp account on it,
+  keep that phone coming online at least every two weeks, then link the bot (step 2).
 - The bot's repo with `opsbot-core` installed, and a first cycle run.
 - [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) for the bot's user. The
   host bootstrap does not install it:

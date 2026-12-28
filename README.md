@@ -44,18 +44,23 @@ folder. Step 1 needs root once, to make the bot's user.
 
 **Have ready** (the interview asks for each):
 
-- what the bot is for, and who may direct it ([interview](docs/agent-bootstrap.md#1-interview-the-person), questions 1 and 2);
-- which chat, and the rights to create an app there (question 3);
-- the host (question 7);
-- where its private repo will live (question 5);
-- an email address for the bot's own accounts: GitHub, and its Claude Code sign-in (question 6);
-- a gate word (question 8) and a name (question 10).
+- a sentence or two on what you want it to help with, and any notes or documents you have
+  ([interview](docs/agent-bootstrap.md#1-interview-the-person), question 1);
+- ideas for its character: who you picture it being, a name, an emoji, a gate word
+  (question 2);
+- who may direct it (question 4);
+- which chat, and the rights to create an app there; for a personal agent with no team chat,
+  WhatsApp and a second number (question 5);
+- where its private repo will live (question 7);
+- an email address for the bot's own accounts: GitHub, and its Claude Code sign-in (question 8);
+- the host (question 9).
 
 **What happens, in order:**
 
-1. The interview, one question at a time.
+1. The interview: what it is for, its character, then the detail, one question at a time.
 2. Your yes on its summary.
-3. The bot's Linux user (a root command: yours, or the agent's on a host you administer) and its tools.
+3. The bot's Linux user (one root command: yours, or the agent's on a host you administer)
+   and its tools.
 4. The bot's sign-ins to Claude Code and GitHub, which you do.
 5. The repo and the rule card, which you approve.
 6. The chat app, which you create, and its tokens.
