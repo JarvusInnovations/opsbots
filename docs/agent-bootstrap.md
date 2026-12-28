@@ -62,6 +62,10 @@ Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 - **Stop for the person** at every step that needs root, a sign-in, an account or app made in
   their name, a payment, or a message sent to anyone. Say what the step is and what it changes,
   then wait.
+- **Root, when the host is theirs.** If the person says the host is theirs to administer and
+  `sudo` needs no password for you (or you are root), show the root steps once, together, get
+  one yes, and run them yourself. Do not stop again at each one. The stops for sign-ins,
+  accounts made in their name, payments and first messages stay.
 - **Show each command before it runs**, and what you expect it to print. If it prints something
   else, stop and read, do not push on.
 - **Never print, paste or commit a token, key or password.** Tokens go in files under the bot
@@ -250,7 +254,8 @@ Tell the person plainly, before any command:
 
 **Only you can do these:**
 
-- make the bot's Linux user (one root command) and turn on lingering for it;
+- make the bot's Linux user (one root command) and turn on lingering for it, unless the host
+  is yours and you let me run the root steps;
 - create the bot's chat identity (the Slack app, the WhatsApp number, the Google Chat account
   or the Discord application) and hand over its tokens by pasting them into a file, never into
   chat;
@@ -258,11 +263,12 @@ Tell the person plainly, before any command:
 - create the bot's GitHub account and its empty private repo, and give the account push access;
 - sign Claude Code in as the bot's user, and sign `gh` in as the bot's GitHub account;
 - read and approve the rule card;
-- **start the session.** It must run inside herdr, the terminal the nudge types into, and herdr
-  needs a real terminal, which I do not have. From your own terminal on the host, run
-  `sudo -u mybot -i herdr`, then in the pane `cd ~/mybot && bin/start`. Claude Code opens with
-  the loop prompt as its first message, reads its cold-start pack, and runs `cycle begin`. Then
-  you can leave it running. I confirm from outside that the kit can reach it.
+- say when to **start the session.** It runs inside herdr, the terminal the nudge types into.
+  With your go-ahead I start it in a herdr server of the bot's own, with no terminal attached
+  ([below](#starting-the-session-in-herdr)); you can attach to look at it any time with
+  `sudo -u mybot -i herdr`. Or you start it yourself from your own terminal on the host:
+  `sudo -u mybot -i herdr`, then in the pane `cd ~/mybot && bin/start`. Either way, I confirm
+  from outside that the kit can reach it.
 
 **I can do these for you, showing each command first:**
 
@@ -279,14 +285,14 @@ Follow [manual-setup.md](manual-setup.md) step by step. The stops are:
 
 | Step | Stop? |
 | --- | --- |
-| 1. Make the bot's user | **Stop.** Root. Give the person the commands to run themselves |
+| 1. Make the bot's user | **Stop.** Root. Give the person the commands to run themselves, or, when the host is theirs to administer, show them once and run them on their yes |
 | 2. Install the tools | Offer a `--dry-run` of the bootstrap first. Then **stop** for the two sign-ins (`claude`, `gh auth login`): the person does them. Then check that `gh auth status` names the bot's account |
 | 3. Clone the repo, install the skills | **Stop** until the empty private repo exists and the bot's account can push. Install from the release tag you read |
 | 4. `opsbot-core init` | Run `--dry-run` first and show the plan. Set `loop.mode` from [step 2](#2-choose-the-loops-mode) |
 | 5. Rule card and `CLAUDE.md` | Draft from the interview. **Stop** and show the whole card. Change it until the person says yes |
 | 6. Commit, validate, dry-run start | `settings validate --head` must say valid. Show the `start --dry-run` line and its model |
 | 7. The control surface | **Stop** for each thing made in the person's name and for each token. Follow the surface guide's own order |
-| 8. Start the session in herdr | **Stop.** The person starts it from their own terminal ([step 4](#4-say-who-does-what)). Ask before the first real start |
+| 8. Start the session in herdr | **Stop.** Ask before the first real start. Then start it yourself in a headless herdr server ([below](#starting-the-session-in-herdr)), or the person starts it from their own terminal |
 | 9. Check it is alive | Have the person message the bot. Confirm the receipt, the read mark and the answer |
 
 After step 7, every row of the surface's `status` command and of
@@ -301,7 +307,29 @@ fix it. Tell the person which rows are off by choice.
 
 After step 8, confirm from outside, as the bot: `opsbot-core infra status` prints a `runtime`
 line, `herdr · session found (pane …): the nudge can reach it`. If it says it cannot find the
-session, the session is not in herdr, or not in the checkout. Ask the person to start it there.
+session, the session is not in herdr, or not in the checkout. Start it there.
+
+### Starting the session in herdr
+
+herdr runs as a headless server with no terminal attached, and its commands drive a pane in it.
+With the person's go-ahead, as the bot:
+
+```bash
+sudo -u mybot -i bash -c 'setsid -f herdr server >/dev/null 2>&1'      # the bot's own herdr server
+sudo -u mybot -i herdr workspace create --cwd /home/mybot/mybot --label mybot
+sudo -u mybot -i herdr pane list --workspace <the new workspace's id>
+sudo -u mybot -i herdr pane run <pane id> bin/start
+```
+
+Then check that the loop prompt was submitted. `herdr agent list` shows the session, and
+`herdr agent read <agent> --lines 40` should show a cycle running (`cycle begin`) within a
+minute or two. If the prompt sits typed but not sent, send it again: `$core nudge --now` types
+the loop prompt through herdr, or by hand, `herdr agent prompt <agent> "<the loop prompt>"`
+(the last item of `bin/start --dry-run`'s `argv`). Then rename the agent so the nudge finds it
+by name: `herdr agent rename <agent> mybot`.
+
+If any of this fails, fall back to the person starting it from their own terminal
+([step 4](#4-say-who-does-what)).
 
 ### What to tell the person to expect
 

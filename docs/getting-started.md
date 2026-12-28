@@ -451,8 +451,9 @@ DM. The first cycle closes the outage it recorded.
 
 ## 8. Start the session
 
-The session must run inside **herdr**, so the nudge can reach it. herdr needs a real
-terminal, so a person starts it, not an agent. From your own terminal on the host:
+The session must run inside **herdr**, so the nudge can reach it. From your own terminal on
+the host (a setup agent can instead start it in a headless herdr server, as
+[agent-bootstrap.md](agent-bootstrap.md#starting-the-session-in-herdr) shows):
 
 ```bash
 sudo -u mybot -i herdr

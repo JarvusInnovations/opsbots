@@ -28,14 +28,14 @@ also work on your own mail, calendar and documents once you sign it in to them.
 
 Two agents take part. You paste the prompt below into a **setup agent**: a coding agent that
 interviews you, walks the steps with you, and is done when the bot runs. The **bot** is a
-different, long-running Claude Code session under its own Linux user, which you start yourself
-near the end. What you tell the setup agent goes into the bot's rule card and settings.
+different, long-running Claude Code session under its own Linux user, started near the end
+on your go-ahead. What you tell the setup agent goes into the bot's rule card and settings.
 
 ```mermaid
 flowchart LR
   you["You"] -->|answers, sign-ins, yes| setup["Setup agent<br/>(this prompt)"]
   setup -->|user, repo, rule card, settings| bot["The bot's own session"]
-  you -->|start it in herdr| bot
+  you -->|go-ahead to start it| bot
 ```
 
 **Where to paste it:** a coding agent (Claude Code or similar) running on the host the bot will
@@ -55,11 +55,11 @@ folder. Step 1 needs root once, to make the bot's user.
 
 1. The interview, one question at a time.
 2. Your yes on its summary.
-3. The bot's Linux user (your root command) and its tools.
+3. The bot's Linux user (a root command: yours, or the agent's on a host you administer) and its tools.
 4. The bot's sign-ins to Claude Code and GitHub, which you do.
 5. The repo and the rule card, which you approve.
 6. The chat app, which you create, and its tokens.
-7. You start the bot's session.
+7. The bot's session starts in herdr: the agent starts it on your go-ahead, or you do.
 8. A test message to the bot.
 9. The setup agent hands over, with a list of open items.
 

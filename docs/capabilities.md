@@ -274,6 +274,10 @@ conflicts at the next update.
   workspace.
 - **Attaching a file in Google Chat.** The kit has no guarded post for Google Chat, so a bot
   there says it cannot attach and asks where to deliver the file.
+- **A boot-time unit for the multiplexer.** herdr's server does not come back after a reboot
+  unless something on the host starts it; until a person or the setup agent starts it and
+  resumes the session, the watchdog pages "stopped"
+  ([operations](operations.md#after-the-host-reboots)).
 - **Phone health data** (steps, sleep, heart rate). The phone platforms have no server-side
   API for it; it needs an export the person sets up on the phone first, to somewhere the bot
   can read.

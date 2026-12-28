@@ -146,8 +146,8 @@ nothing needs fixing.
 logged for 60 minutes, or at its first run, within 10 minutes, when no cycle has ever run.
 Start the session (step 8) soon after, or expect that one DM. The first cycle closes it.
 
-**8. Start the session in herdr.** herdr needs a real terminal, so a person does this, not an
-agent. From your own terminal on the host:
+**8. Start the session in herdr.** From your own terminal on the host (a setup agent can
+instead start it in a headless herdr server: [agent-bootstrap.md](agent-bootstrap.md#starting-the-session-in-herdr)):
 
 ```bash
 sudo -u mybot -i herdr
