@@ -56,7 +56,10 @@ sudo apt install -y /tmp/chrome.deb && rm /tmp/chrome.deb
 
 Logging the bot
 into its accounts (Claude, Google, Slack, GitHub) is the operator's, by hand: those are the
-bot's credentials, and no command here touches them.
+bot's credentials, and no command here touches them. So is signing it in to the operator's own
+Google account, with the operator's grant
+([docs/google-account.md](../../docs/google-account.md)); the bot can walk the operator through
+that over chat.
 
 ## A fresh user or VM: bootstrap
 

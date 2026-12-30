@@ -1,7 +1,7 @@
 # opsbots: a kit for running an ops bot
 
 An **ops bot** works for one person, its **operator**. It has its own identity in each chat it
-joins (its own Slack app, WhatsApp number or Google account), which anyone there can DM or
+joins (its own Slack app, WhatsApp number or Google Chat account), which anyone there can DM or
 @mention. Through it, the bot handles its operator's dealings with one or more teams. Teammates
 talk to it directly, but it acts on its operator's authority.
 
@@ -21,20 +21,21 @@ This kit gives that bot:
 
 It is a set of [agent skills](https://skills.sh/) you install into the bot's own git repo. It is
 not a hosted service, a chatbot framework, or a way to run a bot on a person's chat accounts.
-You run the bot on your own Linux host, as its own Linux user, with its own accounts.
+You run the bot on your own Linux host, as its own Linux user, with its own accounts. It can
+also work on your own mail, calendar and documents once you sign it in to them.
 
 ## Quick start for humans
 
 Two agents take part. You paste the prompt below into a **setup agent**: a coding agent that
 interviews you, walks the steps with you, and is done when the bot runs. The **bot** is a
-different, long-running Claude Code session under its own Linux user, which you start yourself
-near the end. What you tell the setup agent goes into the bot's rule card and settings.
+different, long-running Claude Code session under its own Linux user, started near the end
+on your go-ahead. What you tell the setup agent goes into the bot's rule card and settings.
 
 ```mermaid
 flowchart LR
   you["You"] -->|answers, sign-ins, yes| setup["Setup agent<br/>(this prompt)"]
   setup -->|user, repo, rule card, settings| bot["The bot's own session"]
-  you -->|start it in herdr| bot
+  you -->|go-ahead to start it| bot
 ```
 
 **Where to paste it:** a coding agent (Claude Code or similar) running on the host the bot will
@@ -43,22 +44,27 @@ folder. Step 1 needs root once, to make the bot's user.
 
 **Have ready** (the interview asks for each):
 
-- what the bot is for, and who may direct it ([interview](docs/agent-bootstrap.md#1-interview-the-person), questions 1 and 2);
-- which chat, and the rights to create an app there (question 3);
-- the host (question 7);
-- where its private repo will live (question 5);
-- an email address for the bot's own accounts: GitHub, and its Claude Code sign-in (question 6);
-- a gate word (question 8) and a name (question 10).
+- a sentence or two on what you want it to help with, and any notes or documents you have
+  ([interview](docs/agent-bootstrap.md#1-interview-the-person), question 1);
+- ideas for its character: who you picture it being, a name, an emoji, a gate word
+  (question 2);
+- who may direct it (question 4);
+- which chat, and the rights to create an app there; for a personal agent with no team chat,
+  WhatsApp and a second number (question 5);
+- where its private repo will live (question 7);
+- an email address for the bot's own accounts: GitHub, and its Claude Code sign-in (question 8);
+- the host (question 9).
 
 **What happens, in order:**
 
-1. The interview, one question at a time.
+1. The interview: what it is for, its character, then the detail, one question at a time.
 2. Your yes on its summary.
-3. The bot's Linux user (your root command) and its tools.
+3. The bot's Linux user (one root command: yours, or the agent's on a host you administer)
+   and its tools.
 4. The bot's sign-ins to Claude Code and GitHub, which you do.
 5. The repo and the rule card, which you approve.
 6. The chat app, which you create, and its tokens.
-7. You start the bot's session.
+7. The bot's session starts in herdr: the agent starts it on your go-ahead, or you do.
 8. A test message to the bot.
 9. The setup agent hands over, with a list of open items.
 
@@ -117,7 +123,8 @@ lives in git, a restart or a context compaction loses nothing.
 | Channel | You need | What it is for |
 | --- | --- | --- |
 | Slack | A workspace where you may create and install an app | The bot's own bot user: it reads DMs and mentions and posts as itself |
-| Google | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
+| Your Google account | A Google Cloud project of yours with a Desktop OAuth client. No Pub/Sub | The bot reads and acts on your Gmail, Calendar, Docs, Drive, Sheets and Slides through `gws-axi`, with your grant ([guide](docs/google-account.md)) |
+| Google push and Chat | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
 | GitHub | A GitHub account for the bot, and `jq` (a root install; the bootstrap prints the command) | Reads issue and pull request activity; merges the bot's own pull requests |
 | WhatsApp | A phone number and a phone for the bot, and [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) | The bot's own WhatsApp account |
 
@@ -129,14 +136,15 @@ browser over VNC; Google Chrome, for a signed-in browser; Docker.
 Each is a skill you add when you need it. [docs/capabilities.md](docs/capabilities.md) has what
 each one is, when to add it, the steps and how to check it.
 
-| Skill | Gives the bot |
+| Skill or tool | Gives the bot |
 | --- | --- |
 | `opsbot-core` | The loop, the log, routines, memory and records, the cold-start pack, the worktree pool |
 | `opsbot-host` | Its Linux user set up: tools, a desktop and a signed-in browser, status checks |
 | `opsbot-slack` | Slack as itself: a listener, a reader, a guarded post command, a DM when the loop stops ([guide](docs/surfaces/slack.md)) |
 | `opsbot-whatsapp` | Its own WhatsApp number ([guide](docs/surfaces/whatsapp.md)) |
+| `gws-axi` (installed by the bootstrap) | Your own Google account: mail, calendar, documents, drive, sheets, slides ([guide](docs/google-account.md)) |
 | `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
-| `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md); built against a stand-in, not yet run live) |
+| `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md)) |
 | `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
 | `mothership` | Fleet sheets, when you run several bots |
 
@@ -148,6 +156,9 @@ are sent, with the bot's own API key.
 - **A rule card**: one page the bot rereads at every start, resume and compaction.
 - **Guards in code, with no override:** it posts only as itself, never to nobody, never in a
   loop with another bot, and nothing at all when the screen blocks.
+- **Its identity and your data are two things.** It chats and signs in as itself, never as a
+  person. In your own accounts, signed in with your grant, it does what the rule card allows,
+  and what others would see in your name waits for the gate word.
 - **A gate word** you choose approves one named action: sending in your organization's name,
   spending, deleting, changing access, deploying.
 - **It evolves its own repo** when you ask: routines, rule card, protocols, skills, settings.
@@ -165,6 +176,7 @@ are sent, with the bot's own API key.
 | Setting up with an agent | [docs/agent-bootstrap.md](docs/agent-bootstrap.md) |
 | Setting up by hand | [docs/manual-setup.md](docs/manual-setup.md), then [docs/getting-started.md](docs/getting-started.md) for every step in full |
 | Each chat | [Slack](docs/surfaces/slack.md) · [WhatsApp](docs/surfaces/whatsapp.md) · [Google Chat](docs/surfaces/google-chat.md) · [Discord](docs/surfaces/discord.md) |
+| Your mail, calendar and documents | [docs/google-account.md](docs/google-account.md) |
 | What each skill does | [docs/capabilities.md](docs/capabilities.md), and each skill's own README under [skills/](skills/) |
 | Running it day to day | [docs/operations.md](docs/operations.md): updating the kit, reading the log, a stopped loop, a stuck lock, moving hosts |
 | When something fails | [docs/troubleshooting.md](docs/troubleshooting.md) |

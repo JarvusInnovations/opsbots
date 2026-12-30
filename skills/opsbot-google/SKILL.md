@@ -74,6 +74,17 @@ into items. The Meet grant is
 `meetings.space.readonly` and `pubsub`; the Meet line names the transcript resource only, and the
 skill's reader looks up its meeting's times, code and document, never the transcript's text.
 
+## Your operator's own Google account: no setup here
+
+To read and act on your operator's own Gmail, Calendar, Docs, Drive, Sheets or Slides, you need
+none of this skill: `gws-axi`, signed in with the operator's grant from a Google Cloud project
+and a Desktop OAuth client the operator owns. No Pub/Sub. Walk the operator through
+[docs/google-account.md](../../docs/google-account.md) over chat when they ask: you prepare each
+step and the sign-in (`gws-axi auth login --account <address> --no-wait`), send the link, and
+finish from the address they send back (`--callback-url`). What you may do there unasked is on
+your rule card; anything others would see in the operator's name waits for the gate word unless
+the card marks that kind standing. `gws-axi` drafts mail and never sends it.
+
 ## Setup, in order
 
 Run as the bot's user, from the bot's repo checkout. The person-facing walk-through is

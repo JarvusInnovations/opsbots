@@ -41,31 +41,52 @@ Read these, in this order:
 5. "The loop's class follows its work" in
    [specs/principles.md](../specs/principles.md#the-loops-class-follows-its-work-strategist-or-dispatcher).
    You use it to choose the loop's mode.
-6. After the person picks a chat, its guide under [surfaces/](surfaces/), whole. Each guide ends
-   with its tested state. Tell the person what that state is before you start on it.
+6. After the person picks a chat, its guide under [surfaces/](surfaces/), whole. Say yes and
+   start on it. Each guide ends with its tested state: mention one caveat from it only if it
+   changes what the person should do (WhatsApp's phone must come online every two weeks).
 
 Keep [troubleshooting.md](troubleshooting.md) for when a step fails.
 
 ## Rules for you
 
-- **The bot never runs on a person's accounts.** It gets its own Slack app, WhatsApp number,
-  Google account or Discord application, its own GitHub account, and its own Claude Code
-  sign-in. If the person asks to use their own, say why not: other people could not tell who
-  is speaking, and on some services it breaks the terms.
+- **The bot's own identity is its own.** It speaks and signs in as itself: its own chat
+  account or app (a Slack app, a WhatsApp number, a Google Chat account, a Discord
+  application), its own GitHub account, its own Claude Code sign-in. It never posts or chats as
+  a person. If the person asks to have it chat as them, say why not: other people could not
+  tell who is speaking, and on some services it breaks the terms.
+- **The operator's own data, with the operator's grant, is supported.** The bot may read and
+  act on the operator's own accounts (mail, calendar, documents) once the operator signs it in
+  to them. For a Google account that is the
+  [Google account stage](google-account.md). What it may do there unasked, and what
+  waits for the gate word, goes on the rule card. Do not refuse this or put it off as risky.
 - **Stop for the person** at every step that needs root, a sign-in, an account or app made in
   their name, a payment, or a message sent to anyone. Say what the step is and what it changes,
   then wait.
+- **Root, when the host is theirs.** If the person says the host is theirs to administer and
+  `sudo` needs no password for you (or you are root), show the root steps once, together, get
+  one yes, and run them yourself. Do not stop again at each one. The stops for sign-ins,
+  accounts made in their name, payments and first messages stay.
 - **Show each command before it runs**, and what you expect it to print. If it prints something
   else, stop and read, do not push on.
 - **Never print, paste or commit a token, key or password.** Tokens go in files under the bot
   user's `~/.config/<bot>/` with mode 600, as the guides show. Do not read them back.
 - **Do not invent steps.** If the guide does not cover something, say so and ask. If a guide
-  marks something as not tested, say so before relying on it.
-- **Do not build what the kit lacks.** If the person asks for something the kit does not do,
-  check [Not in the kit yet](capabilities.md#not-in-the-kit-yet) and the
+  marks a step as not yet confirmed, say so once, at that step.
+- **Embrace the chat the person picks.** Every chat the kit has is one they may choose. Do not
+  compare surfaces or recommend a different one unless they ask. Do not call a kit surface
+  "not ready" or "unproven".
+- **Check the installed tools before you say no.** The bootstrap installs AXI tools that do a
+  lot on their own: `gws-axi` covers mail, calendar, documents, drive, sheets and slides. Before
+  you answer "can it do X", run `<tool> --help` and read
+  [Through the installed tools](capabilities.md#through-the-installed-tools). Using a tool the
+  bootstrap installed is not building anything.
+- **Do not build what the kit lacks.** If the person asks for something neither the kit nor an
+  installed tool does, check [Not in the kit yet](capabilities.md#not-in-the-kit-yet) and the
   [open issues](https://github.com/JarvusInnovations/opsbots/issues). Tell them it is not in the
   kit, and that the maintainers should be asked before anyone builds it. Do not build it during
   setup. Put it on the list of later stages.
+- **Do not comment on the person's Claude plan,** usage tier, pricing or licensing. If a usage
+  limit stops a step, say what stopped, and go on when it clears.
 - **Do not start the bot's loop for real** until the person has read the rule card and said to.
 
 ### Acting as the bot
@@ -92,15 +113,36 @@ script with `bash -x`, and do not echo a variable that holds one.
 ## 1. Interview the person
 
 Ask one question at a time. Ask its follow-ups in turn. Do not move on until you have an answer
-you could write down.
+you could write down. The first two are quick and open; the detail comes after.
 
-1. **Who does the bot work for, and what should it handle?** One person is the operator. Ask
-   for the two or three kinds of work they most want off their plate. Then ask how they will
-   work with it. Will they talk with it all day, or mostly let it watch and hear from it when
-   something comes up? Does what arrives usually follow a known procedure, or does most of it
-   need a fresh decision? What does a wrong call cost? You choose the loop's mode from these
-   answers ([step 2](#2-choose-the-loops-mode)).
-2. **Who else will talk to it, and what may they do?** Ask in turn:
+1. **Broad strokes.** Ask: "In a sentence or two, what do you want your agent to help you with,
+   broadly? Paste in any brainstorming or documents you already have. Then we'll invent your
+   agent's character, and after that dig into how it will work for you." Read what they paste
+   and say back your understanding in two or three lines. Do not drill into details yet.
+2. **The character, as one brainstorm.** Ask who they picture their agent being, and whether any
+   fictional or historical figures inspire them, or are who they would want it to be like. From
+   the answer, offer a few options, each with all four together:
+   - a **name**. Its short form becomes the bot's Linux user, its units and its config folders:
+     lowercase letters, digits and dashes;
+   - a **persona**: a couple of lines of voice and manner, a character lightly worn
+     ([principles](../specs/principles.md#a-character-lightly-worn)). The bot always says it is
+     an AI;
+   - a **gate word**: one word in capital letters the operator types to approve one named
+     action. It must never come up in ordinary talk: steer off words the group will say in
+     passing;
+   - an **emoji** for its mark.
+
+   Keep it playful and quick, and change the options until they pick one. Inspiration is fine,
+   but never use a real living person's name or likeness as the bot's identity. You write the
+   persona into the bot repo's `specs/persona.md`, in the shape
+   [specs/persona.md](../specs/persona.md) gives (identity, backstory, models, how it talks).
+3. **The work, in detail.** Build on the broad strokes; do not ask them again. One person is the
+   operator. Ask for the two or three kinds of work they most want off their plate. Then ask how
+   they will work with it. Will they talk with it all day, or mostly let it watch and hear from
+   it when something comes up? Does what arrives usually follow a known procedure, or does most
+   of it need a fresh decision? What does a wrong call cost? You choose the loop's mode from
+   these answers ([step 2](#2-choose-the-loops-mode)).
+4. **Who else will talk to it, and what may they do?** Ask in turn:
    - May any of them direct its work? On what?
    - What stays the operator's alone?
    - May any of them approve the actions that wait for the gate word?
@@ -110,10 +152,14 @@ you could write down.
    card who may direct what, and that only they may give the gate word. Everyone else is
    answered, but their words are requests, never approvals. Get each operator's chat id from
    the person, and confirm it with them. Never work it out from a display name.
-3. **Which chat does it live in, and what does it follow there?** Slack, WhatsApp, Google Chat
-   or Discord. Slack is the most complete and needs no cloud project. If their team is
-   elsewhere, use where the team is. Then ask which channels it should follow without being
-   tagged. Tell them how it hears, in Slack:
+5. **Which chat does it live in, and what does it follow there?** Slack, WhatsApp, Google Chat
+   or Discord. Whichever they pick, say yes and go on. If they have not picked, or ask: where
+   they already have a team chat (a Slack workspace, a Discord server, Google Chat on
+   Workspace), use that. For a personal agent with no such space, suggest WhatsApp, once: it
+   lives on the phone they already use and needs no workspace or server. The bot needs a
+   WhatsApp account on a second number; a Google Voice number is one good way to get one
+   ([the guide](surfaces/whatsapp.md#what-you-need)). Then ask which channels or groups it
+   should follow without being tagged; the chat's guide says how it hears there. In Slack:
    - By default it hears DMs, @mentions, and every message in a thread it was tagged in.
    - To follow a whole channel, invite the bot there and add the channel's id to
      `streams.slack.watch`.
@@ -122,18 +168,28 @@ you could write down.
      routine that lists its channels (`slack-axi channels`) and adds the new ones.
    - Messages posted before a channel is on the list are not recorded. The bot can read them
      back from the channel's history (`slack-axi read <channel>`).
-4. **What else must it read or write?** Mail, calendar, documents, accounting, code. Write the
+6. **What else must it read or write?** Mail, calendar, documents, accounting, code. Write the
    answer as a list of later stages, each one marked:
-   - in the kit: mail in, a guarded mail send, and Meet transcripts (`opsbot-google`); issues
-     and pull requests (`opsbot-github`); a website it signs in to (the browser in
-     `opsbot-host`); WhatsApp (`opsbot-whatsapp`);
-   - not in the kit: calendar, documents, accounting, anything else. Mark it "ask the
-     maintainers before building", as the rules above say.
+   - in the kit: **the operator's own Google account** (Gmail, Calendar, Docs, Drive, Sheets,
+     Slides through `gws-axi`, with the operator's grant:
+     [google-account.md](google-account.md)); mail push, a guarded mail send, and Meet
+     transcripts (`opsbot-google`); issues and pull requests (`opsbot-github`); a website it
+     signs in to (the browser in `opsbot-host`); WhatsApp (`opsbot-whatsapp`);
+   - through the installed tools: anything else a tool the bootstrap installs can do
+     ([capabilities](capabilities.md#through-the-installed-tools)). Check `<tool> --help`
+     before you answer;
+   - not in the kit: accounting, anything else. Mark it "ask the maintainers before building",
+     as the rules above say.
 
-   The first setup is the chat alone. Later stages come after the bot answers in its chat.
-5. **Where will its repo live?** Which GitHub organization or account holds the bot's private
+   For the Google account, ask which kinds of action may be **standing**, done without the gate
+   word each time: answering invitations, creating or editing documents others can see, sharing
+   files. The rest wait for the gate word. Mail stays a draft the operator sends.
+
+   The first setup is the chat alone. Later stages come after the bot answers in its chat, and
+   the running bot can walk the operator through them over chat.
+7. **Where will its repo live?** Which GitHub organization or account holds the bot's private
    repo? Which other repos will it work in, and does it write there or only read?
-6. **Who makes its own accounts?** The bot needs its own GitHub account and its own Claude Code
+8. **Who makes its own accounts?** The bot needs its own GitHub account and its own Claude Code
    sign-in. Tell the person how to make a GitHub account for a bot (GitHub calls it a machine
    user):
    - give it its own email address, and sign up for a new GitHub account with it;
@@ -149,8 +205,8 @@ you could write down.
    - the two share one set of usage limits.
 
    If they still want it, put it on the list of things to undo.
-7. **Which host will it run on?** It needs a Linux host that stays on, with systemd, and the
-   person needs root there once, to make the bot's user. Ask in turn:
+9. **Which host will it run on?** It needs a Linux host that stays on, with systemd, and
+   root there once, to make the bot's user. Ask in turn:
    - How do you reach it? Are you already on it, or do you go by ssh? If they have no host,
      stop here and help them choose one. A small always-on Linux machine or VM is enough.
    - What else runs there that must not be touched: other bots, a database, containers? Then
@@ -161,17 +217,21 @@ you could write down.
    - Will the bot move to another host later? If yes, keep everything bot-specific under the
      bot user's home, put no absolute paths in the repo, and keep a short file in the repo that
      lists what lives outside it ([step 7](#7-finish)).
-8. **What must it never do without asking, and what word approves it?** Sending in the
+   - Is the host yours to administer, and does `sudo` need a password? If it is theirs and
+     needs none, you run the root steps on one yes ([the rules](#rules-for-you)).
+
+   Only if the person asks: private access to the host from their own devices (a mesh VPN) and
+   a static web root the bot can publish pages to are optional later stages. Do not offer them
+   unasked.
+10. **What must it never do without asking?** Sending in the
    organization's name, spending, deleting anything outside its own scratch space, changing
    who has access. For sending, ask whether it drafts and a person sends, or sends itself once
    the operator approves. These become rules on the rule card, and actions that wait for the
-   **gate word**: a word in capital letters the operator types to approve one named action.
-   Pick one that would never appear in ordinary talk.
-9. **What may its records hold?** Git keeps what is written forever, even after a file is
+   gate word chosen in question 2.
+11. **What may its records hold?** Git keeps what is written forever, even after a file is
    deleted. May the bot's repo hold sensitive data, such as people's contact details or money
    amounts? Or only point to where that data lives in the systems of record? The answer goes on
    the rule card. Secrets (passwords, tokens, keys) never go in the repo, whatever the answer.
-10. **What is it called?** A name and, if they like, an emoji. The bot says it is an AI.
 
 ## 2. Choose the loop's mode
 
@@ -208,13 +268,14 @@ first commit. To change the mode later, edit `loop.mode` in `opsbot.json`, commi
 
 Read your notes back in a few lines and get a yes before you go on. Include:
 
+- the character first: the name, the persona in a line, the emoji and the gate word;
 - the operator, the other people and what each may do, and the operator ids you confirmed;
 - the chat, and the channels it follows untagged;
 - the mode, and its model;
 - where the repo lives, the other repos, and who makes the bot's GitHub account and Claude
   Code sign-in;
 - the host, what else runs there, its free memory, and whether the bot will move;
-- what waits for the gate word, the gate word, and what the records may hold;
+- what waits for the gate word, and what the records may hold;
 - the later stages, each marked in the kit or not;
 - anything borrowed for now, to undo later.
 
@@ -224,17 +285,21 @@ Tell the person plainly, before any command:
 
 **Only you can do these:**
 
-- make the bot's Linux user (one root command) and turn on lingering for it;
-- create the bot's chat identity (the Slack app, the WhatsApp number, the Google account or the
-  Discord application) and hand over its tokens by pasting them into a file, never into chat;
+- make the bot's Linux user (one root command) and turn on lingering for it, unless the host
+  is yours and you let me run the root steps;
+- create the bot's chat identity (the Slack app, the WhatsApp number, the Google Chat account
+  or the Discord application) and hand over its tokens by pasting them into a file, never into
+  chat;
+- sign the bot in to your own accounts, if it is to work on your mail, calendar or documents;
 - create the bot's GitHub account and its empty private repo, and give the account push access;
 - sign Claude Code in as the bot's user, and sign `gh` in as the bot's GitHub account;
 - read and approve the rule card;
-- **start the session.** It must run inside herdr, the terminal the nudge types into, and herdr
-  needs a real terminal, which I do not have. From your own terminal on the host, run
-  `sudo -u mybot -i herdr`, then in the pane `cd ~/mybot && bin/start`. Claude Code opens with
-  the loop prompt as its first message, reads its cold-start pack, and runs `cycle begin`. Then
-  you can leave it running. I confirm from outside that the kit can reach it.
+- say when to **start the session.** It runs inside herdr, the terminal the nudge types into.
+  With your go-ahead I start it in a herdr server of the bot's own, with no terminal attached
+  ([below](#starting-the-session-in-herdr)); you can attach to look at it any time with
+  `sudo -u mybot -i herdr`. Or you start it yourself from your own terminal on the host:
+  `sudo -u mybot -i herdr`, then in the pane `cd ~/mybot && bin/start`. Either way, I confirm
+  from outside that the kit can reach it.
 
 **I can do these for you, showing each command first:**
 
@@ -251,14 +316,14 @@ Follow [manual-setup.md](manual-setup.md) step by step. The stops are:
 
 | Step | Stop? |
 | --- | --- |
-| 1. Make the bot's user | **Stop.** Root. Give the person the commands to run themselves |
+| 1. Make the bot's user | **Stop.** Root. Give the person the commands to run themselves, or, when the host is theirs to administer, show them once and run them on their yes |
 | 2. Install the tools | Offer a `--dry-run` of the bootstrap first. Then **stop** for the two sign-ins (`claude`, `gh auth login`): the person does them. Then check that `gh auth status` names the bot's account |
 | 3. Clone the repo, install the skills | **Stop** until the empty private repo exists and the bot's account can push. Install from the release tag you read |
 | 4. `opsbot-core init` | Run `--dry-run` first and show the plan. Set `loop.mode` from [step 2](#2-choose-the-loops-mode) |
 | 5. Rule card and `CLAUDE.md` | Draft from the interview. **Stop** and show the whole card. Change it until the person says yes |
 | 6. Commit, validate, dry-run start | `settings validate --head` must say valid. Show the `start --dry-run` line and its model |
 | 7. The control surface | **Stop** for each thing made in the person's name and for each token. Follow the surface guide's own order |
-| 8. Start the session in herdr | **Stop.** The person starts it from their own terminal ([step 4](#4-say-who-does-what)). Ask before the first real start |
+| 8. Start the session in herdr | **Stop.** Ask before the first real start. Then start it yourself in a headless herdr server ([below](#starting-the-session-in-herdr)), or the person starts it from their own terminal |
 | 9. Check it is alive | Have the person message the bot. Confirm the receipt, the read mark and the answer |
 
 After step 7, every row of the surface's `status` command and of
@@ -273,7 +338,29 @@ fix it. Tell the person which rows are off by choice.
 
 After step 8, confirm from outside, as the bot: `opsbot-core infra status` prints a `runtime`
 line, `herdr · session found (pane …): the nudge can reach it`. If it says it cannot find the
-session, the session is not in herdr, or not in the checkout. Ask the person to start it there.
+session, the session is not in herdr, or not in the checkout. Start it there.
+
+### Starting the session in herdr
+
+herdr runs as a headless server with no terminal attached, and its commands drive a pane in it.
+With the person's go-ahead, as the bot:
+
+```bash
+sudo -u mybot -i bash -c 'setsid -f herdr server >/dev/null 2>&1'      # the bot's own herdr server
+sudo -u mybot -i herdr workspace create --cwd /home/mybot/mybot --label mybot
+sudo -u mybot -i herdr pane list --workspace <the new workspace's id>
+sudo -u mybot -i herdr pane run <pane id> bin/start
+```
+
+Then check that the loop prompt was submitted. `herdr agent list` shows the session, and
+`herdr agent read <agent> --lines 40` should show a cycle running (`cycle begin`) within a
+minute or two. If the prompt sits typed but not sent, send it again: `$core nudge --now` types
+the loop prompt through herdr, or by hand, `herdr agent prompt <agent> "<the loop prompt>"`
+(the last item of `bin/start --dry-run`'s `argv`). Then rename the agent so the nudge finds it
+by name: `herdr agent rename <agent> mybot`.
+
+If any of this fails, fall back to the person starting it from their own terminal
+([step 4](#4-say-who-does-what)).
 
 ### What to tell the person to expect
 
@@ -312,6 +399,9 @@ one page, numbered rules, plain sentences. From the interview, write:
 - where it answers (in the thread a message came from);
 - how it sends in the organization's name: one rule, never two (below);
 - what waits for the gate word, in the person's own terms;
+- if the bot works in the operator's own accounts, what it may do there unasked and what waits
+  for the gate word ([google-account.md](google-account.md#6-what-the-bot-may-do-there) has a
+  line to start from);
 - what its records may hold, and that secrets never go in the repo;
 - what it never posts (private details the person named);
 - what it does when a check is degraded (says what it could not read once the check marks it `tell: yes`).

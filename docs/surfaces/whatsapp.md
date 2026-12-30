@@ -16,6 +16,12 @@ to the repo). `$core` stands for `.agents/skills/opsbot-core/scripts/opsbot-core
 - A phone number for the bot, and a phone to register WhatsApp on with that number. The phone
   must stay on and online now and then: WhatsApp logs out a linked device whose phone has been
   away for about two weeks.
+
+  A second number is enough. A Google Voice number is one good way to get one; a spare SIM or
+  an eSIM works too. A virtual number usually works; if WhatsApp's registration refuses it, use
+  a SIM. The bot's account can be a second account in the WhatsApp app on your own phone, which
+  comes online every day anyway. In order: get the number, register a WhatsApp account on it,
+  keep that phone coming online at least every two weeks, then link the bot (step 2).
 - The bot's repo with `opsbot-core` installed, and a first cycle run.
 - [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) for the bot's user. The
   host bootstrap does not install it:
@@ -180,7 +186,7 @@ post attempt is on the log branch: `$core log read posts/whatsapp`.
 
 ## Tested state
 
-The kit's tests use a stand-in for the whatsapp-axi daemon. A run against a live account was
-not part of the skill's validation: a mention in a `tagged` group waking the session, the blue
-ticks after the check, a post to the operator's chat, and `status` against a real daemon are
-still to be confirmed on a bot linked to its own number.
+Runs in long-running bots, and a first-time operator's setup worked first try: pairing, the
+waker, the reader and a post. It needs its own number, on a phone that comes online at least
+every two weeks. Mentions in groups are less exercised than direct chats. The kit's own tests
+use a stand-in for the whatsapp-axi daemon.

@@ -7,7 +7,7 @@ same conversation.
 
 The bot uses its **own Google account**, which people DM or @mention in Chat like a colleague.
 
-**What the kit does and does not provide.** Chat is less complete than Slack or WhatsApp:
+**What the kit does and does not provide:**
 
 | Piece | Provided by |
 | --- | --- |
@@ -249,8 +249,9 @@ forward's note) are capped, followed by a line saying an AI wrote them, and scre
 set a screen. Threads with a label you name (`keep_labels`) are never forwarded or copied in.
 Each run is recorded in a ledger with ids, addresses, sizes and hashes, never the text.
 
-**Whose mailbox.** The kit's rule is that a bot never runs on a person's account. A shared
-organization mailbox (an ops@ or a hello@) is not a person's account, but mail from it goes out
+**Whose mailbox.** The bot never chats as a person. In its operator's own account it works
+with the operator's grant ([the Google account stage](../google-account.md)), and mail it writes
+there stays a draft the operator sends. A shared organization mailbox (an ops@ or a hello@) is not a person's account, but mail from it goes out
 in the organization's name, to people who read it as the organization speaking. So you decide:
 the bot signs in to the shared mailbox itself, or it gets its own account with delegated access
 to it. Either way, `account` below is the address the mail comes from, and the kinds you mark
@@ -332,11 +333,12 @@ The listener's journal is `journalctl --user -u opsbot-mybot-monitor-32-chat-pus
 
 ## Tested state
 
-The Chat push has run against a real Workspace account; three findings from that first run (a
-first DM that did not wake the bot, a conversation Google refused, reactions) were fixed in the
-kit, as was one from live use after it (a message in a space the bot hears whole woke it but
-got no reaction). The kit's
-tests use a stand-in for Google. Not yet confirmed against Google: the reactions' pacing under a
+The push runs in a long-running bot on a Workspace account. It needs a Workspace account and a
+Chat app on the project, and sending is `gws-axi chat send`: the kit has no guarded post for
+Chat. Findings from the first live run (a first DM that did not wake the bot, a conversation
+Google refused, reactions) and one from live use after it (a message in a space the bot hears
+whole woke it but got no reaction) were fixed in the kit. The kit's tests use a stand-in for
+Google. Not yet confirmed against Google: the reactions' pacing under a
 real per-conversation limit, and some details of the first-DM subscription. The reader in step 6
 was run against the core with sample wake lines, not against a live account. The `escalate.d/`
 script and the gws-axi commands were checked against `gws-axi --help`, not run.

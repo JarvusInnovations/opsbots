@@ -113,6 +113,19 @@ silence: after a wake, from the wake.
 5. Record a known cause, if you want it in the log:
    `$core outage record plan-limit --note "usage limit until 3 p.m."`.
 
+## After the host reboots
+
+The kit's units are systemd user units, and lingering starts them at boot with nobody logged
+in: the listeners, the watchdog and the nudge come back on their own. herdr's server does not:
+the kit has no boot-time unit for it, so after a reboot there is no session for the nudge to
+type into. The nudge then finds no session (`infra status` prints the `runtime` line saying so),
+and the watchdog pages "stopped" once no cycle has logged for 60 minutes.
+
+To bring it back, start herdr's server as the bot and resume the session in a pane with
+`bin/start --continue` ([starting the session in herdr](agent-bootstrap.md#starting-the-session-in-herdr)),
+or from your own terminal: `sudo -u mybot -i herdr`, then `cd ~/mybot && bin/start --continue`.
+Then check that a cycle runs.
+
 ## When a check is degraded
 
 `cycle begin` exits 20 and names each failed input with its reason. It never reports "nothing
@@ -209,8 +222,11 @@ A clone you keep for reading (a person's checkout of the bot's repo) should say 
       screen's API key, the VNC password.
 - [ ] Nothing secret is in the repo, `opsbot.json`, `.claude/settings.json`, a chat, an issue or
       a commit message.
-- [ ] The bot has its own Slack bot user, Google account, GitHub account and phone number.
+- [ ] The bot has its own chat account or app (Slack bot user, WhatsApp number, Google Chat
+      account or Discord application), GitHub account and Claude Code sign-in.
       `opsbot-slack status` shows `identity` as `ok`.
+- [ ] Any of the operator's own accounts the bot is signed in to (`gws-axi auth accounts`) is
+      one the operator chose, and the rule card says what the bot may do there.
 - [ ] The screen, if used, has an API key of the bot's own, never a person's Claude Code login.
 - [ ] `.claude/settings.json` allow rules each name one script or command. A person reviews
       every change to it and to `bin/`.

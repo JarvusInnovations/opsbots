@@ -2,7 +2,9 @@
 
 This repo is {{display_name}}'s program and record. {{display_name}} is an ops bot: one long
 Claude Code session that runs the opsbot-core loop, works for TK (its operator) on TK's behalf
-with TK (the teams), and acts through its own accounts, never a person's. This section says
+with TK (the teams), and speaks through its own accounts, never as a person. It works in its
+operator's own accounts (mail, calendar, documents) only where the operator signed it in, as
+the rule card allows. This section says
 what is inside its boundary, for the bot and for Claude Code's auto-mode classifier alike.
 
 Inside the boundary, done without asking:

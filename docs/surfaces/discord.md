@@ -203,8 +203,7 @@ Each is a key under `streams.discord`, described in the skill's
 ## Tested state
 
 Built from Discord's public developer documentation and tested against a stand-in for Discord's
-HTTP API and Gateway that the kit's tests run. **It has never run against a live Discord
-server.** What only a live run can confirm: that Discord accepts the identify with these
+HTTP API and Gateway that the kit's tests run. The first live run should confirm: that Discord accepts the identify with these
 intents; the resume and reconnect paths against Discord's own timing; that `MESSAGE_CREATE`
 carries `channel_type` for thread messages, as the listener expects before it asks for a
 channel; the thread started from a message having the message's id; reactions with every emoji
