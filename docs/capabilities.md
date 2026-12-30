@@ -236,17 +236,6 @@ purpose.
   other `external`. Without a screen setting nothing is screened, for any of them.
 - **Check:** `opsbot-slack status`: the `screen` and `screen-key` rows say `ok`.
 
-### Several bots, and the mothership
-
-- **Several bots on one host:** give each its own Linux user and repo. Display, VNC and browser
-  ports are derived from the user id, so they do not collide. Two of your bots can share a Slack
-  channel: list each as the other's peer in `streams.slack.peers`. After six messages in a row
-  between bots with no person in between, the post command refuses the next one.
-- **The mothership** (`mothership` skill): a separate repo that tracks a fleet. It ships four
-  gitsheets configs, `bots`, `hosts`, `incidents` and `lessons`. Copy them to `.gitsheets/` and
-  commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
-  The mechanic that examines bots from outside is not built yet.
-
 ## Through the installed tools
 
 The host bootstrap installs these for the bot's user. What they can do, the bot can do once the
@@ -262,6 +251,19 @@ tool is signed in, with no skill of the kit's. Before you answer "can it do X", 
 | `chrome-devtools-axi` | A browser the bot drives: open, click, fill, read, screenshot. It needs a Chrome on the host ([the host](#the-host-opsbot-host)) |
 | `agent-recall-axi` | The bot's own past sessions: search and read them back |
 | Claude Code and herdr | The session itself, and the terminal it runs in |
+
+## Advanced: several bots
+
+Most people run one bot and can skip this section.
+
+- **Several bots on one host:** give each its own Linux user and repo. Display, VNC and browser
+  ports are derived from the user id, so they do not collide. Two of your bots can share a Slack
+  channel: list each as the other's peer in `streams.slack.peers`. After six messages in a row
+  between bots with no person in between, the post command refuses the next one.
+- **A mothership** (`mothership` skill, early): a separate repo that tracks a fleet. It ships four
+  gitsheets configs, `bots`, `hosts`, `incidents` and `lessons`. Copy them to `.gitsheets/` and
+  commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
+  The mechanic that examines bots from outside is not built yet.
 
 ## Not in the kit yet
 
