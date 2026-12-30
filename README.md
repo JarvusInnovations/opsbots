@@ -146,7 +146,6 @@ each one is, when to add it, the steps and how to check it.
 | `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
 | `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md)) |
 | `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
-| `mothership` | Fleet sheets, when you run several bots |
 
 Outgoing posts can be screened against a written policy by a separate model call before they
 are sent, with the bot's own API key.
@@ -168,6 +167,14 @@ are sent, with the bot's own API key.
   before it starts work on it.
 
 [docs/governance.md](docs/governance.md) has each rule and where it is enforced.
+
+## Advanced: several bots
+
+Most people run one bot and can skip this. When you run several, each gets its own Linux user
+and repo, and two of them can share a channel as peers without looping. A separate repo, a
+**mothership**, can keep track of the fleet: the `mothership` skill ships sheets for bots,
+hosts, incidents and lessons. It is early: the part that examines bots from outside is not
+built yet. [docs/capabilities.md](docs/capabilities.md#advanced-several-bots) has both.
 
 ## Read more
 
