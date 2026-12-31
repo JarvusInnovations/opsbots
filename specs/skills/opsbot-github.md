@@ -10,6 +10,14 @@ Actions runs and a person's GitHub notifications are inputs too. A guarded merge
 bot merge its own pull requests the right way, or refuse. It is the fourth channel skill
 (`opsbot-<channel>` in [architecture](../architecture.md#the-composition)).
 
+It is part of every bot's standard install, beside `opsbot-core` and `opsbot-host`, because
+every bot keeps its own repository on GitHub and opens pull requests on it (kit updates, rule
+changes): with no setting at all, the bot hears when a pull request or issue there is opened,
+closed, merged, reopened, commented on or reviewed, and when its checks fail
+([the bot's own repository](#the-bots-own-repository)). Everything else in this spec (other
+repos, an organization, a watch list, failed runs elsewhere, a person's notifications, the merge
+command's wider scope) is set up when a bot needs it.
+
 It reads GitHub only through `gh`, signed in as the bot's own GitHub account, and writes nothing
 to GitHub except the one merge `opsbot-github merge` makes (or the deprecated `bin/merge-pr`).
 
@@ -38,17 +46,94 @@ skills/opsbot-github/
 ```
 
 `install` copies the first five into `opsbot.d/` (the two optional inputs with `--with`);
-`install merge-pr` renders `bin/merge-pr`. Neither writes `opsbot.json`.
+`install merge-pr` renders `bin/merge-pr`. Neither writes `opsbot.json`, and `install` needs
+nothing in it but `name`: `20-github`, `30-github-activity` and `50-github` read the bot's own
+repository with no `streams.github` at all.
+
+## The bot's own repository
+
+**Found from `origin`.** The bot's own repository is the `owner/name` that the checkout's
+`origin` URL names, parsed by the same rule the merge command uses for "the bot's own
+repository" (`repoOfUrl` in `src/shared/github-repo.ts`): `https://github.com/<owner>/<name>`,
+`git@github.com:<owner>/<name>` or `ssh://git@github.com/<owner>/<name>`, with or without
+`.git` and a trailing slash. The scripts in `opsbot.d/` are plain Node with no build step, so
+each carries a copy of that one function; a test runs every copy against the same table of
+URLs. A fork is not special: `origin` is what the checkout pushes to, so a bot whose `origin`
+is a fork hears the fork, and reads the upstream only when `repos` names it.
+
+**Always read, with no setting.** `20-github` reads it and `30-github-activity` polls it in
+addition to whatever `repos`, `org`, `involves` and the watch list name (a repo named twice is
+read once). `streams.github.own_repo: false` turns it off; the default is on. With the own
+repository found, the input never fails for "no scope".
+
+**When it cannot be found**: no `origin`, or an `origin` that is not a GitHub URL (another git
+host, an ssh host alias). The input and the watcher go on with whatever else is set; with
+nothing else set, the input prints nothing and exits 0, and the watcher logs one line saying so
+and waits without polling (it does not exit, so its unit does not restart every 30 seconds).
+`status` has an `own-repo` row saying which, with the fix. Not a failed input, because a
+checkout with no GitHub remote (a bot under test, a repo on another host) is not broken; the
+row is where it is said.
+
+**What is reported for it.** Everything `20-github` reports for a repo in `repos` (below): pull
+requests and issues opened, closed, merged and reopened, each with who did it; comments, reviews
+and inline review comments; review requests; releases; failing checks on the open pull requests
+the bot or the operator opened. One more item, for the own repository only: the **default
+branch's head failing its checks** (`check_failed` with `branch`, below), read in the same first
+query. Not by folding `22-github-actions` in: that input costs at least five REST calls per repo
+per check (the repo, a page of runs, three filtered lists) plus one per failed run, where the
+head commit's check rollup rides the query the input already makes, at no extra call. What the
+rollup does not give, a failure on an older commit of the default branch that a newer commit
+replaced before the check, `22-github-actions` still reads when the repo is in `actions_repos`.
+
+## Who is the bot (not echoing itself)
+
+The bot already knows what it did, so its own actions are not reported back to it, nor do they
+wake it. Who "the bot" is depends on the account `gh` is signed in as.
+
+**Its own account** (the standard): the signed-in login is the bot's. The account is taken to be
+the bot's own unless it is shared (next). Then, in `20-github` on every repo it reads and in the
+watcher:
+
+- a comment, review, review comment or review request whose author is the signed-in login is
+  dropped (not printed, so not recorded seen either: it never was news);
+- an `update` is dropped when every open, close, merge or reopen it shows was done by the
+  signed-in login, or when it shows none and the signed-in login opened the issue or pull
+  request (a push, or an edit, on its own work);
+- what the bot does not author is kept: its pull request merged, closed or reopened by someone
+  else (the update shows that person), a person's comment or review on it, a review it was asked
+  for, a check failing on it (`from: "checks"`). Each item stands on its own author, so a
+  person's comment is never dropped because the bot was the last to push.
+
+**A shared account**: the signed-in login is a person's, the operator's, because the bot has no
+account of its own. The account is shared when `streams.github.operator` equals the signed-in
+login (any case), or when `operator` is unset and `heartbeat.d/35-github-notifications` is
+installed (that input is for a bot signed in as the person it reads for). Then nothing is
+dropped by login, since the person's own merges and comments are exactly what the bot must hear.
+On the own repository only, two things are taken to be the bot's and dropped:
+
+- a comment, review or review comment by the signed-in login whose body starts with an
+  `automated_prefixes` entry (the bot marks what it posts);
+- an `update` of a pull request that shows nothing but its opening by the signed-in login, or
+  nothing at all, when its head branch is a local branch of the checkout (`refs/heads/`, shared
+  by every worktree) whose tip is the pull request's head commit: the bot made that branch and
+  pushed that commit.
+
+Everything else on a shared account is reported. The cost, said in the README: the bot's own
+unmarked comments, and pushes from a branch it no longer has locally, come back to it as news;
+the fix is an account of its own. Not "the last pusher is the bot", because GitHub does not
+say who pushed, and a person's comment on a pull request the bot pushed to last is the
+person's.
 
 ## Settings (`streams.github` in `opsbot.json`)
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `repos` | `owner/repo` list: each read directly by the input, and polled by the watcher | none |
+| `own_repo` | `false`: do not read or poll the bot's own repository ([above](#the-bots-own-repository)) | `true` |
+| `repos` | `owner/repo` list, besides the own repository: each read directly by the input, and polled by the watcher | none |
 | `org` | an owner: every repo of it, through search | none |
 | `involves` | `true`: anything the signed-in account is involved in, through search | `false` |
 | `watch_state` | the name of a log-branch baseline holding the watch list (below) | none |
-| `operator` | the operator's GitHub login: their items carry `operator: true`; the start-pack section lists their open work | none |
+| `operator` | the operator's GitHub login: their items carry `operator: true`; the start-pack section lists their open work; equal to the signed-in login, it marks the account shared ([who is the bot](#who-is-the-bot-not-echoing-itself)) | none |
 | `skip_authors` | logins whose items are dropped (a CI account that comments on every PR) | `[]` |
 | `ignore_actors` | regular expressions: a matching login's items are recorded seen, not shown (`report: false`), and never wake | `[]` |
 | `automated_prefixes` | a body starting with one is `automated: true` and never wakes | `[<mark>]` |
@@ -62,8 +147,9 @@ skills/opsbot-github/
 | `wake_grace_seconds` | how long the session's monitor gets before the backstop nudge | `20` |
 | `wake_file` | the watcher's wake file; must be in `wake.files` with `inputs: ["20-github"]` | `~/.cache/<name>/github-wake.jsonl` |
 
-At least one of `repos`, `org`, `involves`, `watch_state` must be set; the input fails, saying
-so, when none is. The link tags are the core's `references.repos`
+No key is needed: with none, the input and the watcher read the bot's own repository. With
+`own_repo: false`, at least one of `repos`, `org`, `involves`, `watch_state` must be set; the
+input fails, saying so, when none is, and `status` says so as a settings row. The link tags are the core's `references.repos`
 ([opsbot-core](opsbot-core.md#issue-and-pull-request-references)); this skill reads them there
 and defines no second place for them.
 
@@ -75,11 +161,13 @@ first, since search drops a repo it cannot see without saying so.
 
 ## The input (`heartbeat.d/20-github`)
 
-**Two queries, the first cheap.** One GraphQL query asks, for every repo, issue and PR numbers
-updated since `OPSBOT_SINCE` and its newest releases; for `org` and `involves`, one search each;
+**Two queries, the first cheap.** One GraphQL query asks, for every repo (the own repository
+first, then `repos` and the watched repos), issue and PR numbers updated since `OPSBOT_SINCE`
+and its newest releases, and for the own repository its default branch's head commit with its
+check rollup; for `org` and `involves`, one search each;
 for each watched single item, its update time. Only what changed goes into the second query, 20
-at a time: each one's comments, reviews with their inline comments, and open, close, merge and
-reopen events since `OPSBOT_SINCE`. A long timeline, a review with many comments, or more changed
+at a time: each one's comments, reviews with their inline comments, review requests, and open,
+close, merge and reopen events since `OPSBOT_SINCE`. A long timeline, a review with many comments, or more changed
 items than a page holds are read on page by page, up to ten pages; past that the input fails,
 saying which.
 
@@ -92,8 +180,9 @@ url, reply, event, repo, number, type, title, state, ref, ...}`:
 | `comment` | `github:comment:<id>` | the whole body |
 | `review_comment` | `github:review-comment:<id>` | `path`, `line` (the original line when the diff moved on), whether it is a reply, the whole body |
 | `review` | `github:review:<id>` | `verdict` (`approved`, `changes requested`, `commented`, `dismissed`), the whole summary |
+| `review_requested` | `github:review-request:<id>` | `requested` (the login, or the team's name, asked to review); `from` is who asked |
 | `release` | `github:release:<repo>@<tag>` | tag and name; `conv` is `github:<repo>` |
-| `check_failed` | `github:check-failed:<repo>#<n>@<head sha>` | an open PR the signed-in login or the operator opened whose head commit's check rollup is failing or errored: `sha`, `checks` (the failing check runs and statuses by name), `ci: "failed"`, `mine`; `from` is `checks`, `at` the latest failure, `url` the first failing check's page. Once per head commit: a new push that fails again is new |
+| `check_failed` | `github:check-failed:<repo>#<n>@<head sha>` | an open PR the signed-in login or the operator opened whose head commit's check rollup is failing or errored: `sha`, `checks` (the failing check runs and statuses by name), `ci: "failed"`, `mine`; `from` is `checks`, `at` the latest failure, `url` the first failing check's page. Once per head commit: a new push that fails again is new. On the own repository's default branch: key `github:check-failed:<repo>@<branch>@<head sha>`, `conv` `github:<repo>`, `branch`, `sha`, `checks`, `ci: "failed"`, no `number`; text `DEFAULT BRANCH <branch> checks failing at <sha7>: …` |
 
 `reply` is the issue or PR's URL; `ref` is its link text (`TAG#12`, `TAG PR#12`, or
 `owner/repo#12` without a tag). A person's text is never cut. Who-is-who on every item:
@@ -103,7 +192,9 @@ true` (a bot account), `report: false` (`ignore_actors`). A review that is pendi
 is a comment or review shown as its own item is `report: false`. A merge's close is folded into
 the merge. `mine: "bot"` or `mine: "operator"` is on every item of a pull request the signed-in
 login (the bot's own account, or the operator's when the bot has none) or the operator opened:
-work the bot owes.
+work the bot owes. The bot's own actions are dropped as [above](#who-is-the-bot-not-echoing-itself).
+Repeated updates to one issue or pull request within a check are one `update` item: the second
+query reads each changed item once, and its key carries the item's latest update time.
 
 **The PRs the bot owes.** The first query also carries `viewer { login }` and one search per
 author, `is:pr is:open author:@me` and, with `operator` set, `author:<operator>`, each within the
@@ -121,19 +212,26 @@ Nothing unprinted is marked seen.
 repo not found, a page limit, an error GitHub gave). It keeps no state, so a peek changes nothing.
 
 **Not covered.** Discussions, commit comments, edits to a comment, reactions and deletions are not
-read. Pushes and check results on a PR are not items (failed runs are `22-github-actions`).
-Releases are read for `repos` and watched repos only, not for `org` or `involves`.
+read. Pushes are not items; check results are items only as `check_failed` on the PRs the bot
+and the operator opened and on the own repository's default branch (other failed runs are
+`22-github-actions`). Releases are read for the own repository, `repos` and watched repos only,
+not for `org` or `involves`.
 
 ## The watcher (`monitor.d/30-github-activity`)
 
-Every `poll_seconds` it reads four lists per repo in `repos`, each with the ETag of its last
-answer, so an unchanged list answers 304 and costs nothing against the rate limit: issue comments
+Every `poll_seconds` it reads four lists per repo, the own repository and each in `repos`,
+each with the ETag of its last answer, so an unchanged list answers 304 and costs nothing against the rate limit: issue comments
 and review comments (newest first), issue events (closed, merged, reopened), and issues and PRs
 (most recently updated first; a PR whose update time moved costs one more request, for its
 reviews, since GitHub has no repo-wide list of them).
 
-- **People only.** Not a bot account, not `skip_authors`, not `ignore_actors`, and not a body
-  starting with an `automated_prefixes` entry.
+- **People only.** Not a bot account, not `skip_authors`, not `ignore_actors`, not a body
+  starting with an `automated_prefixes` entry, and not the bot itself: at start, and again after
+  a 401, it reads the signed-in login (`GET /user`, one request) and drops that login's events
+  on its own account, or on a shared account the opening of a pull request whose head is a local
+  branch at the same commit (one `GET pulls/<n>` for each pull request the signed-in login
+  opens), as [above](#who-is-the-bot-not-echoing-itself). Its pull request merged or closed by
+  someone else wakes it.
 - **One line per wake**, `{at, events: [{key, kind, repo, n, who}]}`: keys, numbers and logins,
   never what anyone wrote. The keys are the input's, so the core's backstop stops as soon as the
   check has seen the comment it was woken for.
@@ -148,7 +246,14 @@ reviews, since GitHub has no repo-wide list of them).
   share the token. The token comes from `GH_TOKEN`, else `gh auth token`, is read again after a
   401, and is never printed.
 
+**The cost of one more repo.** No new timer: the own repository is four more lists in the same
+poll. GitHub does not count a 304 against the rate limit, so an idle repo costs nothing; each
+poll in which it changed costs at most four requests, plus one per pull request whose update
+time moved (its reviews) and, on a shared account, one per pull request opened. At the default
+60 seconds that is at most 240 conditional requests an hour, all free when nothing happens.
+
 **Not covered.** `org`, `involves` and the watch list do not wake: they are read at each check.
+A check finishing does not wake: a failing check is a `20-github` item at the next check.
 
 ## Failed runs (`heartbeat.d/22-github-actions`)
 
@@ -165,7 +270,10 @@ The attempt is in the key: a re-run that fails again is new again. Runs on the r
 branch come first (`priority: "default-branch"`, text `DEFAULT BRANCH`), then runs of a workflow
 whose name says deploy or release (`deploy-release`), then the rest, newest first within each.
 `cap` holds the rest as the input does. **Not covered**: nothing wakes the loop for a failed run;
-a failure re-run to green before the next full check is not seen.
+a failure re-run to green before the next full check is not seen. It stays optional and is not
+run for the own repository unless `actions_repos` names it: the own repository's failing
+default branch and pull requests are `20-github`'s `check_failed` items, read at no extra call
+([above](#the-bots-own-repository)).
 
 ## A person's notifications (`heartbeat.d/35-github-notifications`)
 
@@ -181,8 +289,9 @@ read or done, and never subscribes or unsubscribes.
 
 ## The start pack's section (`wake.d/50-github`)
 
-The operator's open PRs and issues (author, assignee, or review requested), within `repos` and
-`org` when either is set, and the open ones the bot's records link to (`wake_records`, grepped for
+The open pull requests and issues in the bot's own repository (unless `own_repo` is `false`),
+the operator's open PRs and issues (author, assignee, or review requested) within the own
+repository, `repos` and `org` when any is set, and the open ones the bot's records link to (`wake_records`, grepped for
 a GitHub URL, `owner/repo#123`, or a `references.repos` tag as `TAG#123` or `TAG PR#123`). One
 GraphQL query. Newest activity first, a dozen lines of 120 characters at most, each the link text,
 kind and state, checks, last activity, why it is listed, and title; then a count of the rest. It
@@ -410,9 +519,9 @@ bot that runs it is no worse off until it moves. It is removed in a later releas
 
 | Command | Does | Exit |
 | --- | --- | --- |
-| `install [--with actions,notifications] [--dry-run] [--force]` | copies the pieces into `opsbot.d/` (a file that differs is left unless `--force`); prints the `streams.github` block and the `wake.files` entry; never writes `opsbot.json` | 0 · 2 |
+| `install [--with actions,notifications] [--dry-run] [--force]` | copies the pieces into `opsbot.d/` (a file that differs is left unless `--force`); says which repository is the bot's own (or that `origin` names none); prints the `wake.files` entry, which makes a wake a fast check (without it the core's backstop still nudges the loop within `wake_grace_seconds`), and the optional `streams.github` keys; never writes `opsbot.json`. Run again after a kit update, it adds what the update brought and leaves the rest | 0 · 2 |
 | `install merge-pr …` | deprecated: renders `bin/merge-pr` (left unless `--force` when it differs); prints its scope, that a person reviews and merges it, and that `merge` replaces it | 0 · 1 · 2 |
-| `status` | rows, `ok`, `missing` or `differs` with the fix: `gh` signed in and as whom; the core and GraphQL rate limit left; the settings; each installed script against its template (`bin/merge-pr` outside its scope block), and an optional input missing while its setting is set; the watcher's unit; the `wake.files` entry and its inputs; the watch list readable | 0 · 1 |
+| `status` | rows, `ok`, `missing` or `differs` with the fix: `gh` on `PATH` at version 2.50.0 or later (an older one is `differs`, with the asdf commands that install a current one and the note that asdf's shims must come before `/usr/bin` on `PATH`); `gh` signed in and as whom, and whether that account is the bot's own or shared ([who is the bot](#who-is-the-bot-not-echoing-itself)); the own repository found from `origin` (or `own_repo: false`), and readable with that login; the core and GraphQL rate limit left; the settings; each installed script against its template (`bin/merge-pr` outside its scope block), and an optional input missing while its setting is set; the watcher's unit; the `wake.files` entry and its inputs; the watch list readable | 0 · 1 |
 | `watch list` / `watch add [--no-check] <ref> [note]` / `watch remove <ref>` | the watch list | 0 · 1 · 2 |
 | `merge <pr> [--repo <owner/name>] [--head <sha>] [--dry-run]` | merges one of the bot's own pull requests, or refuses ([the merge command](#the-merge-command-opsbot-github-merge)) | 0 · 1 · 2 · 3 |
 
@@ -435,6 +544,13 @@ fixed in the kit's code, the `merge` scope a person's merge, the kit's own code 
 published release).
 
 **Local:**
+
+- **A bot hears its own repository without being told.** Every bot opens pull requests on its
+  own repository, and a person merges or comments on some; with the own repository read and
+  watched by default, the bot learns of that in the next minute instead of when someone tells
+  it. Why: across six running bots none had its own repository by default, one had no GitHub
+  input at all, and the bots learned of merges to their own pull requests only when told. The
+  cost accepted: an `origin` that is not a GitHub URL is a `status` row, not a setting to fill.
 
 - **One guard, shipped with the kit.** The guard lives in the kit's code and every bot runs the
   same released copy, so the rule a person agreed to is the rule each bot runs, and a change to

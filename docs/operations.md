@@ -17,10 +17,11 @@ A bot runs a released kit and moves to the next release on purpose.
 2. **Install the new release for every skill you have**, named by its tag, in one command:
 
    ```bash
-   npx skills add JarvusInnovations/opsbots#v0.27.0 -s opsbot-core -s opsbot-host -s opsbot-slack -y
+   npx skills add JarvusInnovations/opsbots#v0.27.0 -s opsbot-core -s opsbot-host -s opsbot-github -s opsbot-slack -y
    ```
 
-   `skills-lock.json` then records `"ref": "v0.27.0"` for each.
+   `skills-lock.json` then records `"ref": "v0.27.0"` for each. Include `opsbot-github` even if
+   the bot did not have it: it is part of every bot's install now (next step).
 3. **Refresh the scripts the skills copied into `opsbot.d/`.** Those are copies, so an update
    does not change them. Each channel skill's `status` compares them with the new templates:
 
@@ -32,6 +33,25 @@ A bot runs a released kit and moves to the next release on purpose.
    Keep any change you made on purpose, then run `install --force` for that skill. A
    `bin/merge-pr` installed from the GitHub skill is deprecated: move to `opsbot-github merge`
    (below) rather than refresh it.
+
+   **The bot's own repository.** From the release that made `opsbot-github` standard, every
+   bot hears its own repository with no setting. After updating, run the GitHub skill's
+   install once, even on a bot that never had GitHub set up:
+
+   ```bash
+   .agents/skills/opsbot-github/scripts/opsbot-github install    # --force where status said differs
+   .agents/skills/opsbot-github/scripts/opsbot-github status
+   ```
+
+   What changes: new check items for the repository `origin` names (pull requests and issues
+   opened, closed, merged and reopened; comments, reviews and review requests; the default
+   branch failing its checks), and the watcher wakes the loop for them within a minute. The
+   bot's own comments, pushes and merges are no longer reported back to it, nor do they wake it.
+   If `gh` is signed in as a person rather than an account of the bot's own, set
+   `streams.github.operator` to that login first, so that person's actions are kept
+   (`status`'s `account` row says which the kit took it for). To turn the own repository off,
+   set `streams.github.own_repo` to `false`. `settings validate` warns while the skill is
+   installed and its input is not.
 4. **Bring your `CLAUDE.md` up to the templates.** It is your own, so an update never edits it.
    `$core init --dry-run` writes nothing and names each section your `CLAUDE.md` lacks, with the
    template to paste from `.agents/skills/opsbot-core/templates/claude/`. The section *What is in

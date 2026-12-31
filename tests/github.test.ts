@@ -171,8 +171,8 @@ describe("heartbeat.d/20-github", () => {
     expect(keys.some((k) => k.includes(`${R}#`))).toBe(false); // not in scope
   });
 
-  test("no scope is said out loud; a watch list that cannot be read degrades the input", () => {
-    const e = make(rich(), {});
+  test("no scope with own_repo false is said out loud; a watch list that cannot be read degrades the input", () => {
+    const e = make(rich(), { own_repo: false });
     const r = hb(e);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("sets no scope");
@@ -273,7 +273,7 @@ describe("heartbeat.d/20-github: failing checks on the PRs the bot owes", () => 
       repos: {
         [R]: {
           items: [
-            pr(5, { author: person("testbot-gh"), updatedAt: T(20), head: HEAD5, rollup: "FAILURE", contexts: [
+            pr(5, { author: person("testbot-gh"), updatedAt: T(20), head: HEAD5, timeline: [comment(501, 20, "alice", "Looks red to me.")], rollup: "FAILURE", contexts: [
               { __typename: "CheckRun", name: "test", conclusion: "FAILURE", completedAt: T(18), detailsUrl: "https://github.com/x/run/1" },
               { __typename: "CheckRun", name: "lint", conclusion: "SUCCESS", completedAt: T(17), detailsUrl: "https://github.com/x/run/2" },
               { __typename: "CheckRun", name: "build", conclusion: "TIMED_OUT", completedAt: T(19), detailsUrl: "https://github.com/x/run/3" },
@@ -303,8 +303,8 @@ describe("heartbeat.d/20-github: failing checks on the PRs the bot owes", () => 
     expect(f5.text).toContain("test (failure), build (timed out)");
     expect(f5.text).toContain("your pull request");
     expect(failed.find((i) => i.number === 6)).toMatchObject({ mine: "operator", checks: ["ci/legacy"] });
-    // the bot's PR's own update item carries mine too
-    expect(r.items.find((i) => i.key.startsWith(`github:${R}#5@`)).mine).toBe("bot");
+    // a person's comment on the bot's PR carries mine too
+    expect(r.items.find((i) => i.key === "github:comment:501").mine).toBe("bot");
     expect(graphqlCalls(e)[0]!.join(" ")).toContain("author:@me");
     // seen: not again for the same head; a new head is new
     const again = hb(e, { OPSBOT_SEEN: (() => { const f = join(e.dir, "seen"); writeFileSync(f, failed.map((i) => i.key).join("\n") + "\n"); return f; })() });
@@ -454,7 +454,7 @@ describe("scripts/opsbot-github", () => {
       expect(readFileSync(join(e.root, "opsbot.d", p), "utf8")).toBe(readFileSync(join(SKILL, "templates", p), "utf8"));
     }
     expect(existsSync(join(e.root, "opsbot.d/heartbeat.d/22-github-actions"))).toBe(false);
-    expect(r.stdout).toContain('"github": {');
+    expect(r.stdout).toContain("No own repository: the checkout has no origin remote");
     expect(r.stdout).toContain('"inputs": ["20-github"]');
     expect(r.stdout).toContain("~/.cache/testbot/github-wake.jsonl");
     expect(readFileSync(join(e.root, "opsbot.json"), "utf8")).toBe(before);
@@ -465,13 +465,19 @@ describe("scripts/opsbot-github", () => {
   });
 
   test("status: every row ok when all is in place, and it only reads", () => {
-    const e = make({ viewer: "testbot-gh" }, { repos: [R] });
+    const e = make({ viewer: "testbot-gh", repos: { [R2]: { items: [] } } }, { repos: [R] });
     e.settings({ streams: { github: { repos: [R] } }, wake: { files: [{ file: "~/.cache/testbot/github-wake.jsonl", inputs: ["20-github"] }] } });
-    e.run(CLI, {}, ["install"]);
+    spawnSync("git", ["remote", "add", "origin", `git@github.com:${R2}.git`], { cwd: e.root });
+    const inst = e.run(CLI, {}, ["install"]);
+    expect(inst.stdout).toContain(`The bot's own repository is ${R2} (from origin)`);
+    expect(inst.stdout).toContain("nothing to add to opsbot.json");
     stubSystemctl(e, "active");
     const r = e.run(CLI, {}, ["status"]);
     expect(r.status, r.stdout).toBe(0);
     expect(r.stdout).toContain("signed in as testbot-gh");
+    expect(r.stdout).toMatch(/ok +gh-version +gh version 2\.83\.1/);
+    expect(r.stdout).toMatch(/ok +account +the bot's own \(testbot-gh\)/);
+    expect(r.stdout).toMatch(new RegExp(`ok +own-repo +${R2} \\(from origin\\): read by 20-github`));
     expect(r.stdout).toMatch(/rate-limit +core 4999\/5000, graphql 4999\/5000/);
     expect(r.stdout).toContain("opsbot-testbot-monitor-30-github-activity.service active");
     expect(r.stdout).toMatch(/status: all \d+ ok/);
@@ -479,13 +485,17 @@ describe("scripts/opsbot-github", () => {
   });
 
   test("status: each problem is a row with its fix", () => {
-    const e = make({ rate: { resources: { core: { remaining: 12, limit: 5000 }, graphql: { remaining: 4000, limit: 5000 } } } }, { repos: ["not a repo"], color: "blue", actions_repos: [R] });
+    const e = make({ gh_version: "2.4.0", rate: { resources: { core: { remaining: 12, limit: 5000 }, graphql: { remaining: 4000, limit: 5000 } } } }, { repos: ["not a repo"], color: "blue", actions_repos: [R] });
     e.run(CLI, {}, ["install"]);
     writeFileSync(join(e.root, "opsbot.d/heartbeat.d/20-github"), "#!/bin/sh\n");
     stubSystemctl(e, "inactive");
     const r = e.run(CLI, {}, ["status"]);
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("not signed in");
+    // an old gh, and no origin: each a row with its fix
+    expect(r.stdout).toMatch(/differs +gh-version +gh version 2\.4\.0 .*the kit needs 2\.50\.0 or later/);
+    expect(r.stdout).toContain("asdf install github-cli latest");
+    expect(r.stdout).toMatch(/missing +own-repo +the checkout has no origin remote/);
     expect(r.stdout).toMatch(/differs +rate-limit +core 12\/5000/);
     expect(r.stdout).toContain("streams.github.color is not a setting of this skill");
     expect(r.stdout).toContain("streams.github.repos must be a list of owner/repo");

@@ -28,7 +28,7 @@ const user = (login: string, type = "User") => ({ login, type });
 
 interface Stub {
   url: string;
-  lists: { comments: any[]; reviewComments: any[]; events: any[]; issues: any[]; reviews: Record<string, any[]> };
+  lists: { comments: any[]; reviewComments: any[]; events: any[]; issues: any[]; reviews: Record<string, any[]>; pulls: Record<string, any>; login: string | null };
   stats: { ok: number; notModified: number; unconditional: number; auths: Set<string> };
   /** Fail the next `n` requests; with `from`, starting at the first request for that path. */
   fail(n: number, status?: number, headers?: Record<string, string>, from?: string): void;
@@ -38,7 +38,7 @@ let cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const c of cleanups.reverse()) await c(); cleanups = []; });
 
 function startGitHub(): Promise<Stub> {
-  const lists = { comments: [] as any[], reviewComments: [] as any[], events: [] as any[], issues: [] as any[], reviews: {} as Record<string, any[]> };
+  const lists = { comments: [] as any[], reviewComments: [] as any[], events: [] as any[], issues: [] as any[], reviews: {} as Record<string, any[]>, pulls: {} as Record<string, any>, login: null as string | null };
   const stats = { ok: 0, notModified: 0, unconditional: 0, auths: new Set<string>() };
   let failNext = 0;
   let failWith: { status: number; headers?: Record<string, string> } = { status: 500 };
@@ -58,6 +58,8 @@ function startGitHub(): Promise<Stub> {
     else if (p === `/repos/${R}/issues/events`) body = lists.events;
     else if (p === `/repos/${R}/issues`) body = lists.issues;
     else if (/^\/repos\/example-org\/app\/pulls\/\d+\/reviews$/.test(p)) body = lists.reviews[p.split("/")[5]!] || [];
+    else if (/^\/repos\/example-org\/app\/pulls\/\d+$/.test(p) && lists.pulls[p.split("/")[5]!]) body = lists.pulls[p.split("/")[5]!];
+    else if (p === "/user" && lists.login) body = { login: lists.login };
     else { res.writeHead(404); return res.end("{}"); }
     const text = JSON.stringify(body);
     const etag = `"${createHash("sha1").update(text).digest("hex")}"`;
@@ -79,8 +81,12 @@ function startGitHub(): Promise<Stub> {
   }));
 }
 
-function startMonitor(gh: Stub, { debounce = 0 } = {}) {
+function startMonitor(gh: Stub, { debounce = 0, github = null as any, origin = null as string | null } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "ghmon-"));
+  if (origin) {
+    spawnSync("git", ["init", "-q", "-b", "main", tmp]);
+    spawnSync("git", ["-C", tmp, "remote", "add", "origin", origin]);
+  }
   const wake = join(tmp, "cache", "github-wake.jsonl");
   const calls = join(tmp, "core.log");
   const core = join(tmp, "opsbot-core");
@@ -92,7 +98,7 @@ function startMonitor(gh: Stub, { debounce = 0 } = {}) {
   writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\n[ "$1 $2" = "auth token" ] || exit 1\necho x >> ${JSON.stringify(tokenCalls)}\necho ${TOKEN}\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const cfg = join(tmp, "opsbot.json");
-  writeFileSync(cfg, JSON.stringify({ name: "testbot", mark: "🧪", streams: { github: {
+  writeFileSync(cfg, JSON.stringify({ name: "testbot", mark: "🧪", streams: { github: github ? { wake_file: wake, debounce_seconds: debounce, ...github } : {
     repos: [R], skip_authors: ["ci-person"], ignore_actors: ["^renovate-"], automated_prefixes: ["🧪", "## Changelog"], wake_file: wake, debounce_seconds: debounce,
   } } }));
   const env: Record<string, string> = { PATH: `${bin}:${dirname(NODE)}:${process.env.PATH}`, HOME: tmp, OPSBOT_ROOT: tmp, OPSBOT_CONFIG: cfg, OPSBOT_CORE: core, OPSBOT_GH_TICK_MS: String(TICK), GITHUB_API_URL: gh.url };
@@ -233,12 +239,54 @@ describe("monitor.d/30-github-activity", () => {
     expect(m.child.exitCode).toBe(null);
   });
 
-  test("no repos: it refuses to start and names the setting", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "ghmon-"));
-    cleanups.push(() => rmSync(tmp, { recursive: true, force: true }));
-    writeFileSync(join(tmp, "opsbot.json"), JSON.stringify({ name: "testbot", streams: { github: { org: "example-org" } } }));
-    const r = spawnSync(SCRIPT, [], { encoding: "utf8", env: { PATH: `${dirname(NODE)}:${process.env.PATH}`, HOME: tmp, OPSBOT_ROOT: tmp, OPSBOT_CONFIG: join(tmp, "opsbot.json") } });
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("streams.github.repos is not set");
+  test("nothing to poll (no origin, no repos): it says so once and waits, polling nothing, without exiting", async () => {
+    const gh = await startGitHub();
+    const m = startMonitor(gh, { github: { org: "example-org" } });
+    expect(await until(() => m.log().includes("nothing to poll: origin names no GitHub repository"))).toBe(true);
+    await sleep(4 * TICK);
+    expect(m.child.exitCode).toBeNull();
+    expect(gh.stats.ok + gh.stats.notModified).toBe(0);
+  });
+
+  test("the own repo from origin, with no settings: polled; the bot's own login wakes nothing; its PR merged by someone else wakes it", async () => {
+    const gh = await startGitHub();
+    gh.lists.login = "testbot-gh";
+    gh.lists.issues.push({ number: 7, user: user("alice"), body: "x", updated_at: "2026-11-01T00:00:00Z" });
+    const m = startMonitor(gh, { github: {}, origin: `git@github.com:${R}.git` });
+    expect(await until(() => m.log().includes("primed"))).toBe(true);
+    expect(m.log()).toContain(`for people on ${R}`);
+    expect(m.log()).toContain("signed in as testbot-gh: the bot's own account");
+    // the bot opens a PR, comments, and merges its own PR: nothing wakes
+    gh.lists.issues.unshift({ number: 20, user: user("testbot-gh"), body: "kit update", updated_at: later(), pull_request: {} });
+    gh.lists.comments.unshift(comment(300, "testbot-gh", "Rebased."));
+    gh.lists.events.unshift({ id: 600, event: "merged", actor: user("testbot-gh"), issue: { number: 19, updated_at: later() } });
+    await sleep(5 * TICK);
+    expect(m.lines()).toEqual([]);
+    // a person merges the bot's PR 20 and comments on it: both wake
+    gh.lists.events.unshift({ id: 601, event: "merged", actor: user("oper"), issue: { number: 20, updated_at: later(61) } });
+    gh.lists.comments.unshift(comment(301, "oper", "Merged, thanks."));
+    expect(await until(() => m.keys().includes("github:comment:301"))).toBe(true);
+    expect(m.lines().flatMap((l) => l.events).map((e: any) => `${e.kind} ${e.who}`).sort()).toEqual(["comment oper", "merged oper"]);
+  });
+
+  test("a shared account: a PR opened from the checkout's own branch wakes nothing; the operator's own PR does", async () => {
+    const gh = await startGitHub();
+    gh.lists.login = "oper";
+    const m = startMonitor(gh, { github: { operator: "oper" }, origin: `https://github.com/${R}` });
+    expect(await until(() => m.log().includes("primed"))).toBe(true);
+    expect(m.log()).toContain("signed in as oper: a shared account");
+    // the checkout's own branch, at a commit it has
+    const root = dirname(dirname(m.wake));
+    spawnSync("git", ["-C", root, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"]);
+    spawnSync("git", ["-C", root, "branch", "kit-update"]);
+    const tip = spawnSync("git", ["-C", root, "rev-parse", "kit-update"], { encoding: "utf8" }).stdout.trim();
+    gh.lists.pulls["21"] = { number: 21, head: { ref: "kit-update", sha: tip } };
+    gh.lists.issues.unshift({ number: 21, user: user("oper"), body: "kit update", updated_at: later(), pull_request: {} });
+    await sleep(5 * TICK);
+    expect(m.lines()).toEqual([]);
+    gh.lists.pulls["22"] = { number: 22, head: { ref: "oper-fix", sha: "c".repeat(40) } };
+    gh.lists.issues.unshift({ number: 22, user: user("oper"), body: "a fix", updated_at: later(), pull_request: {} });
+    expect(await until(() => m.lines().length > 0)).toBe(true);
+    expect(m.lines()[0].events.map((e: any) => `${e.kind} ${e.n}`)).toEqual(["pr-opened 22"]);
   });
 });

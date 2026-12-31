@@ -712,6 +712,17 @@ var init_kit_paths = __esm({
   }
 });
 
+// src/shared/github-repo.ts
+function repoOfUrl(url) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m ? m[1] : null;
+}
+var init_github_repo = __esm({
+  "src/shared/github-repo.ts"() {
+    "use strict";
+  }
+});
+
 // src/opsbot-github/merge.ts
 var merge_exports = {};
 __export(merge_exports, {
@@ -824,10 +835,6 @@ function tagCommit(tag) {
   if (typeof v.sha !== "string" || !SHA_RE.test(v.sha)) throw new ToolError(`could not read the commit of ${KIT_REPO} ${tag}`);
   tagCommits.set(tag, v.sha);
   return v.sha;
-}
-function repoOfUrl(url) {
-  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? m[1] : null;
 }
 function verifySelf(skillDir) {
   const fix = [`npx skills add ${KIT_REPO}#<release tag> -s ${SKILL_NAME} -y, commit it, and merge it to the default branch`];
@@ -1195,6 +1202,7 @@ var init_merge = __esm({
     init_guard();
     init_lockhash();
     init_kit_paths();
+    init_github_repo();
     SKILL_NAME = "opsbot-github";
     SHA_RE = /^[0-9a-f]{40}$/;
     REPO_RE2 = /^[\w.-]+\/[\w.-]+$/;
@@ -1230,7 +1238,7 @@ var init_merge = __esm({
 });
 
 // src/opsbot-github/version.ts
-var VERSION = true ? "v0.24.0-145-gad8e865" : "dev";
+var VERSION = true ? "v0.24.0-239-g9db39b6" : "dev";
 
 // src/opsbot-github/bin.ts
 var argv = process.argv.slice(2);

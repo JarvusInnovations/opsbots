@@ -109,18 +109,28 @@ each skill's command.
 
 ### GitHub (`opsbot-github`)
 
-- **What it gives you:** GitHub activity as items: comments, inline review comments with path
+Part of every bot's install, with `opsbot-core` and `opsbot-host`.
+
+- **What it gives you, with no settings:** the bot hears its own repository, the one `origin`
+  names: pull requests and issues opened, closed, merged and reopened, comments, reviews and
+  review requests, each with who did it, and the default branch or one of its own pull requests
+  failing its checks. A watcher wakes the loop within about a minute. What the bot did itself
+  (its comments, pushes, its own merges) is not reported back to it; its pull request merged by
+  someone else is. `streams.github.own_repo: false` turns this off.
+- **And when you name more:** GitHub activity as items: comments, inline review comments with path
   and line, reviews, merges and releases, each person's text whole. A watcher polls with ETags,
   so an idle poll costs nothing, and wakes the loop within about a minute. Optional inputs read
   failed Actions runs and one person's notifications. `opsbot-github merge` merges the bot's own
   pull requests at the reviewed head, or refuses. Its guard ships in the kit: `bin/`, `.github/`
   and the settings files always wait for a person, the kit's own scripts merge only as a
   published release, and a change to the guard reaches every bot as a kit update.
-- **Add it when:** the bot follows repos, or opens pull requests of its own.
+- **Add it when:** always. Name other repos, an organization or a watch list when the bot follows
+  more than its own.
 - **Steps:** [skills/opsbot-github/README.md](../skills/opsbot-github/README.md): `gh auth login` as
-  the bot's account, `install`, merge the settings, `opsbot-core infra install`.
-- **Check:** `opsbot-github status`. Comment on an issue in a watched repo; within about a
-  minute the watcher's journal says `1 by people woke the loop`.
+  the bot's account, `install`, the `wake.files` entry it prints, `opsbot-core infra install`.
+- **Check:** `opsbot-github status`: `own-repo` names the repository and `account` says it is the
+  bot's own. Comment on an issue in the bot's repository; within about a minute the watcher's
+  journal says `1 by people woke the loop`.
 - **Tested state:** extracted from four running bots' scripts. The kit's tests use a stand-in
   for `gh` and GitHub's API.
 

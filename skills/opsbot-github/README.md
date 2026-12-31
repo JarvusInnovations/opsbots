@@ -3,12 +3,16 @@
 This skill makes what people write on GitHub reach an ops bot the way chat messages do. When
 someone comments on an issue, reviews a pull request or merges one in the bot's repos, the bot
 wakes within a minute or two, reads the comment whole, and records and routes it in that cycle.
+Every bot has it: with no settings at all, the bot hears its own repository, the one its
+checkout's `origin` names.
 It can also report failed GitHub Actions runs, read one person's GitHub notifications for a
 personal assistant bot, list the operator's open pull requests when a session starts, and merge
 the bot's own pull requests safely.
 
-You need: the bot's repo with `opsbot-core` installed; a shell as the bot's Linux user; Node 22;
-the GitHub CLI (`gh`) and `jq`; and a GitHub account for the bot.
+You need: the bot's repo with `opsbot-core` installed, its `origin` on GitHub; a shell as the
+bot's Linux user; Node 22; the GitHub CLI (`gh`) 2.50.0 or later and `jq`; and a GitHub account
+for the bot. `status` checks the `gh` version: an old system `gh` (`/usr/bin/gh`) first on `PATH`
+has broken running bots, and its row prints the asdf commands that install a current one.
 
 ## 1. Sign gh in as the bot
 
@@ -18,8 +22,19 @@ gh api user --jq .login
 ```
 
 Everything in the skill reads with this login. Give the account read access to the repos it
-watches. If the bot posts on GitHub as a person's account instead, set `automated_prefixes` so its
-posts can be told apart (step 3).
+watches.
+
+**Why the bot needs an account of its own.** The bot drops what its own login did (its comments,
+its pushes, its own merges), since it already knows. Signed in as a person, it cannot tell its
+own actions from that person's. Set `streams.github.operator` to that person's login and the
+kit treats the account as shared: nothing is dropped by login, so the person's merges and
+comments still reach the bot, and only two things count as the bot's own on its repository: a
+post starting with its mark (`automated_prefixes`), and a pull request whose head is a branch
+in the bot's checkout at that commit. Everything else it did comes back to it as news: an
+unmarked comment, a push from a branch it has since deleted. Without `operator`, a person's
+account is taken for the bot's, and that person's own actions are dropped, unless the bot reads
+that person's notifications (`--with notifications`), which marks the account shared too. `status`'s `account`
+row says which the kit took it for.
 
 ## 2. Install the scripts
 
@@ -29,13 +44,21 @@ posts can be told apart (step 3).
 .agents/skills/opsbot-github/scripts/opsbot-github install --with actions,notifications
 ```
 
-This copies the scripts into `opsbot.d/` and prints a settings block. It never edits
-`opsbot.json`.
+This copies the scripts into `opsbot.d/`, says which repository is the bot's own, and prints
+the `wake.files` entry to add. It never edits `opsbot.json`. Nothing else is needed: the input
+reads the bot's own repository, and the watcher polls it, with no `streams.github` at all.
+
+For the bot's own repository it reports pull requests and issues opened, closed, merged and
+reopened, comments, reviews, review requests and releases, each with who did it; its own open
+pull requests and the default branch failing their checks. Its own actions are left out (step 1).
+`streams.github.own_repo: false` turns the own repository off.
 
 ## 3. Settings
 
-Merge the printed block into `opsbot.json` under `streams`, and the `wake.files` entry under
-`wake`. For example:
+Add the printed `wake.files` entry under `wake`: with it, a wake from the watcher runs a fast
+check of the GitHub input alone (without it, the core's backstop nudge still wakes the loop
+within 20 seconds). Everything under `streams.github` is optional; add it when the bot follows
+more than its own repository. For example:
 
 ```json
 "streams": {
@@ -50,10 +73,11 @@ Merge the printed block into `opsbot.json` under `streams`, and the `wake.files`
 "references": { "repos": { "APP": "example-org/app" } }
 ```
 
-- **Scope**: `repos` are read directly and polled for quick wakes. `org` adds every repo of an
+- **Scope**: the bot's own repository always, unless `own_repo` is `false`. `repos` are read
+  directly and polled for quick wakes. `org` adds every repo of an
   owner, and `involves: true` adds anything the bot's account is involved in; both are read at
   each check, not polled. `watch_state` names a watch list the bot keeps itself (step 5).
-- **Who is who**: `operator` is the operator's login. `skip_authors` drops a login entirely;
+- **Who is who**: `operator` is the operator's login (and marks a shared account, step 1). `skip_authors` drops a login entirely;
   `ignore_actors` (regular expressions) records a login's activity without showing it.
   `automated_prefixes` (default: the bot's mark) marks the bot's own posts.
 - **Link tags** stay in `references.repos`, the core's setting.
@@ -67,10 +91,17 @@ Commit `opsbot.json`.
 .agents/skills/opsbot-github/scripts/opsbot-github status
 ```
 
-`status` checks the sign-in, the rate limit left, the settings, each script, the watcher's unit
-and the `wake.files` entry, and prints a fix for each problem.
+`status` checks the `gh` version, the sign-in and whose account it is (`account`), the bot's
+own repository (`own-repo`: found from `origin`, and readable), the rate limit left, the
+settings, each script, the watcher's unit and the `wake.files` entry, and prints a fix for each
+problem. An `origin` that is not a GitHub URL (another host, or an ssh host alias such as
+`git@github-mybot:…`) is an `own-repo` row, not a failure of the input.
 
-Test it: comment on an issue in one of the repos. Within about a minute the watcher's journal
+**The cost of the own repository.** The watcher polls it in the same poll as the rest, four
+lists with ETags: GitHub does not count a 304 against the rate limit, so an idle repository
+costs nothing, and the input reads it in the query it already makes.
+
+Test it: comment on an issue in the bot's own repository. Within about a minute the watcher's journal
 says `1 by people woke the loop`, and the bot's next cycle shows the comment.
 
 ## 5. A watch list (optional)

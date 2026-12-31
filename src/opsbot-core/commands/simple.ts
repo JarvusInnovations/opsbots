@@ -166,6 +166,17 @@ export function hooksCommand(args: string[]): Record<string, unknown> {
 
 // ------------------------------------------------------- settings validate
 
+/**
+ * One warning when opsbot-github is installed in the checkout and its input is not in opsbot.d/:
+ * the bot does not hear its own repository (specs/skills/opsbot-core.md, GitHub installed but
+ * not hearing). Null otherwise.
+ */
+export function githubInputWarning(root: string): string | null {
+  if (!existsSync(join(root, ".agents", "skills", "opsbot-github"))) return null;
+  if (existsSync(join(root, "opsbot.d", "heartbeat.d", "20-github"))) return null;
+  return `opsbot-github is installed but opsbot.d/heartbeat.d/20-github is not, so the bot does not hear its own repository (pull requests and issues opened, merged, commented on); run \`${siblingInvocation("opsbot-github")} install\` and commit what it writes`;
+}
+
 export function settingsCommand(args: string[]): Record<string, unknown> {
   const [sub, ...rest] = args;
   const usage = "settings validate [--head]";
@@ -273,6 +284,9 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
   // a versioned install directory in host.path_prepend works today and breaks on the next upgrade:
   // a warning, never a refusal
   const warnings = raw ? prependWarnings(pathPrependEntries(raw.host), userInfo().homedir) : [];
+  // the GitHub skill is standard: installed without its input, the bot does not hear its own repo
+  const github = githubInputWarning(root);
+  if (github) warnings.push(github);
   if (problems.length) {
     setExit(1);
     return { settings: `invalid · ${where} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems, ...(warnings.length ? { warnings } : {}) };

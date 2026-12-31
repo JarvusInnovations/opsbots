@@ -189,6 +189,10 @@ export function initCommand(args: string[]): Record<string, unknown> {
   }
   next.push(`${core} settings validate --head`);
   next.push(`${core} start --dry-run`);
+  // standard on every bot: it hears its own repository with no setting
+  const githubCmd = collapseHome(resolve(skillDir(), "..", "opsbot-github", "scripts", "opsbot-github"));
+  if (!existsSync(resolve(skillDir(), "..", "opsbot-github"))) next.push(`npx skills add JarvusInnovations/opsbots -s opsbot-github -y`);
+  next.push(`Hear the bot's own repository: ${githubCmd} install, then commit opsbot.d/`);
   if (surface !== "none") {
     const s = SURFACE[surface as Exclude<Surface, "none">];
     const skillCmd = collapseHome(resolve(skillDir(), "..", s.skill, "scripts", s.skill));

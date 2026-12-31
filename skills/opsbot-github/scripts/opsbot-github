@@ -160,33 +160,49 @@ cmd_install() {
   done
   local p; for p in "${pieces[@]}"; do copy_piece "$p" "$dry" "$force"; done
   local wake; wake=$(cfg streams.github.wake_file); wake=${wake:-"~/.cache/$name/github-wake.jsonl"}
-  local extra=""
-  [ $actions = 1 ] && extra+=$',\n      "actions_repos": ["<owner/repo whose failed runs to read>"]'
-  [ $notes = 1 ] && extra+=$',\n      "notification_reasons": ["mention", "team_mention", "review_requested", "assign", "author"]'
+  local own; own=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" own-repo 2>/dev/null)
+  echo
+  case "$own" in
+    "repo "*) echo "The bot's own repository is ${own#repo } (from origin): 20-github reads it and the watcher polls it, with no setting." ;;
+    off) echo "streams.github.own_repo is false: the bot's own repository is not read. Name what to read with the keys below." ;;
+    *) echo "No own repository: ${own#none }. Point origin at the bot's GitHub repository, or name what to read with the keys below." ;;
+  esac
+  local listed=0 f inputs
+  while IFS=$'\t' read -r f inputs || [ -n "$f" ]; do
+    [ -n "$f" ] || continue
+    if [ "$(expand "$f")" = "$(expand "$wake")" ] && [[ ",$inputs," == *",20-github,"* ]]; then listed=1; fi
+  done < <(wake_entries)
+  local extra=()
+  [ $actions = 1 ] && extra+=('"actions_repos": ["<owner/repo whose failed runs to read>"]')
+  [ $notes = 1 ] && extra+=('"notification_reasons": ["mention", "team_mention", "review_requested", "assign", "author"]')
+  if [ $listed = 1 ] && [ ${#extra[@]} = 0 ]; then
+    echo "wake.files already lists $wake for 20-github: nothing to add to opsbot.json."
+  else
+    echo
+    echo "Add to opsbot.json yourself (this command never writes it), keeping what is already there, then commit:"
+    echo
+    if [ ${#extra[@]} -gt 0 ]; then
+      local x; for x in "${extra[@]}"; do echo "  \"streams\": { \"github\": { $x } }"; done
+    fi
+    if [ $listed = 0 ]; then
+      echo "  \"wake\": { \"files\": [{ \"file\": \"$wake\", \"inputs\": [\"20-github\"] }] }"
+      echo
+      echo "With the wake.files entry, a wake from the watcher is a fast check of 20-github alone. Without"
+      echo "it the watcher still wakes the loop, through the core's backstop nudge, within"
+      echo "wake_grace_seconds (20)."
+    fi
+  fi
   cat <<EOF
 
-Merge into opsbot.json yourself (this command never writes it), then commit:
-
-  "streams": {
-    "github": {
-      "repos": ["<owner/repo>", "..."],
-      "operator": "<the operator's GitHub login>",
-      "skip_authors": [],
-      "wake_file": "$wake"$extra
-    }
-  },
-  "wake": { "files": [{ "file": "$wake", "inputs": ["20-github"] }] }
-
-(Keep any wake.files entries already there. The object form names the input that reads the file,
-so a wake from the watcher checks only 20-github: a fast cycle.)
-
-Scope keys under streams.github, at least one: repos (each read directly, and the watcher polls
-them), org (every repo of an owner, read through search), involves (true: anything the signed-in
-account is involved in), watch_state (a log-branch baseline name holding a watch list; then
-$SELF_CMD watch add|remove|list). Optional: ignore_actors, automated_prefixes (default the
-bot's mark), cap (50), poll_seconds (60), debounce_seconds (120), wake_grace_seconds (20),
-wake_records (repo paths the start pack's section greps for links). See the skill's SKILL.md.
-Issue and PR link tags are references.repos, the core's setting; this skill reads them there.
+Optional keys under streams.github: operator (the operator's GitHub login; their items carry
+operator: true, and when gh is signed in as them, it keeps their own actions), repos (more repos,
+read directly and polled), org (every repo of an owner, through search), involves (true:
+anything the signed-in account is involved in), watch_state (a log-branch baseline name holding
+a watch list; then $SELF_CMD watch add|remove|list), own_repo (false: do not read the bot's own
+repository), skip_authors, ignore_actors, automated_prefixes (default the bot's mark), cap (50),
+poll_seconds (60), debounce_seconds (120), wake_grace_seconds (20), wake_records (repo paths
+the start pack's section greps for links). See the skill's SKILL.md. Issue and PR link tags are
+references.repos, the core's setting; this skill reads them there.
 
 gh must be signed in as the bot's own GitHub account (gh auth login). Then:
   $CORE_CMD infra install     (the watcher's unit)
@@ -284,12 +300,26 @@ cmd_status() {
   local name; name=$(cfg name)
   [ -n "$name" ] || { echo "error: opsbot.json has no name" >&2; exit 2; }
 
-  # gh: signed in, as whom, and the rate limit left
+  # gh: its version, signed in, as whom, whose account, and the rate limit left
+  local who=""
   if ! command -v "$GH" >/dev/null; then row missing gh "not on PATH" "install the GitHub CLI, then gh auth login as the bot's account"
   else
-    local who; who=$("$GH" api user --jq .login 2>/dev/null)
+    local ver where; ver=$("$GH" --version 2>/dev/null | head -1); where=$(command -v "$GH")
+    if node "$LIB" gh-version "$ver" 2>/dev/null; then row ok gh-version "${ver:-unknown} ($where)"
+    else row differs gh-version "${ver:-no version} at $where; the kit needs $(node "$LIB" gh-min) or later" "asdf plugin add github-cli; asdf install github-cli latest; asdf set -u github-cli latest; then check that command -v gh names ~/.asdf/shims/gh, not /usr/bin/gh"; fi
+    who=$("$GH" api user --jq .login 2>/dev/null)
     if [ -n "$who" ]; then row ok gh "signed in as $who"
     else row missing gh "not signed in, or the token was refused" "gh auth login   (as the bot's own GitHub account)"; fi
+    if [ -n "$who" ]; then
+      local op; op=$(cfg streams.github.operator)
+      if [ -n "$op" ] && [ "${op,,}" = "${who,,}" ]; then
+        row ok account "shared with the operator ($who): their actions are kept; only what the bot marks, and its own branches' pull requests, count as its own"
+      elif [ -z "$op" ] && [ -e "$ROOT/opsbot.d/heartbeat.d/35-github-notifications" ]; then
+        row ok account "shared ($who, whose notifications it reads): only what the bot marks, and its own branches' pull requests, count as its own; set streams.github.operator to say so"
+      else
+        row ok account "the bot's own ($who): what $who does is not reported back to it, nor wakes it"
+      fi
+    fi
     local rate core gql
     rate=$("$GH" api rate_limit --jq '"\(.resources.core.remaining) \(.resources.core.limit) \(.resources.graphql.remaining) \(.resources.graphql.limit)"' 2>/dev/null)
     if [ -z "$rate" ]; then row missing rate-limit "could not be read" "gh auth status"
@@ -300,9 +330,22 @@ cmd_status() {
     fi
   fi
 
+  # the bot's own repository, from origin
+  local own; own=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" own-repo 2>/dev/null)
+  case "$own" in
+    "repo "*)
+      local orepo=${own#repo }
+      if [ -z "$who" ]; then row missing own-repo "$orepo (from origin): not checked, gh cannot read GitHub" "the gh rows above"
+      elif "$GH" api "repos/$orepo" --jq .full_name >/dev/null 2>&1; then row ok own-repo "$orepo (from origin): read by 20-github and polled by the watcher"
+      else row missing own-repo "$orepo (from origin) cannot be read as $who" "give $who access to $orepo, or sign gh in as the bot's account"; fi ;;
+    off) row ok own-repo "off (streams.github.own_repo is false)" ;;
+    *) row missing own-repo "${own#none }: the bot does not hear its own repository" "git remote set-url origin git@github.com:<owner>/<repo>.git, or set streams.github.own_repo to false" ;;
+  esac
+
   # settings
   local problems; problems=$(OPSBOT_ROOT="$ROOT" OPSBOT_CONFIG="$CONFIG" node "$LIB" settings-check 2>&1)
-  if [ -z "$problems" ]; then row ok settings "streams.github is sane"
+  if [ -z "$problems" ]; then
+    if [ -z "$(cfg streams.github)" ]; then row ok settings "streams.github is not set: the own repository only"; else row ok settings "streams.github is sane"; fi
   else while IFS= read -r p; do row differs settings "$p" "edit streams.github in opsbot.json ($SELF_CMD install prints a block)"; done <<<"$problems"; fi
 
   # scripts

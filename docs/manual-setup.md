@@ -52,14 +52,14 @@ limits.
 
 ```bash
 git clone git@github.com:example-org/mybot.git && cd mybot
-npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-host -s opsbot-slack -y
+npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-host -s opsbot-github -s opsbot-slack -y
 ```
 
 `vX.Y.Z` is the latest release on the
 [releases page](https://github.com/JarvusInnovations/opsbots/releases). Installing by tag pins
 the bot to a release, as [updating the kit](operations.md#updating-the-kit) expects. The
 installer's security summary labels `opsbot-host` high risk, because it downloads installers
-and writes systemd units. That is expected. You should see `Installed 3 skills`. The skills land in `.agents/skills/`, linked from
+and writes systemd units. That is expected. You should see `Installed 4 skills`. The skills land in `.agents/skills/`, linked from
 `.claude/skills/`, and are pinned in `skills-lock.json`. Their commands are not on your `PATH`:
 run them as `.agents/skills/<skill>/scripts/<skill>` from the repo root.
 
@@ -75,6 +75,19 @@ run them as `.agents/skills/<skill>/scripts/<skill>` from the repo root.
 operations", "What is in your context" and "Skills and specs" sections, and a `.claude/settings.json` that allows the core's command and the Slack
 post command. It ends with the next steps, every command by its full path. `--dry-run` shows the
 plan first; without `--name`, the bot is named after the repo's directory.
+
+Then let the bot hear its own repository. One command, no settings:
+
+```bash
+.agents/skills/opsbot-github/scripts/opsbot-github install
+```
+
+It copies three scripts into `opsbot.d/`: the input that reads the repository `origin` names
+(pull requests and issues opened, closed, merged and reopened; comments, reviews, review
+requests; the default branch failing its checks), the watcher that wakes the loop within a
+minute when a person acts there, and a section of the start pack. It prints one `wake.files`
+entry; merge it into `opsbot.json` in step 6. The watcher's unit comes with `infra install` in
+step 7. The bot's own comments, pushes and merges are not reported back to it.
 
 `init` writes `loop.mode` as `dispatcher`: the `opus` model, for a bot that mostly watches and
 matches what arrives to known procedures. For a bot you will talk with all day, that links
@@ -103,7 +116,7 @@ dealings with the example.org support desk team.
 printed):
 
 ```bash
-git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json
+git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json opsbot.d .agents .claude/skills skills-lock.json
 git commit -m "feat: mybot scaffold"
 .agents/skills/opsbot-core/scripts/opsbot-core settings validate --head
 bin/start --dry-run
@@ -136,6 +149,7 @@ start the units and check:
 ```bash
 .agents/skills/opsbot-core/scripts/opsbot-core infra install
 .agents/skills/opsbot-slack/scripts/opsbot-slack status
+.agents/skills/opsbot-github/scripts/opsbot-github status
 ```
 
 Every `status` row should say `ok`. A row that does not prints the command that fixes it.

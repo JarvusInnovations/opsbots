@@ -141,7 +141,7 @@ account write access to it. Then clone it and install the skills:
 ```bash
 git clone git@github.com:example-org/mybot.git
 cd mybot
-npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-host -s opsbot-slack -y
+npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-host -s opsbot-github -s opsbot-slack -y
 ```
 
 `vX.Y.Z` is the latest release on the
@@ -149,15 +149,17 @@ npx skills add JarvusInnovations/opsbots#vX.Y.Z -s opsbot-core -s opsbot-host -s
 the bot to that release, and [updating the kit](operations.md#updating-the-kit) moves it on.
 
 `opsbot-slack` is for the control surface this page uses. With WhatsApp or Google Chat, leave
-it out; that surface's guide installs its own skill.
+it out; that surface's guide installs its own skill. `opsbot-github` is in every bot's install:
+with it the bot hears the bot hears its own repository.
 
 `npx skills` shows a security summary. It labels `opsbot-host` high risk, because it downloads
 installers and writes systemd units; that is what it is for. Then:
 
 ```
-◇  Installed 3 skills ───────────────────────────────────╮
+◇  Installed 4 skills ───────────────────────────────────╮
 │  ✓ ./.agents/skills/opsbot-core                        │
 │  ✓ ./.agents/skills/opsbot-host                        │
+│  ✓ ./.agents/skills/opsbot-github                      │
 │  ✓ ./.agents/skills/opsbot-slack                       │
 │    symlinked: Claude Code                              │
 ```
@@ -196,7 +198,7 @@ Then run it without `--dry-run`:
 init: wrote 5 · skipped 0 · bot mybot · surface slack
 root: /home/mybot/mybot
 wrote[5]: opsbot.json,protocols/rule-card.md,bin/start,CLAUDE.md,.claude/settings.json
-next[6]: 1. Replace every TK in /home/mybot/mybot/protocols/rule-card.md and /home/mybot/mybot/CLAUDE.md,"2. cd /home/mybot/mybot && git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json && git commit -m \"feat: mybot scaffold\"",3. /home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core settings validate --head,4. /home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core start --dry-run,...
+next[7]: 1. Replace every TK in /home/mybot/mybot/protocols/rule-card.md and /home/mybot/mybot/CLAUDE.md,"2. cd /home/mybot/mybot && git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json && git commit -m \"feat: mybot scaffold\"",3. /home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core settings validate --head,4. /home/mybot/mybot/.agents/skills/opsbot-core/scripts/opsbot-core start --dry-run,...
 ```
 
 | File | What it is |
@@ -211,6 +213,14 @@ next[6]: 1. Replace every TK in /home/mybot/mybot/protocols/rule-card.md and /ho
 `skipped`, and an existing `opsbot.json` keeps its own names and rule-card path. Without
 `--name`, the bot is named after the repo's directory (`mybot` here). `--surface` is `slack`,
 `whatsapp`, `google-chat`, `discord` or `none` (the default); it picks the allow rule and the last steps.
+
+One of the next steps lets the bot hear its own repository, with no settings:
+`.agents/skills/opsbot-github/scripts/opsbot-github install`. It copies the GitHub input, its
+watcher and a start-pack section into `opsbot.d/`, names the repository it found from `origin`,
+and prints one `wake.files` entry for `opsbot.json`. From then on, a pull request or issue
+opened, merged, commented on or reviewed there, or the default branch failing its checks, is a
+check item, and the watcher wakes the loop for it within a minute. What the bot itself did is
+not reported back to it. Commit `opsbot.d/` with the rest.
 
 ### The rule card
 
@@ -318,7 +328,7 @@ Everything `init` writes, you can write yourself; the files are the same:
 ## 6. Commit, validate and dry-run
 
 ```bash
-git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json .agents .claude/skills skills-lock.json
+git add opsbot.json protocols/rule-card.md bin/start CLAUDE.md .claude/settings.json opsbot.d .agents .claude/skills skills-lock.json
 git commit -m "feat: mybot scaffold"
 $core settings validate --head
 ```
@@ -612,8 +622,9 @@ Close it with `$core cycle end --records 0`. The next `cycle begin` does not sho
 - **More control surfaces**: [WhatsApp](surfaces/whatsapp.md),
   [Google Chat](surfaces/google-chat.md), [Slack](surfaces/slack.md),
   [Discord](surfaces/discord.md).
-- **More inputs**: Gmail and Meet transcripts ([Google](../skills/opsbot-google/README.md)),
-  [GitHub](../skills/opsbot-github/README.md).
+- **More inputs**: Gmail and Meet transcripts ([Google](../skills/opsbot-google/README.md));
+  other repos, an organization, a watch list and failed runs on
+  [GitHub](../skills/opsbot-github/README.md) (its own repository it already hears).
 - **The host**: `.agents/skills/opsbot-host/scripts/opsbot-host status`, then the desktop, the
   browser and the worktree pool ([SKILL.md](../skills/opsbot-host/SKILL.md#how-to-use-it)).
   Each is optional, and `status` has no setting to mark one off, so a bot without them reads

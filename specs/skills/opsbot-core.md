@@ -224,8 +224,10 @@ and every command by the path it runs from (the core's as its help prints it; a 
 `<repo>/.agents/skills/<skill>/scripts/<skill>`), never a bare name that is not on `PATH`:
 fill the TKs in the rule card and `CLAUDE.md`; `git add` the files written plus `.agents`,
 `.claude` and `skills-lock.json`, and commit; `settings validate --head`; `start --dry-run`;
-then, with a surface, `npx skills add` for its skill when it is not installed, its `install`,
-and its guide; with none, the guides to choose from.
+then the GitHub skill's `install` (`npx skills add` for `opsbot-github` first when it is not
+installed), so the bot hears its own repository; then, with a surface, `npx skills add` for its
+skill when it is not installed, its `install`, and its guide; with none, the guides to choose
+from.
 
 The manual path (copy `templates/opsbot.json`, write the card, the shim and the two `.claude`
 files by hand) stays documented; `init` writes nothing a person could not.
@@ -1097,6 +1099,12 @@ exists) works until that tool is upgraded. `settings validate` and `infra status
 `warnings` field, one line per such entry, saying it will go stale and naming the shims
 directory to use in its place (`…/shims`, in the entry's own form). A warning only: it changes
 no exit code and refuses nothing.
+
+**GitHub installed but not hearing.** `opsbot-github` is part of every bot's standard install
+([opsbot-github](opsbot-github.md#the-bots-own-repository)). When it is installed
+(`.agents/skills/opsbot-github` exists) and `opsbot.d/heartbeat.d/20-github` is not,
+`settings validate` prints a `warnings` line saying the bot does not hear its own repository
+and naming the skill's `install`. A warning only, like the one above.
 
 **What `status` says.** A service whose `PATH` differs from the rendered one is
 `path-differs`, and its row names the directories `install` would add (`+`) and drop (`-`).
