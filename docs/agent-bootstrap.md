@@ -352,12 +352,23 @@ sudo -u mybot -i herdr pane list --workspace <the new workspace's id>
 sudo -u mybot -i herdr pane run <pane id> bin/start
 ```
 
-Then check that the loop prompt was submitted. `herdr agent list` shows the session, and
-`herdr agent read <agent> --lines 40` should show a cycle running (`cycle begin`) within a
-minute or two. If the prompt sits typed but not sent, send it again: `$core nudge --now` types
-the loop prompt through herdr, or by hand, `herdr agent prompt <agent> "<the loop prompt>"`
-(the last item of `bin/start --dry-run`'s `argv`). Then rename the agent so the nudge finds it
-by name: `herdr agent rename <agent> mybot`.
+`start` checks that the loop began. Before it launches it marks the checkout trusted for
+Claude Code, so the workspace trust dialog cannot hold the first prompt. After it launches it
+watches for up to two minutes: if the session sits idle with the prompt not sent, it sends it
+once. Read the outcome as the bot, a minute or two after the `pane run`:
+
+```bash
+sudo -u mybot -i bash -c 'cd ~/mybot && bin/start --status'
+```
+
+| Outcome | What to do |
+| --- | --- |
+| `confirmed` | Nothing. `resent` says when `start` had to send the prompt itself |
+| `watching` or `resent` | Look again in a minute |
+| `dialog` | A dialog holds the session. `help` says what to press: have the person attach with `sudo -u mybot -i herdr` and answer it. `start` never types into a dialog |
+| `unconfirmed` | `why` says what it last saw. `herdr agent read <agent> --lines 40` shows the screen. Send the prompt by hand only if it is still unsent: `$core nudge --now` |
+
+Then rename the agent so the nudge finds it by name: `herdr agent rename <agent> mybot`.
 
 If any of this fails, fall back to the person starting it from their own terminal
 ([step 4](#4-say-who-does-what)).
