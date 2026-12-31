@@ -145,6 +145,27 @@ describe("init", () => {
     expect(existsSync(join(root, "..", "card.md"))).toBe(false);
   });
 
+  test("the next steps install the GitHub skill's input, by path, so the bot hears its own repository", () => {
+    const root = emptyRepo();
+    const r = run(root, ["init"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/Hear the bot's own repository: \S+\/opsbot-github\/scripts\/opsbot-github install/);
+  });
+
+  test("settings validate warns when opsbot-github is installed and its input is not; never a refusal", () => {
+    const root = emptyRepo();
+    run(root, ["init"]);
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "scaffold");
+    mkdirSync(join(root, ".agents/skills/opsbot-github"), { recursive: true });
+    const v = run(root, ["settings", "validate"]);
+    expect(v.code).toBe(0);
+    expect(v.out).toContain("opsbot-github is installed but opsbot.d/heartbeat.d/20-github is not");
+    mkdirSync(join(root, "opsbot.d/heartbeat.d"), { recursive: true });
+    writeFileSync(join(root, "opsbot.d/heartbeat.d/20-github"), "#!/bin/sh\n");
+    expect(run(root, ["settings", "validate"]).out).not.toContain("opsbot-github is installed");
+  });
+
   test("--surface slack allows its guarded post and names its install by path", () => {
     const root = emptyRepo();
     const r = run(root, ["init", "--surface", "slack"]);
