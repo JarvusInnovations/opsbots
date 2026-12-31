@@ -144,6 +144,13 @@ a fast cycle. An entry already there as a plain path works, with a full check at
 Optional keys under streams.whatsapp: listen_to, mark_read, trusted, peers, peer_turns,
 peer_posts_per_hour, screen, post_log, lookback, ack_timeout_minutes, wake_grace_seconds (see the skill's SKILL.md).
 
+If you have just linked the account (whatsapp-axi auth link), restart its daemon once, then
+check that it says connected (right after a link the daemon can stay "reconnecting" until it is
+restarted):
+
+  whatsapp-axi daemon restart $acct_arg
+  whatsapp-axi daemon status $acct_arg
+
 Point the account's daemon at the wake file (the operator runs this; install never does):
 
   whatsapp-axi settings set wake_file $wake_abs --account $acct_arg

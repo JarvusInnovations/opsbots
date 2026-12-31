@@ -229,7 +229,19 @@ function daemonOf(j) {
   if (!j || typeof j !== "object") throw new Error("daemon status printed nothing");
   const s = j.service && typeof j.service === "object" ? j.service : {};
   const d = j.daemon && typeof j.daemon === "object" ? j.daemon : {};
-  return { installed: s.installed, active: typeof s.active === "string" ? s.active : undefined, state: typeof d.state === "string" ? d.state : undefined, reason: typeof d.reason === "string" ? d.reason : "" };
+  return { installed: s.installed, active: typeof s.active === "string" ? s.active : undefined, state: typeof d.state === "string" ? d.state : undefined, reason: typeof d.reason === "string" ? d.reason : "", since: typeof d.since === "string" ? d.since : "" };
+}
+/**
+ * How long a daemon may sit in `connecting` before status names the restart. Right after a link,
+ * whatsapp-axi can stay there for good (the link's connection dies with the link request, and the
+ * library's reconnect with it); a restart reconnects from the saved session. Under the grace the
+ * library may still be reconnecting by itself.
+ */
+const RECONNECT_GRACE_MS = 2 * 60 * 1000;
+/** How long a state has lasted, in ms, from its `since`; null when unreadable. */
+function stateAgeMs(since) {
+  const t = Date.parse(since);
+  return Number.isFinite(t) ? Date.now() - t : null;
 }
 /**
  * `doctor --account <name>`: {account?, account_lock?, summary, checks: [{account, check, status,
@@ -739,7 +751,13 @@ function cmdStatusRows() {
       row("missing", "daemon", `not running (${ds.active && ds.active !== "active" ? ds.active : ds.state || "unknown"})${doctor()}`, `whatsapp-axi daemon start ${account}`);
     } else {
       running = true;
-      row("differs", "daemon", `${ds.state}${ds.reason ? ` (${ds.reason})` : ""}, not connected${doctor()}`, `whatsapp-axi doctor${acctFlag}`);
+      const age = ds.state === "connecting" ? stateAgeMs(ds.since) : null;
+      if (age !== null && age > RECONNECT_GRACE_MS) {
+        // stuck reconnecting (most often right after linking): only a restart gets it out
+        row("differs", "daemon", `connecting${ds.reason ? ` (${ds.reason})` : ""} for ${Math.round(age / 60000)} min, not connected: stuck; a restart reconnects it from the saved session`, `whatsapp-axi daemon restart ${account}`);
+      } else {
+        row("differs", "daemon", `${ds.state}${ds.reason ? ` (${ds.reason})` : ""}, not connected${ds.state === "connecting" ? "; look again in two minutes" : ""}${doctor()}`, `whatsapp-axi doctor${acctFlag}`);
+      }
     }
   }
 

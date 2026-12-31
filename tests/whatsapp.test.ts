@@ -1061,6 +1061,8 @@ describe("scripts/opsbot-whatsapp install and status", () => {
     expect(first.out).toContain(`"account": "${ACCOUNT}"`);
     expect(first.out).toContain(`"wake": { "files": [{ "file": "${b.wake}", "inputs": ["25-whatsapp-events"] }] }`);
     expect(first.out).toContain(`whatsapp-axi settings set wake_file ${b.wake} --account ${ACCOUNT}`);
+    // a link ends with a restart (specs/skills/opsbot-whatsapp.md, After linking); install prints it, never runs it
+    expect(first.out).toContain(`whatsapp-axi daemon restart ${ACCOUNT}\n  whatsapp-axi daemon status ${ACCOUNT}`);
     expect(readFileSync(join(b.root, "opsbot.json"), "utf8")).toBe(before);
     expect(b.calls()).toEqual([]); // install asks nothing of whatsapp-axi and changes nothing there
     writeFileSync(join(b.root, "opsbot.d", PIECES[0]!), "changed\n");
@@ -1123,6 +1125,28 @@ describe("scripts/opsbot-whatsapp install and status", () => {
     for (const p of PIECES) expect(row(p)).toMatch(/^missing/);
     expect(row("waker")).toMatch(/^missing/);
     expect(row("wake_grace_seconds")).toMatch(/^differs\s+wake_grace_seconds\s+-5 is not a whole number/);
+  });
+
+  test("status: a daemon stuck connecting past two minutes is a row whose fix is the restart; a fresh one is not", () => {
+    const connecting = (since: string) => ({
+      [`daemon status ${ACCOUNT}`]: ok({ account: ACCOUNT, service: { unit: `whatsapp-axi@${ACCOUNT}.service`, installed: true, enabled: "enabled", active: "active", sub: "running" }, daemon: { state: "connecting", reason: "connection lost; reconnecting", version: "0.2.0", since } }),
+    });
+    const rowsOf = (out: string) => {
+      const ls = out.split("\n");
+      const i = ls.findIndex((l) => l.split(/\s+/)[1] === "daemon");
+      return { row: ls[i] || "", fix: ls[i + 1] || "" };
+    };
+    const stuck = bot({}, { escalate: false, fixtures: connecting(new Date(Date.now() - 10 * 60000).toISOString()) });
+    const s = stuck.run(["status"]);
+    expect(s.code).toBe(1);
+    expect(rowsOf(s.out).row).toMatch(/^differs\s+daemon\s+connecting \(connection lost; reconnecting\) for 10 min, not connected: stuck/);
+    expect(rowsOf(s.out).fix).toContain(`fix: whatsapp-axi daemon restart ${ACCOUNT}`);
+    // status only reads: it names the restart and never runs it
+    expect(stuck.calls().some((c) => c.argv[0] === "daemon" && c.argv[1] === "restart")).toBe(false);
+    const fresh = bot({}, { escalate: false, fixtures: connecting(new Date(Date.now() - 20000).toISOString()) });
+    const f = fresh.run(["status"]);
+    expect(rowsOf(f.out).row).toMatch(/^differs\s+daemon\s+connecting \(connection lost; reconnecting\), not connected; look again in two minutes/);
+    expect(rowsOf(f.out).fix).not.toContain("daemon restart");
   });
 
   test("status: whatsapp-axi missing, too old, or the account absent stops the rows that need it", () => {
