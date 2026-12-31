@@ -44,7 +44,8 @@ The bot's own files the skill reads and writes:
 | `.git/opsbot-log-pending.json` | records made between a check and the cycle's end, or outside a cycle, waiting for the next log commit; readers include them; never committed |
 | `.git/opsbot-log-cache.json`, `.git/opsbot-seen` | the records already read, per sheet tree; the seen keys as a file for heartbeat scripts (`OPSBOT_SEEN`); never committed |
 | `.git/opsbot-cycle.lock` | the writer lock; never committed |
-| `.git/opsbot-{watchdog,watchdog-working,nudge,nudge-now}` | the watchdog's told-once markers (a stop, and a long turn without a cycle) and the nudge cooldowns; never committed |
+| `.git/opsbot-{watchdog,watchdog-working,nudge,nudge-now}` | the watchdog's told-once markers (a stop, and a long turn without a cycle) and the nudge cooldowns; the stop marker holds the silence's start and, on its second line, the cause it was told for (*What the session's screen says*); never committed |
+| `.git/opsbot-limit` | the current limit or sign-in episode, `{kind, line, since, seen, reset, auto, prompted_at, told_at}`, written by the watchdog and the nudge when the session's screen shows a known message, removed by the first cycle logged after it (*What the session's screen says*); never committed |
 | `.git/opsbot-woke` | the last wake from sleep, `{at, woken_at, reason}`: written by the `cycle begin` that ends a sleep, just before it removes `.git/opsbot-sleep`, so the watchdog counts silence from the wake (*The watchdog*); `at` is when the sleep ended, `woken_at` when the wake was typed (null when none was); never committed |
 | `.git/opsbot-sleep` | present while the bot is going down, asleep, or woken and not yet answered: when it was decided and by which command, quiet since when, the earliest due time and what it is, each wake file's line count as the deciding cycle's check started (its wake base), when the sleep began and whether it compacted, the sleep timer's last look, every text the timer typed (`typed`), the wake (when, why, when the event was, whether the prompt landed) and whether an unanswered wake was escalated; removed by `cycle begin`; never committed; ignored while `sleep` is absent from `opsbot.json` |
 | `.scratch/` | the bot's scratch directory for files written to look at and throw away; `cold-start --write` creates it and adds a `.scratch/` line to the repository's `info/exclude` (`git rev-parse --git-path info/exclude`, so a worktree checkout works), never to `.gitignore`; never committed |
@@ -77,9 +78,9 @@ The bot's own files the skill reads and writes:
 | `cadence` | `{hot, warm, quiet_working, quiet, night, cap}` in seconds, plus `working_hours` (`days` as ISO weekday numbers 1–7, `start`, `end` as `HH:MM`) and `night_hours` (`start`, `end`, a span that may cross midnight) in the bot's timezone; every key optional, defaulting to the architecture's table (working hours Monday–Friday 09:00–17:00, night 22:00–07:00); for a dispatcher with `wake.files`, unset `quiet_working` and `quiet` default to `cap`, because its streams wake it and the timer only keeps the cache warm |
 | `lock_max_minutes` | after which a lock is abandoned |
 | `check` | `{full_minutes, tell_after}`: how long after a full check a wake from a wake file may run a fast check ([A fast cycle](#a-fast-cycle)); `0` turns fast checks off (`10`); and how many checks in a row an input must fail before the check says to tell the operator ([A failed input](#a-failed-input)); `1` tells at the first failure (`2`) | `10`, `2` |
-| `liveness` | `{watchdog_minutes, working_minutes, nudge_minutes, nudge_cooldown_minutes, wake_cooldown_minutes, interval_minutes}`: the stop limit (60), how long a session that is mid-turn may go without a cycle before the watchdog notes it (180, or `watchdog_minutes` when that is longer; set, it may not be shorter; *The watchdog*), the quiet limit before a nudge (50; 35 with `loop.schedule: "monitor"`), the nudge's cooldown (50; 35 with `monitor`), the cooldown of `nudge --now` (10), and how often the watchdog and nudge timers fire (10; the nudge runs half an interval after the watchdog) |
+| `liveness` | `{watchdog_minutes, working_minutes, nudge_minutes, nudge_cooldown_minutes, wake_cooldown_minutes, interval_minutes, limit_recheck_minutes}`: the stop limit (60), how long a session that is mid-turn may go without a cycle before the watchdog notes it (180, or `watchdog_minutes` when that is longer; set, it may not be shorter; *The watchdog*), the quiet limit before a nudge (50; 35 with `loop.schedule: "monitor"`), the nudge's cooldown (50; 35 with `monitor`), the cooldown of `nudge --now` (10), how often the watchdog and nudge timers fire (10; the nudge runs half an interval after the watchdog), and how long after a usage limit's reset (or after the nudge's prompt that followed it) the session may stay stopped before the operator is told once (15; *What the session's screen says*) |
 | `sleep` | optional and, until a week's trial on a working bot is read, a trial setting; absent, the bot never sleeps. `{after_minutes, probe_minutes, max_minutes, compact}`: how long the loop must be quiet before it sleeps (60), how often the outside probe looks at the streams while it sleeps (10; 60 at most, so the compaction on the way down lands while the one-hour cache is warm), the longest one sleep may last (480), and whether the session is compacted on the way down (`true`). Requires `loop.schedule: "monitor"`; see *Sleep* below |
-| `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle` and `prompt`. The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name. herdr is the only adapter: a session run anywhere else (a plain terminal, tmux, screen) runs cycles, but the nudge, `wake backstop` and the sleep timer cannot reach it, so a stopped loop stays stopped until a person restarts it. The kit says so rather than failing quietly: `start` prints a `runtime` line when `HERDR_ENV` is not set in its environment (herdr sets it in every pane), and `infra status` prints a `runtime` line saying whether the adapter finds the bot's session now |
+| `runtime` | `{adapter: "herdr", agent: "<name>"}`; the adapter supplies `idle`, `prompt` and `read` (the session's last screen lines: herdr's `pane read --source recent-unwrapped --lines 40` of the bot's pane). The herdr adapter finds the bot's pane by that name first and, when the name is missing (a renamed pane, a restarted herdr), by the one agent whose cwd is the bot's checkout; it prompts the pane, not the name. herdr is the only adapter: a session run anywhere else (a plain terminal, tmux, screen) runs cycles, but the nudge, `wake backstop` and the sleep timer cannot reach it, so a stopped loop stays stopped until a person restarts it. The kit says so rather than failing quietly: `start` prints a `runtime` line when `HERDR_ENV` is not set in its environment (herdr sets it in every pane), and `infra status` prints a `runtime` line saying whether the adapter finds the bot's session now |
 | `streams.<name>` | per-stream values a heartbeat script reads (postures, ids, lookbacks); the script is found by name in `opsbot.d/heartbeat.d/`, not listed here |
 | `console` | optional; `{ask_check: {sheet, open, id_field, id_pattern, tells, operator}}`: the Stop hook that refuses a question put to the operator only in the terminal; see *The console, and the record* |
 | `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
@@ -166,15 +167,15 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | `cold-start [--write] [--transcript <jsonl>]` | prints the pack: the rule card; the kit's own sections (`references/pack/*.md` shipped with the skill, in order, whole: house writing style, delivering a file where it was asked for, the console and the record, issue and pull request references with the bot's tags from `references.repos` when set, look before you ask, mentions and attention, promised times, delegation rubric, worktrees, changing yourself); then, when the SessionStart hook payload on stdin names a `transcript_path` (or `--transcript` does), a "Before this start" section read from the bot's own session log since its last compaction (the whole log, its first entry included, when it has none) through `agent-recall-axi` (bundled; the kit's own text reader is the fallback when the library cannot read the log): the operator's messages verbatim (the highest-authority record of intent; the loop prompt excluded, since the nudge and the bot's wakeups type it), newest kept whole within their share and the rest counted with the exact command that prints them; the last tool calls with their status as data; and the bot's last statements flagged as its own claims, each layer with its own share so one long message cannot crowd out the others, capped at 4 000 bytes; then every script in `wake.d/` in order (each prints one section); then the 48 h log summary (with one more line when the memory review is due, a few lines naming the other due routines, and the `worktrees` line when anything is stale) and the untrusted-memory line, which names the memory files too; `--write` first makes sure `.scratch/` exists and is excluded, then writes the pack file and sets pending there | 0 |
 | `gate check` | the PreToolUse body: exit 0 when nothing is pending or the pending pack was read whole; otherwise prints the deny reason and exits 2 | 0 · 2 |
 | `lock status | release` | shows or releases the lock (release refuses another live process's lock without `--abandon`) | 0 · 1 |
-| `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · session-ended · stopped`; times default to now; end closes the open one | 0 |
-| `watchdog [--dry-run]` | counts silence from the later of the last cycle and the last wake from sleep; past `watchdog_minutes` it says alive while a cycle holds the checkout, and while the session is mid-turn up to `working_minutes`, notes a longer turn once, and otherwise escalates once per outage through `escalate.d/` and records a `stopped` outage from the start of the silence; records the end when cycles resume ([The watchdog](#the-watchdog)). While `.git/opsbot-sleep` exists it says asleep and escalates nothing (the sleep timer watches a wake), but still records the end of an outage that cycles have closed | 0 · 1 could not escalate (no script, or every one failed) |
-| `nudge [--now [--reason TEXT]] [--dry-run]` | if quiet past `nudge_minutes`, no lock, cooldown passed, and the runtime reports idle, re-issues `loop.prompt` verbatim through the runtime adapter; `--now` skips the quiet test and has its own shorter cooldown | 0 · 1 |
+| `outage record <kind> [--note] [--started] [--ended]` / `outage end [--ended]` / `outage list` | `failed-turn · refused · plan-limit · sign-in · session-ended · stopped`; times default to now; end closes the open one | 0 |
+| `watchdog [--dry-run]` | counts silence from the later of the last cycle and the last wake from sleep; past `watchdog_minutes` it says alive while a cycle holds the checkout, and while the session is mid-turn up to `working_minutes`, notes a longer turn once, and otherwise escalates once per outage through `escalate.d/` and records a `stopped` outage from the start of the silence; records the end when cycles resume ([The watchdog](#the-watchdog)). When the session's screen shows a usage limit, a spend limit or an expired sign-in, the message, the line and the outage's kind name that cause instead ([What the session's screen says](#what-the-sessions-screen-says)). While `.git/opsbot-sleep` exists it says asleep and escalates nothing (the sleep timer watches a wake), but still records the end of an outage that cycles have closed | 0 · 1 could not escalate (no script, or every one failed) |
+| `nudge [--now [--reason TEXT]] [--dry-run]` | if quiet past `nudge_minutes`, no lock, cooldown passed, and the runtime reports idle, re-issues `loop.prompt` verbatim through the runtime adapter; `--now` skips the quiet test and has its own shorter cooldown. Either holds off while the session's screen shows a limit or sign-in message, prompts once after a stated reset time has passed, and tells the operator once when the session is still stopped `limit_recheck_minutes` later ([What the session's screen says](#what-the-sessions-screen-says)) | 0 · 1 |
 | `worktree get [--branch <name>] [--base <branch>] [--label <text>] [--repo <path>] [--no-fetch]` | leases a worktree from the pool under the configured root for the bot's checkout or another repository, and prints its path and lease id; see *Worktrees* | 0 · 1 treehouse failed · 2 bad flag or setting |
 | `worktree return <path\|lease id> [--force]` | returns a leased worktree to the pool only when nothing would be lost, else refuses naming what is in it; `--force` discards uncommitted changes and lets treehouse stop its processes; see *Worktrees* | 0 · 1 refused or failed · 2 |
 | `worktree guard` | the `PreToolUse` body on `Bash`: refuses a command that would run `git worktree add`, naming what to run instead; see *Worktrees* | 0 · 2 refused |
 | `worktree create-hook` / `worktree remove-hook` | the `WorktreeCreate` and `WorktreeRemove` bodies: Claude Code's own worktrees become leases from the pool; see *Worktrees* | 0 · 1 |
 | `worktrees [--prune] [--json-out <path>]` | the pool (who holds each worktree), the strays (a worktree outside the pool, a clone of the bot's repository in a temporary place) and the processes left running; `--prune` removes the safe strays and runs treehouse's prune on the pool, and stops no process; see *Worktrees* | 0 |
-| `infra install | uninstall | status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. `status` also prints a `runtime` line: whether the adapter finds the bot's session now (herdr's pane and status), or, when it does not (herdr missing, or no herdr agent by that name or in the checkout), that the nudge cannot reach the session and the session should run in herdr; it is information, not a unit problem, and changes no exit code. Every service carries `Environment=PATH=` with the rendered `PATH`: `host.path_prepend`, then the bot user's login `PATH` ([The units' PATH](#the-units-path)). Before writing, `install` checks every command the units need against it and refuses (exit 1, nothing written) when one that resolves now would be lost; `--dry-run` prints the same check, the directories each installed `PATH` would gain and lose, and exits 1 when `install` would refuse. `status` marks a service whose `PATH` differs from the rendered one `path-differs`, with the directories it would gain and lose; it recommends `install` only when the check passes, and otherwise names the commands that would be lost and the fix instead. A `commands` field says whether every needed command resolves. `status` also prints an `escalate` field when `opsbot.d/escalate.d/` holds no script: the watchdog and the sleep timer then cannot tell anyone the loop stopped, with the fix (a channel skill's `install` adds one; `opsbot-slack` and `opsbot-whatsapp` do). Neither changes the exit code. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
+| `infra install | uninstall | status [--dry-run]` | renders and enables the watchdog and nudge timers, plus one service or timer per script in `monitor.d/`, plus, only when `sleep` is set, the sleep timer (`sleep tick` every `probe_minutes`), with this repo's paths; `status` compares each installed unit with what `install` would render now and says which are stale, and with `sleep` set prints the sleep state as home does. `status` also prints a `runtime` line: whether the adapter finds the bot's session now (herdr's pane and status, and the cause when its screen shows a limit or sign-in message, as the watchdog words it), or, when it does not (herdr missing, or no herdr agent by that name or in the checkout), that the nudge cannot reach the session and the session should run in herdr; it is information, not a unit problem, and changes no exit code. Every service carries `Environment=PATH=` with the rendered `PATH`: `host.path_prepend`, then the bot user's login `PATH` ([The units' PATH](#the-units-path)). Before writing, `install` checks every command the units need against it and refuses (exit 1, nothing written) when one that resolves now would be lost; `--dry-run` prints the same check, the directories each installed `PATH` would gain and lose, and exits 1 when `install` would refuse. `status` marks a service whose `PATH` differs from the rendered one `path-differs`, with the directories it would gain and lose; it recommends `install` only when the check passes, and otherwise names the commands that would be lost and the fix instead. A `commands` field says whether every needed command resolves. `status` also prints an `escalate` field when `opsbot.d/escalate.d/` holds no script: the watchdog and the sleep timer then cannot tell anyone the loop stopped, with the fix (a channel skill's `install` adds one; `opsbot-slack` and `opsbot-whatsapp` do). Neither changes the exit code. The bot's units are the regular files in the user unit directory named `opsbot-<name>-…` and ending `.service` or `.timer`: `install` removes those it no longer renders, `uninstall` removes them all, and neither touches a directory (a drop-in such as `opsbot-<name>-.service.d/`) or any other file there | 0 · 1 |
 | `hook install | uninstall | status` | registers the SessionStart (`cold-start --write`) and PreToolUse (`gate check`) hooks in a settings file, project scope by default, for a bot that wants them there (every session in the repo then gets them); without it `start` passes them. `status` lists all five hooks: each cold-start hook `installed` (or `differs`) in this file, `in <file>` when another settings file the session loads carries it, else `start`; each worktree hook `installed` or `start`; and, run inside a session, whether this session carries `start`'s marks | 0 |
 | `hooks list [--point P]` | every script that will run at each lifecycle point, in order, with its source | 0 |
 | `log tail [--n N]` | the last N cycle lines, one per row | 0 |
@@ -1209,10 +1210,104 @@ the wake.
    message, every `escalate.d/` script runs with `OPSBOT_ESCALATE_LEVEL=urgent`, once per
    outage (the marker `.git/opsbot-watchdog` holds the silence's start), and a `stopped` outage
    is recorded **from the start of the silence**: after a wake, from the wake, never from the
-   last cycle before the sleep.
+   last cycle before the sleep. When the session's screen names the cause (a usage limit, a
+   spend limit, a sign-in), the page and the outage say so ([What the session's screen
+   says](#what-the-sessions-screen-says)).
 
 When cycles resume, the next run records the end of an open outage at the first cycle after it
 (also while asleep). `--dry-run` decides and prints, and writes and tells nothing.
+
+### What the session's screen says
+
+Over one week every running bot stopped at least once because its Claude Code session hit a
+usage limit, an organization spend limit, or needed a new sign-in. The watchdog paged
+"stopped", or "waiting at a permission or question dialog", and "nothing outside the session
+shows why", while the cause and the reset time were on the session's screen. One bot was down
+26 hours.
+
+**The read.** The watchdog, once it has decided *stopped* (step 4), and the nudge, before it
+prompts, read the session's last 40 screen lines through the runtime (`read`) and classify
+them. The newest line that matches wins, so a message the session has since moved past is
+not read over a newer one. A screen that cannot be read changes nothing: the decision is
+today's.
+
+**The kinds.** One table in the source holds every known message, each with a captured
+fixture in the tests. A pattern tolerates the model's name, curly or straight apostrophes,
+and the date and time formats below. A new message is one new row.
+
+| Kind | Messages (examples) | Outage kind |
+| --- | --- | --- |
+| `usage-limit` | `You've hit your <model> limit · resets Dec 24`, `You've hit your limit · resets 3pm (<zone>)`, `5-hour limit reached ∙ resets 3pm`, `<model> limit reached`, `Usage limit reached · set to continue automatically at …`, `Claude usage limit reached. Your limit will reset at 3pm`, `You've reached your weekly limit. It resets Tue at 9am`, `You've reached your team's shared daily usage limit` | `plan-limit` |
+| `spend-limit` | `You've hit your org's monthly spend limit`, `You've hit your monthly spend limit`, `spend limit reached`, `You're out of usage credits`, `credit balance is too low` | `plan-limit` |
+| `sign-in` | `Login expired`, `Not logged in`, `Please run /login`, `OAuth token has expired`, `Invalid API key`, `Claude can't use thinking from another organization` | `sign-in` |
+| `unknown-dialog` | none of the above: the session is blocked at some other dialog, or nothing on the screen says why | `stopped`, as before |
+
+Messages that name a limit but do not stop the session (`Context limit reached`, `Fast limit
+reached`, a subagent or budget limit, an "approaching" warning) are not matched.
+
+**The reset time.** Read from the matched line and the two after it: `resets` / `reset at` /
+`resets on` / `continue automatically at` followed by a time (`3pm`, `3:30 PM`, `15:00`), a
+weekday, a month and day (`Dec 24`, `December 24, 2026`), any of these together, and an
+optional `(<IANA zone>)`, or `in <n> hours/minutes`. With no zone stated it is the bot's
+`timezone`. It is the first such moment after the last cycle (the message was printed after
+it), so a reset that has passed is never moved to tomorrow. A stated day with no time is the
+whole day: the reset is due from its start and certain by its end. The episode keeps the
+reset it first read; a later read does not move it. `set to continue automatically` marks the
+episode `auto`.
+
+**The episode.** `.git/opsbot-limit` holds the kind, the matched line, the start of the silence
+(`since`), when it was first seen, the reset, `auto`, and what has been done about it. A screen
+showing a different kind replaces it; a screen showing no known kind removes it; the first
+cycle logged after it was seen removes it.
+
+**The watchdog's page**, for the three known kinds, is one message through every `escalate.d/`
+script at level `urgent`, saying in plain words:
+
+- the cause and the line the screen shows, verbatim;
+- since when (the start of the silence, in the bot's timezone) nothing has been read or answered;
+- for `usage-limit`, the reset in the bot's timezone, or that the screen states none (`/usage`
+  in the bot's pane shows it); what to do: wait until then, the nudge prompts the session
+  again after it; or, with `auto`, that the session is set to continue on its own then and the
+  nudge checks `limit_recheck_minutes` later;
+- for `spend-limit`, what to do: raise the limit (an organization's, by its admin), then type
+  the loop prompt in the bot's pane or run `nudge --now`;
+- for `sign-in`, what to do: run `/login` in the bot's pane, signed in to the organization the
+  bot runs under, then `nudge --now`; for the other-organization line, that the session is
+  signed in to a different organization and the thinking it wrote before cannot be used under
+  this sign-in;
+- that the watchdog will not repeat it unless the cause changes.
+
+The kit states the message the tool printed and what to do. It never comments on plans or
+pricing.
+
+**Once per episode.** The stop marker's second line is the kind it was told for (`stopped` for
+today's message; a marker with no second line is `stopped`). The same silence and the same
+kind: `already told`. The same silence and a different kind: a second page, opening `The cause
+changed:`, and the open outage is ended now and a new one of the new kind recorded from now,
+so the outages count by cause. A first page records the outage from the start of the silence
+with its kind (`plan-limit` for both limits, `sign-in`, or `stopped`), and its note carries the
+line. The watchdog's own line says the cause (`stopped since <time> · usage limit, resets
+<time> · the operator told`), as does `infra status`'s `runtime` line.
+
+**Resume, in the nudge** (plain and `--now`; the quiet test, the lock and the cooldown hold as
+before). With a known kind on the screen:
+
+1. `sign-in`, `spend-limit`, or a usage limit with no reset stated: no prompt
+   (`nothing · <cause>`): a prompt cannot succeed until a person acts, and the watchdog has told
+   them.
+2. A usage limit before its reset: no prompt (`nothing · usage limit, resets <time>`).
+3. `auto`, past the reset: no prompt; the session continues on its own. When it is still
+   stopped `limit_recheck_minutes` after the reset's end (no cycle since), the operator is told
+   once that it did not continue (a prompt hook can refuse the automatic continue; see the
+   operations guide), with how to continue it (`nudge --now`, which then prompts).
+4. Past the reset, not yet prompted: the session is prompted with `loop.prompt`, as an ordinary
+   nudge, with no page (`nudged <agent> after the usage limit's reset at <time>`). Once only per
+   episode; a session at a dialog (the limit's own menu) is not prompted and falls to 5.
+5. Prompted (or at a dialog) and still stopped `limit_recheck_minutes` after the prompt (or
+   after the reset's end): the operator is told once, at level `urgent`, that the session is
+   still stopped after the reset, with the screen's line.
+
+What the nudge tells is recorded in the episode (`told_at`), so it is said once.
 
 ## The live wake
 
