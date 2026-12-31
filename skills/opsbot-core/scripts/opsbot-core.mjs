@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-177-gcf9602f" : "dev";
+    VERSION = true ? "v0.24.0-238-g7ac142a" : "dev";
   }
 });
 
@@ -1956,7 +1956,7 @@ var init_reference = __esm({
           { usage: "lock status | lock release [--abandon]", summary: "Show the writer lock, or release it (another live process's only with `--abandon`)." },
           {
             usage: "outage record <kind> [--note TEXT] [--started ISO] [--ended ISO] | outage end | outage list",
-            summary: "Record, close or list outages: failed-turn, refused, plan-limit, session-ended, stopped."
+            summary: "Record, close or list outages: failed-turn, refused, plan-limit, sign-in, session-ended, stopped."
           },
           { usage: "log tail [--n N]", summary: "The last N cycle-log lines (default 10)." },
           { usage: "log append <ledger> | posts/<channel>", summary: "Append the JSON record(s) on stdin to a ledger declared in `log.ledgers` (each must carry its declared fields) or to a channel's post log. Inside a cycle it rides the cycle's commit; outside, it is its own commit. Never the working tree." },
@@ -4711,7 +4711,8 @@ var init_settings = __esm({
       nudge_minutes: 50,
       nudge_cooldown_minutes: 50,
       wake_cooldown_minutes: 10,
-      interval_minutes: 10
+      interval_minutes: 10,
+      limit_recheck_minutes: 15
     };
     MONITOR_NUDGE_MINUTES = 35;
     NAME_RE2 = /^[a-z][a-z0-9-]{0,31}$/;
@@ -5003,7 +5004,7 @@ var init_state = __esm({
     init_repo();
     init_log();
     LOCK_NAME = "opsbot-cycle.lock";
-    OUTAGE_KINDS = ["failed-turn", "refused", "plan-limit", "session-ended", "stopped"];
+    OUTAGE_KINDS = ["failed-turn", "refused", "plan-limit", "sign-in", "session-ended", "stopped"];
     CHECK_OUTCOMES = ["nothing-new", "new", "degraded"];
     CYCLE_OUTCOMES = [...CHECK_OUTCOMES, "finished"];
   }
@@ -8404,14 +8405,14 @@ function zoneOffset(instant, tz) {
   return asUtc - Math.floor(instant / 1e3) * 1e3;
 }
 function zonedTime(year, month, day, hour, minute, second, tz) {
-  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
-  const before = zoneOffset(wall - DAY_MS, tz);
-  const after = zoneOffset(wall + DAY_MS, tz);
-  const candidates2 = [.../* @__PURE__ */ new Set([before, after])].map((off) => wall - off).filter((instant) => zoneOffset(instant, tz) === wall - instant).sort((a, b) => a - b);
+  const wall2 = Date.UTC(year, month - 1, day, hour, minute, second);
+  const before = zoneOffset(wall2 - DAY_MS, tz);
+  const after = zoneOffset(wall2 + DAY_MS, tz);
+  const candidates2 = [.../* @__PURE__ */ new Set([before, after])].map((off) => wall2 - off).filter((instant) => zoneOffset(instant, tz) === wall2 - instant).sort((a, b) => a - b);
   if (candidates2.length)
     return new Date(candidates2[0]);
-  let lo = wall - Math.max(before, after);
-  let hi = wall - Math.min(before, after);
+  let lo = wall2 - Math.max(before, after);
+  let hi = wall2 - Math.min(before, after);
   while (hi - lo > 1e3) {
     const mid = lo + Math.floor((hi - lo) / 2e3) * 1e3;
     if (zoneOffset(mid, tz) === before)
@@ -10433,7 +10434,7 @@ function matcher(cq, q, tally, afterSeq = 0) {
     }
   };
 }
-async function verify(session, table, seqs, observe) {
+async function verify(session, table, seqs, observe2) {
   const groups = /* @__PURE__ */ new Map();
   for (const seq of seqs) {
     const cp = startFor(table, seq);
@@ -10452,11 +10453,11 @@ async function verify(session, table, seqs, observe) {
       const evs = claudeCode.classify(entry, ctx);
       if (g.seqs.has(line.seq))
         for (const ev of evs)
-          observe.event(ev, entry);
+          observe2.event(ev, entry);
     }
   }
 }
-async function readSpan(session, table, from, to, observe) {
+async function readSpan(session, table, from, to, observe2) {
   const cp = startFor(table, from);
   const ctx = seedContext(session, cp, table);
   for await (const line of readLines(session.path, { startOffset: cp.offset, startSeq: cp.seq, endSeq: to + 1 })) {
@@ -10468,10 +10469,10 @@ async function readSpan(session, table, from, to, observe) {
     const evs = claudeCode.classify(entry, ctx);
     if (line.seq >= from)
       for (const ev of evs)
-        observe.event(ev, entry);
+        observe2.event(ev, entry);
   }
 }
-async function scan(session, observe) {
+async function scan(session, observe2) {
   const ctx = newContext(session);
   for await (const line of readLines(session.path)) {
     if (line.partial)
@@ -10479,7 +10480,7 @@ async function scan(session, observe) {
     const entry = claudeCode.parse(line);
     if (entry)
       for (const ev of claudeCode.classify(entry, ctx))
-        observe.event(ev, entry);
+        observe2.event(ev, entry);
   }
 }
 async function recallSession(session, cq, phrase, q, cache) {
@@ -13848,6 +13849,12 @@ function fakeAdapter(file) {
       appendFileSync2(`${file}.prompts`, `${JSON.stringify(text)}
 `);
       return { ok: true };
+    },
+    read() {
+      const s = state();
+      const e = s.read_error ?? s.error;
+      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
+      return { ok: true, text: typeof s.screen === "string" ? s.screen : "" };
     }
   };
 }
@@ -13881,13 +13888,248 @@ var init_runtime = __esm({
         if (r.code === 0) return { ok: true };
         return { ok: false, ...herdrError(`${r.stderr}
 ${r.stdout}`) };
+      },
+      read(agent, lines) {
+        const h = herdrResolve(agent);
+        if (!h.ok) return h;
+        const r = run("herdr", ["pane", "read", h.pane, "--source", "recent-unwrapped", "--lines", String(lines), "--format", "text"]);
+        if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+        if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+        return { ok: true, text: r.stdout };
+      }
+    };
+  }
+});
+
+// src/opsbot-core/screen.ts
+import { existsSync as existsSync21, readFileSync as readFileSync20, rmSync as rmSync8, writeFileSync as writeFileSync14 } from "node:fs";
+function classifyScreen(text, o) {
+  const lines = text.split("\n").map((l) => straight(l).trim()).filter((l) => l).slice(-SCREEN_LINES);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    const row = MESSAGES.find((m) => m.pattern.test(line));
+    if (!row) continue;
+    const after = lines.slice(i);
+    let auto = false;
+    for (const l of after) {
+      if (AUTO_ON.test(l)) auto = true;
+      else if (AUTO_OFF.test(l)) auto = false;
+    }
+    const reset = row.kind === "usage-limit" ? parseReset(after.slice(0, 3).join(" \xB7 "), o.anchor, o.timezone) : null;
+    return { kind: row.kind, ...row.detail ? { detail: row.detail } : {}, line: line.slice(0, 300), reset, auto: row.kind === "usage-limit" && auto };
+  }
+  return null;
+}
+function wall(ms, zone) {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short" });
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { y: Number(p.year), m: Number(p.month), d: Number(p.day), h: Number(p.hour) % 24, mi: Number(p.minute), wd: DAYS.indexOf(String(p.weekday).slice(0, 3).toLowerCase()) };
+}
+function zonedToUtc(y, m, d, h, mi, zone) {
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  const offset = (t) => {
+    const w = wall(t, zone);
+    return Date.UTC(w.y, w.m - 1, w.d, w.h, w.mi) - Math.floor(t / 6e4) * 6e4;
+  };
+  let r = guess - offset(guess);
+  const second = guess - offset(r);
+  if (second !== r) r = second;
+  return r;
+}
+function parseReset(text, anchor, timezone) {
+  const at = RESET_WORDS.exec(text);
+  if (!at) return null;
+  let rest = text.slice(at.index + at[0].length);
+  const said = rest.split(/\s+[·•∙|]\s+|\.\s|\s+-\s+/)[0].trim().replace(/\.$/, "");
+  let weekday = null;
+  let month = null;
+  let day = null;
+  let year = null;
+  let hour = null;
+  let minute = 0;
+  let zone = null;
+  let relative7 = null;
+  for (let n = 0; n < 6; n++) {
+    rest = rest.replace(/^(?:,|at\b|on\b|\s)+/i, "");
+    let m;
+    if ((m = /^in\s+(?:(\d+)\s*(?:h|hr|hrs|hours?)\b)?\s*(?:(\d+)\s*(?:m|min|mins|minutes?)\b)?/i.exec(rest)) && (m[1] || m[2])) {
+      relative7 = (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 6e4;
+    } else if (m = /^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?(?=[\s,]|$)/i.exec(rest)) {
+      weekday = DAYS.indexOf(m[1].toLowerCase());
+    } else if (m = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4})\b)?/i.exec(rest)) {
+      month = MONTHS.indexOf(m[1].toLowerCase()) + 1;
+      day = Number(m[2]);
+      if (m[3]) year = Number(m[3]);
+    } else if (m = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s?m\.?(?=[\s,).·]|$)/i.exec(rest)) {
+      hour = Number(m[1]) % 12 + (m[3].toLowerCase() === "p" ? 12 : 0);
+      minute = Number(m[2] ?? 0);
+    } else if (m = /^(\d{1,2}):(\d{2})\b/.exec(rest)) {
+      hour = Number(m[1]);
+      minute = Number(m[2]);
+    } else if (m = /^\(([A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+|UTC|GMT)\)/.exec(rest)) {
+      if (isZone(m[1])) zone = m[1];
+    } else {
+      break;
+    }
+    rest = rest.slice(m[0].length);
+  }
+  const z = zone ?? timezone;
+  const iso2 = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const out = (from, until) => ({ from: iso2(from), until: iso2(until), text: said, zone: z });
+  if (relative7 !== null) return out(anchor + relative7, anchor + relative7);
+  if (hour === null && month === null && weekday === null) return null;
+  const a = wall(anchor, z);
+  const moment = (y, mo, d2, h, mi) => zonedToUtc(y, mo, d2, h, mi, z);
+  const end = (y, mo, d2) => hour === null ? moment(y, mo, d2 + 1, 0, 0) : moment(y, mo, d2, hour, minute);
+  const start = (y, mo, d2) => hour === null ? moment(y, mo, d2, 0, 0) : moment(y, mo, d2, hour, minute);
+  if (month !== null && day !== null) {
+    let y = year ?? a.y;
+    if (year === null && end(y, month, day) < anchor) y += 1;
+    return out(start(y, month, day), end(y, month, day));
+  }
+  let d = a.d;
+  if (weekday !== null) d += (weekday - a.wd + 7) % 7;
+  if (end(a.y, a.m, d) < anchor) d += weekday !== null ? 7 : 1;
+  return out(start(a.y, a.m, d), end(a.y, a.m, d));
+}
+function episodePath(root) {
+  return gitPath(root, "opsbot-limit");
+}
+function readEpisode(root) {
+  const f = episodePath(root);
+  if (!existsSync21(f)) return null;
+  try {
+    const v = JSON.parse(readFileSync20(f, "utf8"));
+    return v && typeof v.kind === "string" && typeof v.seen === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+function writeEpisode(root, e) {
+  writeFileSync14(episodePath(root), `${JSON.stringify(e)}
+`);
+}
+function clearEpisode(root) {
+  rmSync8(episodePath(root), { force: true });
+}
+function observe(root, c, o) {
+  let previous = readEpisode(root);
+  if (previous && o.lastCycle && o.lastCycle > previous.seen) {
+    if (o.write) clearEpisode(root);
+    previous = null;
+  }
+  if (!c) {
+    if (previous && o.write) clearEpisode(root);
+    return { episode: null, previous };
+  }
+  if (previous && previous.kind === c.kind && (previous.detail ?? null) === (c.detail ?? null)) {
+    const kept = { ...previous, reset: previous.reset ?? c.reset, auto: previous.auto || c.auto };
+    if (o.write && (kept.reset !== previous.reset || kept.auto !== previous.auto)) writeEpisode(root, kept);
+    return { episode: kept, previous };
+  }
+  const e = { kind: c.kind, ...c.detail ? { detail: c.detail } : {}, line: c.line, since: o.since, seen: o.now, reset: c.reset, auto: c.auto, prompted_at: null, told_at: null };
+  if (o.write) writeEpisode(root, e);
+  return { episode: e, previous };
+}
+function outageKindOf(kind) {
+  return kind === "usage-limit" || kind === "spend-limit" ? "plan-limit" : kind === "sign-in" ? "sign-in" : "stopped";
+}
+function resetWords(r, timezone) {
+  const from = parseIso(r.from);
+  if (r.from === r.until) return humanTime(from, timezone);
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: r.zone, weekday: "short", month: "short", day: "numeric" }).format(new Date(from));
+  return `on ${day} (the screen gives no time of day)`;
+}
+function shortCause(e, timezone) {
+  if (e.kind === "spend-limit") return "spend limit";
+  if (e.kind === "sign-in") return e.detail === "other-organization" ? "signed in to another organization" : "sign-in needed";
+  if (!e.reset) return "usage limit, no reset stated";
+  const r = resetWords(e.reset, timezone);
+  return `usage limit, resets ${r.startsWith("on ") ? r.slice(3) : r}${e.auto ? ", set to continue automatically" : ""}`;
+}
+function limitPage(o) {
+  const e = o.episode;
+  const since2 = humanTime(parseIso(o.since) ?? Date.now(), o.timezone);
+  const who = `${o.mark} ${o.changed ? "The cause changed: " : ""}${o.name}`;
+  const nudge = `\`${o.core} nudge --now\``;
+  const lines = [];
+  if (e.kind === "usage-limit") {
+    lines.push(`${who} stopped at a usage limit. The session's screen says: "${e.line}"`);
+    lines.push(`No cycle has run since ${since2}, so nothing has been read or answered since then.`);
+    if (!e.reset) {
+      lines.push("The screen states no reset time; /usage in the bot's pane shows it.");
+      lines.push(`What to do: wait for the reset, then type the loop prompt in the bot's pane or run ${nudge}.`);
+    } else if (e.auto) {
+      const r = resetWords(e.reset, o.timezone);
+      lines.push(`The limit resets ${r}, and the session is set to continue automatically then.`);
+      lines.push(`What to do: wait until then. The nudge checks ${o.recheck} minutes after the reset and tells you if the session did not continue.`);
+    } else {
+      const r = resetWords(e.reset, o.timezone);
+      lines.push(`The limit resets ${r}.`);
+      lines.push(`What to do: wait until then. The nudge prompts the session again after the reset and tells you if it is still stopped ${o.recheck} minutes later.`);
+    }
+  } else if (e.kind === "spend-limit") {
+    lines.push(`${who} stopped at a spend limit. The session's screen says: "${e.line}"`);
+    lines.push(`No cycle has run since ${since2}, so nothing has been read or answered since then.`);
+    lines.push(`What to do: raise the limit (an organization's limit is raised by its admin), then type the loop prompt in the bot's pane or run ${nudge}.`);
+  } else if (e.detail === "other-organization") {
+    lines.push(`${who}'s session is signed in to a different organization than the one it ran under. The session's screen says: "${e.line}"`);
+    lines.push(`No cycle has run since ${since2}, so nothing has been read or answered since then. The thinking the session wrote before cannot be used under this sign-in.`);
+    lines.push(`What to do: run /login in the bot's pane and sign in to the organization the bot runs under, then run ${nudge}.`);
+  } else {
+    lines.push(`${who} needs a new sign-in. The session's screen says: "${e.line}"`);
+    lines.push(`No cycle has run since ${since2}, so nothing has been read or answered since then.`);
+    lines.push(`What to do: run /login in the bot's pane, signed in to the organization the bot runs under, then run ${nudge}.`);
+  }
+  lines.push("The watchdog will not repeat this unless the cause changes.");
+  return lines.join("\n");
+}
+var MESSAGES, AUTO_ON, AUTO_OFF, SCREEN_LINES, straight, MONTHS, DAYS, RESET_WORDS, isZone;
+var init_screen = __esm({
+  "src/opsbot-core/screen.ts"() {
+    "use strict";
+    init_repo();
+    MESSAGES = [
+      // spend limits: someone must raise the limit
+      { kind: "spend-limit", pattern: /\b(?:hit|reached) your (?:[\w'.-]+ )?(?:monthly )?spend limit\b/i, example: "You've hit your org's monthly spend limit" },
+      { kind: "spend-limit", pattern: /\bspend limit reached\b/i, example: "Organization spend limit reached" },
+      { kind: "spend-limit", pattern: /\bout of usage credits\b/i, example: "You're out of usage credits. Run /usage-credits to continue or switch models with /model." },
+      { kind: "spend-limit", pattern: /\bcredit balance is too low\b/i, example: "API Error: 400 Your credit balance is too low to access the Anthropic API." },
+      // sign-in: someone must run /login
+      { kind: "sign-in", pattern: /\bcan't use (?:its |the )?(?:earlier )?thinking from another organization\b|\bsigned in to another organization, so Claude can't use it\b/i, detail: "other-organization", example: "Claude can't use thinking from another organization" },
+      { kind: "sign-in", pattern: /\bLogin expired\b/i, example: "Login expired \xB7 Run /login" },
+      { kind: "sign-in", pattern: /\bNot logged in\b/i, example: "Not logged in \xB7 Please run /login" },
+      { kind: "sign-in", pattern: /\bOAuth token (?:has )?(?:expired|been revoked|revoked)\b/i, example: "API Error: 401 OAuth token has expired. Please obtain a new token or refresh your existing token." },
+      { kind: "sign-in", pattern: /\bInvalid API key\b/i, example: "Invalid API key \xB7 Please run /login" },
+      { kind: "sign-in", pattern: /\bexpired\b.*\/login\b|\bPlease run \/login\b/i, example: "Your session has expired. Please run /login to sign in again." },
+      // usage limits: wait for the reset
+      { kind: "usage-limit", pattern: /\bYou've hit your (?!fast limit)(?:[\w'.-]+ ){0,3}?limit\b/i, example: "You've hit your Fable limit \xB7 resets Dec 24" },
+      { kind: "usage-limit", pattern: /\b(?:usage|session|weekly|daily|5-hour|five-hour) limit (?:reached|will reset)\b/i, example: "Usage limit reached \xB7 set to continue automatically at 3:00 PM" },
+      // a model's name: "<Model> limit reached", the name capitalized, never a limit that does not stop a session
+      { kind: "usage-limit", pattern: /\b(?!(?:Context|Budget|Fast|Subagent|Concurrent|Export|JIT|Recursion|Size|Packet)\b)[A-Z][\w.-]*(?: [\d.]+)? limit reached\b/, example: "Opus limit reached \u2219 resets 3pm (America/Chicago)" },
+      { kind: "usage-limit", pattern: /\breached your (?:team's shared )?(?:(?:5-hour|five-hour|session|daily|weekly|usage) )+limit\b/i, example: "You've reached your weekly limit. It resets Tue at 9am" }
+    ];
+    AUTO_ON = /\bset to continue automatically\b|\bContinuing automatically\b/i;
+    AUTO_OFF = /\bAutomatic continue (?:cancelled|canceled|stopped|was turned off)\b/i;
+    SCREEN_LINES = 40;
+    straight = (s) => s.replace(/[‘’ʼ]/g, "'").replace(/^[\s⎿●•│>]+/, "");
+    MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    RESET_WORDS = /\b(?:will reset|resets?|reset|continue automatically|available again)\b(?:\s+(?:at|on))?\s+/i;
+    isZone = (z) => {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: z });
+        return true;
+      } catch {
+        return false;
       }
     };
   }
 });
 
 // src/opsbot-core/commands/infra.ts
-import { existsSync as existsSync21, mkdirSync as mkdirSync6, readFileSync as readFileSync20, readdirSync as readdirSync8, rmSync as rmSync8, writeFileSync as writeFileSync14 } from "node:fs";
+import { existsSync as existsSync22, mkdirSync as mkdirSync6, readFileSync as readFileSync21, readdirSync as readdirSync8, rmSync as rmSync9, writeFileSync as writeFileSync15 } from "node:fs";
 import { homedir as homedir15, userInfo } from "node:os";
 import { isAbsolute as isAbsolute5, join as join28 } from "node:path";
 function unitDir() {
@@ -13901,12 +14143,12 @@ function templatesDir() {
 }
 function template(name) {
   const p = join28(templatesDir(), name);
-  if (!existsSync21(p)) {
+  if (!existsSync22(p)) {
     throw new AxiError(`the unit template ${name} is missing from ${templatesDir()}`, "CANNOT_RUN", [
       "Reinstall the skill: npx skills add JarvusInnovations/opsbots --skill opsbot-core"
     ]);
   }
-  return readFileSync20(p, "utf8");
+  return readFileSync21(p, "utf8");
 }
 function fill(t, vars) {
   return t.replace(/@([A-Z_]+)@/g, (m, k) => k in vars ? vars[k] : m);
@@ -14036,7 +14278,7 @@ function pathReferences(dir, s) {
     if (!f.endsWith(".service")) continue;
     let p = null;
     try {
-      p = unitPathOf(readFileSync20(join28(dir, f), "utf8"));
+      p = unitPathOf(readFileSync21(join28(dir, f), "utf8"));
     } catch {
     }
     if (p !== null && !seen.has(p)) {
@@ -14067,7 +14309,7 @@ function systemctl(args) {
 }
 function installed(s) {
   const dir = unitDir();
-  if (!existsSync21(dir)) return [];
+  if (!existsSync22(dir)) return [];
   return readdirSync8(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.startsWith(prefix(s)) && UNIT_SUFFIXES.some((x) => e.name.endsWith(x))).map((e) => e.name).sort();
 }
 function infraCommand(args) {
@@ -14088,7 +14330,7 @@ function infraCommand(args) {
     const want = new Set(units.map((u) => u.file));
     const rows = units.map((u) => {
       const p = join28(dir, u.file);
-      const have = existsSync21(p) ? readFileSync20(p, "utf8") : null;
+      const have = existsSync22(p) ? readFileSync21(p, "utf8") : null;
       const havePath = have === null ? null : unitPathOf(have);
       const pathDiffers = login.path !== null && havePath !== null && havePath !== check.rendered;
       const state = have === null ? "missing" : !samePathless(have, u.content) ? "stale" : pathDiffers ? "path-differs" : "current";
@@ -14120,7 +14362,7 @@ function infraCommand(args) {
     if (discover(root, "escalate").scripts.length === 0) {
       out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
     }
-    out.runtime = runtimeLine(settings);
+    out.runtime = runtimeLine(settings, root);
     if (settings.sleep) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
@@ -14166,9 +14408,9 @@ function infraCommand(args) {
     mkdirSync6(dir, { recursive: true });
     if (stale2.length) {
       systemctl(["disable", "--now", ...stale2]);
-      for (const f of stale2) rmSync8(join28(dir, f), { force: true });
+      for (const f of stale2) rmSync9(join28(dir, f), { force: true });
     }
-    for (const u of units) writeFileSync14(join28(dir, u.file), u.content);
+    for (const u of units) writeFileSync15(join28(dir, u.file), u.content);
     const steps = [];
     const reload2 = systemctl(["daemon-reload"]);
     steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
@@ -14193,7 +14435,7 @@ function infraCommand(args) {
   if (files.length === 0) return { infra: `no ${prefix(settings)}* units installed (no-op)` };
   if (dry) return { infra: `would disable and remove ${files.length} units from ${dir}`, units: files };
   const dis = systemctl(["disable", "--now", ...files]);
-  for (const f of files) rmSync8(join28(dir, f), { force: true });
+  for (const f of files) rmSync9(join28(dir, f), { force: true });
   const reload = systemctl(["daemon-reload"]);
   if (!reload.ok) setExit(1);
   return {
@@ -14204,10 +14446,24 @@ function infraCommand(args) {
     ]
   };
 }
-function runtimeLine(settings) {
+function runtimeLine(settings, root) {
   const rt = runtimeFor(settings);
   const found2 = rt.get(settings.runtime.agent);
-  if (found2.ok) return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it`;
+  if (found2.ok) {
+    let cause = "";
+    const screen = rt.read(settings.runtime.agent, SCREEN_LINES);
+    if (screen.ok) {
+      let last = null;
+      try {
+        last = root ? lastCycleTime(root) : null;
+      } catch {
+        last = null;
+      }
+      const c = classifyScreen(screen.text, { anchor: parseIso(last ?? "") ?? nowMs(), timezone: settings.timezone });
+      if (c) cause = ` \xB7 the screen shows: ${shortCause(c, settings.timezone)} ("${c.line}")`;
+    }
+    return `${rt.name} \xB7 session found (pane ${found2.pane}, ${found2.status}): the nudge can reach it${cause}`;
+  }
   return `${rt.name} cannot find the session (${found2.code}: ${found2.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
 }
 var INFRA_USAGE, SPAN_RE, LOGIN_MARK, BASE_PATH, loginCache, UNIT_POINTS, UNIT_SUFFIXES;
@@ -14221,7 +14477,9 @@ var init_infra = __esm({
     init_repo();
     init_settings();
     init_sleep();
+    init_state();
     init_runtime();
+    init_screen();
     init_logbranch();
     init_unitpath();
     INFRA_USAGE = "infra install|uninstall|status [--dry-run]";
@@ -14380,7 +14638,7 @@ var init_start = __esm({
 });
 
 // src/opsbot-core/drift.ts
-import { readFileSync as readFileSync21, writeFileSync as writeFileSync15 } from "node:fs";
+import { readFileSync as readFileSync22, writeFileSync as writeFileSync16 } from "node:fs";
 function modelMatches(want, have) {
   const w = cls(want);
   const h = cls(have);
@@ -14421,19 +14679,19 @@ ${lines.join("\n")}
 `;
   let prev2 = "";
   try {
-    prev2 = readFileSync21(marker, "utf8");
+    prev2 = readFileSync22(marker, "utf8");
   } catch {
   }
   if (lines.length === 0) {
     if (prev2) try {
-      writeFileSync15(marker, "");
+      writeFileSync16(marker, "");
     } catch {
     }
     return [];
   }
   if (prev2 === sig) return [];
   try {
-    writeFileSync15(marker, sig);
+    writeFileSync16(marker, sig);
   } catch {
   }
   return [
@@ -14964,7 +15222,7 @@ var init_cycle = __esm({
 });
 
 // src/opsbot-core/commands/askcheck.ts
-import { closeSync as closeSync3, existsSync as existsSync22, fstatSync, openSync as openSync3, readFileSync as readFileSync22, readSync as readSync3 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync23, fstatSync, openSync as openSync3, readFileSync as readFileSync23, readSync as readSync3 } from "node:fs";
 function tail2(path) {
   const fd = openSync3(path, "r");
   try {
@@ -14981,7 +15239,7 @@ function tail2(path) {
 function readStdin2() {
   if (process.stdin.isTTY) return "";
   try {
-    return readFileSync22(0, "utf8");
+    return readFileSync23(0, "utf8");
   } catch {
     return "";
   }
@@ -15040,7 +15298,7 @@ function run2(args) {
   if (!a) return "";
   const path = transcript ?? (typeof input.transcript_path === "string" ? input.transcript_path : "");
   if (!path) return note("no transcript given; not checked");
-  if (!existsSync22(path)) return note(`no transcript at ${path}; not checked`);
+  if (!existsSync23(path)) return note(`no transcript at ${path}; not checked`);
   const { last, previous, operatorTyped } = replies(tail2(path), loopPromptForms(s.loop.prompt));
   if (!last) return "";
   const tells = compileTells(a.tells);
@@ -15144,7 +15402,7 @@ var init_outage = __esm({
 });
 
 // src/opsbot-core/commands/liveness.ts
-import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync9, statSync as statSync8, writeFileSync as writeFileSync16 } from "node:fs";
+import { existsSync as existsSync24, readFileSync as readFileSync24, rmSync as rmSync10, statSync as statSync8, writeFileSync as writeFileSync17 } from "node:fs";
 function watchdogCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"] }, "watchdog [--dry-run]");
   const dry = flags["dry-run"] === true;
@@ -15208,7 +15466,7 @@ function watchdogCommand(args) {
       return { watchdog: `alive \xB7 ${since2}; no cycle for ${quietFor} min (working limit ${working})` };
     }
     const said = `working \xB7 working for ${quietFor} minutes without a cycle (${since2})`;
-    if (existsSync23(toldWorking) && readFileSync23(toldWorking, "utf8").split("\n")[0] === started) {
+    if (existsSync24(toldWorking) && readFileSync24(toldWorking, "utf8").split("\n")[0] === started) {
       return { watchdog: `${said} \xB7 the operator already told` };
     }
     const message2 = [
@@ -15226,13 +15484,19 @@ function watchdogCommand(args) {
       setExit(1);
       return { watchdog: `${said} \xB7 cannot tell the operator: every escalation script failed`, escalations: results2 };
     }
-    writeFileSync16(toldWorking, `${started}
+    writeFileSync17(toldWorking, `${started}
 `);
     return { watchdog: `${said} \xB7 the operator noted`, escalations: results2 };
   }
-  if (existsSync23(told) && readFileSync23(told, "utf8").split("\n")[0] === started) {
-    return { watchdog: `stopped since ${started} \xB7 the operator already told` };
+  const { episode } = found2.ok ? readScreen(root, settings, runtimeFor(settings), { since: started === "never" ? nowIso() : started, lastCycle: last, write: !dry }) : { episode: null };
+  const kind = episode?.kind ?? "stopped";
+  const cause = episode ? ` \xB7 ${shortCause(episode, settings.timezone)}` : "";
+  const [toldStart, toldKind] = existsSync24(told) ? readFileSync24(told, "utf8").split("\n") : [];
+  const sameStop = toldStart === started;
+  if (sameStop && (toldKind || "stopped") === kind) {
+    return { watchdog: `stopped since ${started}${cause} \xB7 the operator already told` };
   }
+  const changed = sameStop;
   const seen = [];
   if (blocked) seen.push(`In the bot's checkout, ${blocked}, so cycles are waiting for it to finish.`);
   const { hold } = readLock(root);
@@ -15249,34 +15513,48 @@ function watchdogCommand(args) {
   if (hook) seen.push(`The last cycle to begin stopped at its hook: ${hook}.`);
   if (seen.length === 0) seen.push("Nothing outside the session shows why.");
   const first = !from ? `${settings.mark} ${settings.name} has never logged a cycle in this checkout, so nothing is being read or answered.` : fromWake ? `${settings.mark} ${settings.name} woke from sleep at ${humanTime(parseIso(from), settings.timezone)} and has logged no cycle since, over ${watch} minutes ago, so nothing is being read or answered.` : `${settings.mark} ${settings.name} has logged no cycle since ${humanTime(parseIso(from), settings.timezone)}, over ${watch} minutes ago, so nothing is being read or answered.`;
-  const message = [first, ...seen, "The watchdog will not repeat this for the same stop."].join("\n");
-  if (dry) return { watchdog: `stopped since ${started} \xB7 would tell the operator`, message: message.split("\n") };
+  const message = episode ? limitPage({ mark: settings.mark, name: settings.name, timezone: settings.timezone, core: promptCorePath(root), recheck: settings.liveness.limit_recheck_minutes, episode, since: from ?? nowIso(), changed }) : [changed ? `The cause changed: ${first}` : first, ...seen, "The watchdog will not repeat this for the same stop."].join("\n");
+  if (dry) return { watchdog: `stopped since ${started}${cause} \xB7 would tell the operator`, message: message.split("\n") };
   const results = escalate(root, settings, text, message, "urgent");
   if (results === null) {
     setExit(1);
     return {
-      watchdog: `stopped since ${started} \xB7 cannot tell the operator: no script in opsbot.d/escalate.d/`,
+      watchdog: `stopped since ${started}${cause} \xB7 cannot tell the operator: no script in opsbot.d/escalate.d/`,
       help: ["Install an escalation script (a channel skill provides one) so the watchdog can reach the operator"]
     };
   }
   const sent = results.filter((r) => r.ok);
   if (sent.length === 0) {
     setExit(1);
-    return { watchdog: `stopped since ${started} \xB7 cannot tell the operator: every escalation script failed`, escalations: results };
+    return { watchdog: `stopped since ${started}${cause} \xB7 cannot tell the operator: every escalation script failed`, escalations: results };
   }
-  writeFileSync16(told, `${started}
+  writeFileSync17(told, `${started}
+${kind}
 `);
   if (blocked) {
-    return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage not recorded while ${blocked}`, escalations: results };
+    return { watchdog: `stopped since ${started}${cause} \xB7 the operator told \xB7 outage not recorded while ${blocked}`, escalations: results };
   }
+  const outageKind = outageKindOf(kind);
+  const note2 = episode ? `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; the session's screen says: ${episode.line}` : `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`;
   if (!open5) {
-    recordOutage(root, {
-      kind: "stopped",
-      started: from ?? nowIso(),
-      note: `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`
-    });
+    recordOutage(root, { kind: outageKind, started: from ?? nowIso(), note: note2 });
+    return { watchdog: `stopped since ${started}${cause} \xB7 the operator told \xB7 outage recorded (${outageKind})`, escalations: results };
   }
-  return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage recorded`, escalations: results };
+  const openKind = outages(root).find((o) => o.started === open5)?.kind;
+  if (changed && openKind !== outageKind) {
+    const at = nowIso();
+    recordOutageEnd(root, open5, at);
+    recordOutage(root, { kind: outageKind, started: at, note: note2 });
+    return { watchdog: `stopped since ${started}${cause} \xB7 the operator told \xB7 outage ${openKind ?? "open"} ended, ${outageKind} recorded`, escalations: results };
+  }
+  return { watchdog: `stopped since ${started}${cause} \xB7 the operator told \xB7 outage recorded`, escalations: results };
+}
+function readScreen(root, settings, rt, o) {
+  const r = rt.read(settings.runtime.agent, SCREEN_LINES);
+  if (!r.ok) return { episode: null };
+  const anchor = parseIso(o.since) ?? nowMs();
+  const c = classifyScreen(r.text, { anchor, timezone: settings.timezone });
+  return { episode: observe(root, c, { since: o.since, now: nowIso(), lastCycle: o.lastCycle, write: o.write }).episode };
 }
 function lastHookFailure(lines) {
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -15331,13 +15609,13 @@ function claimMarker(marker) {
   const f = `${marker}.claim`;
   for (let i = 0; i < 2; i++) {
     try {
-      writeFileSync16(f, `${process.pid}
+      writeFileSync17(f, `${process.pid}
 `, { flag: "wx" });
-      return () => rmSync9(f, { force: true });
+      return () => rmSync10(f, { force: true });
     } catch {
       try {
         if (Date.now() - statSync8(f).mtimeMs > 6e4) {
-          rmSync9(f, { force: true });
+          rmSync10(f, { force: true });
           continue;
         }
       } catch {
@@ -15356,7 +15634,7 @@ function nudgeReply(args) {
   if (reason && !wake2) throw new AxiError("--reason goes with --now", "VALIDATION_ERROR", [usage]);
   const dry = flags["dry-run"] === true;
   const root = requireRoot();
-  const { settings } = loadSettings(root);
+  const { settings, text } = loadSettings(root);
   const agent = settings.runtime.agent;
   const line = settings.loop.prompt;
   const now = nowMs();
@@ -15378,20 +15656,22 @@ function nudgeReply(args) {
   } : claimMarker(marker);
   if (!release) return { nudge: `nothing \xB7 another nudge is ${wake2 ? "waking" : "prompting"} ${agent} now`, outcome: "cooldown" };
   try {
-    return nudgeClaimed(root, settings, { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake });
+    return nudgeClaimed(root, settings, text, { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake, last });
   } finally {
     release();
   }
 }
-function nudgeClaimed(root, settings, o) {
+function nudgeClaimed(root, settings, settingsText, o) {
   const { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake } = o;
-  if (existsSync23(marker) && !firstWake) {
-    const [prev2, why] = readFileSync23(marker, "utf8").split("\n");
+  let cooling = null;
+  if (existsSync24(marker) && !firstWake) {
+    const [prev2, why] = readFileSync24(marker, "utf8").split("\n");
     if (prev2 && /^\d+$/.test(prev2) && now - Number(prev2) * 1e3 < cooldown * 6e4) {
       const ago = Math.floor((now - Number(prev2) * 1e3) / 6e4);
-      return { nudge: wake2 ? `nothing \xB7 woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing \xB7 nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
+      cooling = { nudge: wake2 ? `nothing \xB7 woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing \xB7 nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
     }
   }
+  if (cooling && !readEpisode(root)) return cooling;
   const rt = runtimeFor(settings);
   const found2 = rt.get(agent);
   if (!found2.ok) {
@@ -15399,24 +15679,77 @@ function nudgeClaimed(root, settings, o) {
     return { nudge: found2.code === "agent_not_found" ? `cannot \xB7 the runtime has no agent named ${agent}` : `cannot \xB7 ${rt.name}: ${found2.code}: ${found2.message}` };
   }
   const idle = sessionIdle(root, agent, found2);
+  const { episode } = readScreen(root, settings, rt, { since: o.last ?? nowIso(), lastCycle: o.last, write: !dry });
+  let afterReset = "";
+  if (episode) {
+    const d = resumeDecision(episode, now, settings.liveness.limit_recheck_minutes, settings.timezone, idle.idle);
+    if (d.act === "hold") return { nudge: `nothing \xB7 ${d.why}`, outcome: "refused" };
+    if (d.act === "tell") return tellStillStopped(root, settings, settingsText, episode, d.why, dry);
+    afterReset = ` after the usage limit's reset (${resetWords(episode.reset, settings.timezone)})`;
+  }
+  if (cooling) return cooling;
   if (!idle.idle) return { nudge: `nothing \xB7 ${idle.why}` };
   const via = idle.via;
-  if (dry) return { nudge: `would prompt ${agent} (${found2.pane}, ${found2.status})${wake2 ? ` now${reason ? `, for: ${reason}` : ""}` : ""}: ${line}` };
+  if (dry) return { nudge: `would prompt ${agent}${afterReset} (${found2.pane}, ${found2.status})${wake2 ? ` now${reason ? `, for: ${reason}` : ""}` : ""}: ${line}` };
   const stamp = `${Math.floor(now / 1e3)}
 ${reason}
 `;
   const r = rt.prompt(agent, line);
+  if (episode && (r.ok || r.code !== "agent_blocked" && r.code !== "agent_not_found")) writeEpisode(root, { ...episode, prompted_at: nowIso() });
   if (asleep && (r.ok || r.code !== "agent_blocked" && r.code !== "agent_not_found") && !asleep.woken) {
     const at = nowIso();
     writeSleep(root, { ...asleep, woken: { at, reason: `nudge --now${reason ? `: ${reason}` : ""}`, event_at: at, sent: true } });
   }
   if (!r.ok) {
-    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync16(marker, stamp);
+    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync17(marker, stamp);
     setExit(1);
     return { nudge: `cannot \xB7 ${rt.name} prompt ${agent}: ${r.code}: ${r.message}` };
   }
-  writeFileSync16(marker, stamp);
-  return { nudge: `${wake2 ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
+  writeFileSync17(marker, stamp);
+  return { nudge: `${wake2 ? `woke ${agent}${afterReset}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}${afterReset}: ${line}`}${via}`, at: nowIso() };
+}
+function resumeDecision(e, now, recheck, timezone, idle) {
+  const cause = shortCause(e, timezone);
+  if (e.kind === "spend-limit") return { act: "hold", why: `${cause}: a prompt cannot run until the limit is raised` };
+  if (e.kind === "sign-in") return { act: "hold", why: `${cause}: a prompt cannot run until someone runs /login in the session` };
+  if (!e.reset) return { act: "hold", why: `${cause}: waiting for the operator` };
+  const from = parseIso(e.reset.from);
+  const until = parseIso(e.reset.until);
+  const at = (ms) => humanTime(ms, timezone);
+  const grace = recheck * 6e4;
+  if (now < from) return { act: "hold", why: cause };
+  const told = e.told_at ? "; the operator already told" : "";
+  if (e.auto) {
+    if (now < until + grace) return { act: "hold", why: `${cause}; checking at ${at(until + grace)} whether it continued` };
+    return e.told_at ? { act: "hold", why: `the session did not continue automatically after the reset${told}` } : { act: "tell", why: "auto" };
+  }
+  if (e.prompted_at) {
+    const p = parseIso(e.prompted_at);
+    if (now < p + grace) return { act: "hold", why: `prompted after the usage limit's reset at ${at(p)}; checking again at ${at(p + grace)}` };
+    return e.told_at ? { act: "hold", why: `still stopped after the reset and a prompt${told}` } : { act: "tell", why: "prompted" };
+  }
+  if (idle) return { act: "prompt" };
+  if (now < until + grace) return { act: "hold", why: `past the usage limit's reset, but the session is not ready for a prompt; checking at ${at(until + grace)}` };
+  return e.told_at ? { act: "hold", why: `still stopped after the reset, at a dialog${told}` } : { act: "tell", why: "dialog" };
+}
+function tellStillStopped(root, settings, settingsText, e, why, dry) {
+  const reset = resetWords(e.reset, settings.timezone);
+  const core = promptCorePath(root);
+  const first = why === "auto" ? `${settings.mark} ${settings.name} did not continue automatically after its usage limit reset ${reset}: no cycle has run since.` : why === "prompted" ? `${settings.mark} ${settings.name} is still stopped after its usage limit reset ${reset}: the nudge prompted it ${settings.liveness.limit_recheck_minutes} or more minutes ago and no cycle has run since.` : `${settings.mark} ${settings.name} is still stopped after its usage limit reset ${reset}: the session is at a dialog the nudge cannot type into.`;
+  const message = [
+    first,
+    `The session's screen says: "${e.line}"`,
+    why === "auto" ? `What to do: look at the bot's pane. A prompt hook can refuse the automatic continue; type the loop prompt there, or run \`${core} nudge --now\`.` : `What to do: look at the bot's pane (/usage shows the limits), answer any dialog there, and type the loop prompt or run \`${core} nudge --now\`.`,
+    "The nudge will not repeat this for the same stop."
+  ].join("\n");
+  if (dry) return { nudge: "would tell the operator the session is still stopped after the reset", outcome: "dry-run", message: message.split("\n") };
+  const results = escalate(root, settings, settingsText, message, "urgent");
+  if (results === null || !results.some((r) => r.ok)) {
+    setExit(1);
+    return { nudge: `cannot \xB7 tell the operator the session is still stopped after the reset: ${results === null ? "no script in opsbot.d/escalate.d/" : "every escalation script failed"}`, outcome: "cannot", ...results ? { escalations: results } : {} };
+  }
+  writeEpisode(root, { ...e, told_at: nowIso() });
+  return { nudge: "nothing \xB7 still stopped after the usage limit's reset \xB7 the operator told", outcome: "refused", escalations: results };
 }
 var later;
 var init_liveness = __esm({
@@ -15428,6 +15761,7 @@ var init_liveness = __esm({
     init_repo();
     init_settings();
     init_runtime();
+    init_screen();
     init_transcript();
     init_coldstart();
     init_sleep();
@@ -15437,7 +15771,7 @@ var init_liveness = __esm({
 });
 
 // src/opsbot-core/commands/init.ts
-import { chmodSync, existsSync as existsSync24, mkdirSync as mkdirSync8, readFileSync as readFileSync24, writeFileSync as writeFileSync17 } from "node:fs";
+import { chmodSync, existsSync as existsSync25, mkdirSync as mkdirSync8, readFileSync as readFileSync25, writeFileSync as writeFileSync18 } from "node:fs";
 import { basename as basename10, dirname as dirname14, isAbsolute as isAbsolute6, join as join29, resolve as resolve12 } from "node:path";
 function nameFromDir(dir) {
   const n = basename10(dir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 32).replace(/-+$/, "");
@@ -15455,7 +15789,7 @@ function fill2(text, vars) {
   return text.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
 }
 function template2(rel) {
-  return readFileSync24(join29(skillDir(), "templates", rel), "utf8");
+  return readFileSync25(join29(skillDir(), "templates", rel), "utf8");
 }
 function initCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"], value: ["name", "surface"] }, INIT_USAGE);
@@ -15471,9 +15805,9 @@ function initCommand(args) {
   }
   const settingsPath2 = join29(root, SETTINGS_FILE);
   let existing = null;
-  if (existsSync24(settingsPath2)) {
+  if (existsSync25(settingsPath2)) {
     try {
-      const v = JSON.parse(readFileSync24(settingsPath2, "utf8"));
+      const v = JSON.parse(readFileSync25(settingsPath2, "utf8"));
       if (v && typeof v === "object" && !Array.isArray(v)) existing = v;
     } catch {
       existing = null;
@@ -15501,7 +15835,7 @@ function initCommand(args) {
   const ruleCard = existing ? typeof existing.rule_card === "string" && existing.rule_card ? existing.rule_card : null : DEFAULT_RULE_CARD;
   const vars = { name, display_name: displayName, mark, gate_word: gateWord };
   const planned = [];
-  if (!existing && !existsSync24(settingsPath2)) {
+  if (!existing && !existsSync25(settingsPath2)) {
     const settings = {
       name,
       display_name: name,
@@ -15536,10 +15870,10 @@ ${claudeSections}` });
   const skipped = [];
   for (const f of planned) {
     const abs = resolve12(root, f.path);
-    if (existsSync24(abs)) {
+    if (existsSync25(abs)) {
       let why = "exists; left as it is";
       if (f.path === "CLAUDE.md") {
-        const text = readFileSync24(abs, "utf8");
+        const text = readFileSync25(abs, "utf8");
         const missing = CLAUDE_SECTIONS.filter((c) => !c.heading.test(text));
         if (missing.length) {
           why = missing.map((c) => `exists without a "${c.title}" section; paste it from ${collapseHome(join29(skillDir(), "templates", ...c.template.split("/")))}`).join("; ");
@@ -15550,7 +15884,7 @@ ${claudeSections}` });
     }
     if (!flags["dry-run"]) {
       mkdirSync8(dirname14(abs), { recursive: true });
-      writeFileSync17(abs, f.content);
+      writeFileSync18(abs, f.content);
       if (f.mode) chmodSync(abs, f.mode);
     }
     wrote.push(f.path);
@@ -15563,7 +15897,7 @@ ${claudeSections}` });
   const fillIn = [ruleCard, "CLAUDE.md"].filter((p) => !!p && wrote.includes(p));
   if (fillIn.length) next3.push(`Replace every TK in ${fillIn.map(at).join(" and ")}`);
   if (wrote.length) {
-    const add = [...wrote, ...[".agents", ".claude/skills", "skills-lock.json"].filter((p) => existsSync24(join29(root, p)))];
+    const add = [...wrote, ...[".agents", ".claude/skills", "skills-lock.json"].filter((p) => existsSync25(join29(root, p)))];
     next3.push(`cd ${collapseHome(root)} && git add ${add.join(" ")} && git commit -m "feat: ${name} scaffold"`);
   }
   next3.push(`${core} settings validate --head`);
@@ -15571,7 +15905,7 @@ ${claudeSections}` });
   if (surface !== "none") {
     const s = SURFACE[surface];
     const skillCmd = collapseHome(resolve12(skillDir(), "..", s.skill, "scripts", s.skill));
-    if (!existsSync24(resolve12(skillDir(), "..", s.skill))) {
+    if (!existsSync25(resolve12(skillDir(), "..", s.skill))) {
       next3.push(`npx skills add JarvusInnovations/opsbots -s ${s.skill} -y`);
     }
     next3.push(`Set up ${surface} by its guide, ${GUIDES}${s.guide}; its install step is ${skillCmd} install`);
@@ -15797,7 +16131,7 @@ var init_sleep2 = __esm({
 });
 
 // src/opsbot-core/commands/memory.ts
-import { copyFileSync, existsSync as existsSync25, mkdirSync as mkdirSync9, readdirSync as readdirSync9, readFileSync as readFileSync25, statSync as statSync10, writeFileSync as writeFileSync18 } from "node:fs";
+import { copyFileSync, existsSync as existsSync26, mkdirSync as mkdirSync9, readdirSync as readdirSync9, readFileSync as readFileSync26, statSync as statSync10, writeFileSync as writeFileSync19 } from "node:fs";
 import { dirname as dirname15, join as join30, resolve as resolve13 } from "node:path";
 function settingsFor(root) {
   try {
@@ -15847,11 +16181,11 @@ function protocolLines() {
   const dir = process.env.OPSBOT_PACK_DIR || join30(skillDir(), "references", "pack");
   const f = join30(dir, "50-memory.md");
   const alt = join30(skillDir(), PACK_SECTION);
-  const file = existsSync25(f) ? f : existsSync25(alt) ? alt : null;
+  const file = existsSync26(f) ? f : existsSync26(alt) ? alt : null;
   if (!file) return [`(the protocol is in ${join30(skillDir(), GUIDE)})`];
   const items = [];
   let cur = null;
-  const body = readFileSync25(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
+  const body = readFileSync26(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
   for (const line of body.split("\n")) {
     const t = line.trim();
     if (!t) {
@@ -15944,18 +16278,18 @@ function planImport(src, dest) {
       continue;
     }
     const to = join30(dest, e.name);
-    if (!existsSync25(to)) plan.copy.push(e.name);
-    else if (statSync10(to).isFile() && readFileSync25(to).equals(readFileSync25(join30(src, e.name)))) plan.same.push(e.name);
+    if (!existsSync26(to)) plan.copy.push(e.name);
+    else if (statSync10(to).isFile() && readFileSync26(to).equals(readFileSync26(join30(src, e.name)))) plan.same.push(e.name);
     else plan.clashes.push(e.name);
   }
   const srcIdx = join30(src, MEMORY_INDEX);
-  if (existsSync25(srcIdx)) {
+  if (existsSync26(srcIdx)) {
     const destIdx = join30(dest, MEMORY_INDEX);
-    const have = existsSync25(destIdx) ? readFileSync25(destIdx, "utf8").split("\n") : [];
+    const have = existsSync26(destIdx) ? readFileSync26(destIdx, "utf8").split("\n") : [];
     const haveLines = new Set(have.map((l) => l.trim()).filter(Boolean));
     const haveTargets = new Set(have.map(indexTarget).filter((t) => t !== null));
     const clash = new Set(plan.clashes);
-    for (const raw of readFileSync25(srcIdx, "utf8").split("\n")) {
+    for (const raw of readFileSync26(srcIdx, "utf8").split("\n")) {
       const l = raw.trimEnd();
       if (!l.trim()) continue;
       const t = indexTarget(l);
@@ -15979,7 +16313,7 @@ function importCommand(args) {
   const s = settingsFor(root);
   const dest = requireMemory(root, s);
   const src = resolve13(positionals[0].replace(/^~(?=$|\/)/, process.env.HOME ?? "~"));
-  if (!existsSync25(src) || !statSync10(src).isDirectory()) {
+  if (!existsSync26(src) || !statSync10(src).isDirectory()) {
     setExit(1);
     throw new AxiError(`${src} is not a directory`, "REFUSED", ["Give the memory directory to import, such as ~/.claude/projects/<project>/memory"]);
   }
@@ -15994,9 +16328,9 @@ function importCommand(args) {
     for (const f of plan.copy) copyFileSync(join30(src, f), join30(dest, f));
     if (plan.indexAdd.length) {
       const destIdx = join30(dest, MEMORY_INDEX);
-      const cur = existsSync25(destIdx) ? readFileSync25(destIdx, "utf8") : "";
+      const cur = existsSync26(destIdx) ? readFileSync26(destIdx, "utf8") : "";
       mkdirSync9(dirname15(destIdx), { recursive: true });
-      writeFileSync18(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
+      writeFileSync19(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
 `);
     }
   }
@@ -16298,7 +16632,7 @@ var init_routines2 = __esm({
 });
 
 // src/opsbot-core/commands/wake.ts
-import { existsSync as existsSync26 } from "node:fs";
+import { existsSync as existsSync27 } from "node:fs";
 async function wakeCommand(args) {
   const [sub, ...rest] = args;
   if (sub === "backstop") return backstopCommand(rest);
@@ -16360,8 +16694,8 @@ async function backstopCommand(args) {
     },
     seen: () => keySeen(root, key),
     begunSince: (t) => cycleBegunSince(root, t),
-    cycleRunning: () => existsSync26(lockFile),
-    asleep: () => existsSync26(sleepFile2),
+    cycleRunning: () => existsSync27(lockFile),
+    asleep: () => existsSync27(sleepFile2),
     note: (l) => {
       try {
         process.stderr.write(`${l}
@@ -16466,7 +16800,7 @@ var init_record2 = __esm({
 });
 
 // src/opsbot-core/commands/worktrees.ts
-import { writeFileSync as writeFileSync19 } from "node:fs";
+import { writeFileSync as writeFileSync20 } from "node:fs";
 import { isAbsolute as isAbsolute7, resolve as resolve14 } from "node:path";
 function stateOf2(w) {
   if (w.missing) return "missing";
@@ -16587,7 +16921,7 @@ ${r.stderr}`.split("\n").map((l) => l.replace(/^🌳\s*/u, "").trim()).filter(Bo
   if (help.length) out.help = help;
   if (typeof flags["json-out"] === "string") {
     const p = flags["json-out"];
-    writeFileSync19(
+    writeFileSync20(
       isAbsolute7(p) ? p : resolve14(process.cwd(), p),
       `${JSON.stringify({ root: info?.root ?? null, pool: poolRows, strays: strays.map(({ v, w }) => ({ repo: v.repo, ...w })), clones, processes: procs.rows, removed, pool_prune: pruned })}
 `
@@ -16819,7 +17153,7 @@ var init_guard2 = __esm({
 });
 
 // src/opsbot-core/commands/worktree.ts
-import { existsSync as existsSync27 } from "node:fs";
+import { existsSync as existsSync28 } from "node:fs";
 import { userInfo as userInfo2 } from "node:os";
 import { resolve as resolve15 } from "node:path";
 function context(checkout) {
@@ -16856,7 +17190,7 @@ function getCommand(args) {
   const label = str2("label") ?? branch ?? "worktree";
   if (!LABEL_RE.test(label)) throw usageError(`--label ${JSON.stringify(label)} must be letters, digits, ., _, / and -, at most 64`, GET_USAGE);
   const repoArg = str2("repo");
-  const repo = repoArg ? existsSync27(repoArg) ? mainCheckout(resolve15(repoArg)) : null : mainCheckout(ctx.checkout) ?? ctx.checkout;
+  const repo = repoArg ? existsSync28(repoArg) ? mainCheckout(resolve15(repoArg)) : null : mainCheckout(ctx.checkout) ?? ctx.checkout;
   if (!repo) throw usageError(`--repo ${JSON.stringify(repoArg)} is not a git checkout`, GET_USAGE);
   const holder = `${ctx.name}:${label}`;
   const got = lease(ctx, repo, holder, { branch, base: str2("base"), noFetch: flags["no-fetch"] === true });
@@ -16876,7 +17210,7 @@ function getCommand(args) {
 }
 function findSlot(ctx, path) {
   if (!inPool(path, ctx.info.pool)) return { error: `${path} is not in the pool under ${ctx.info.pool}`, stray: true };
-  if (!existsSync27(path)) return { error: `${path} does not exist` };
+  if (!existsSync28(path)) return { error: `${path} does not exist` };
   const repo = mainCheckout(path);
   if (!repo) return { error: `${path} is not inside a git worktree` };
   const st = poolStatus(ctx.info.root, repo);
@@ -17101,7 +17435,7 @@ var init_worktree = __esm({
 });
 
 // src/opsbot-core/commands/migrate.ts
-import { copyFileSync as copyFileSync2, existsSync as existsSync28, mkdirSync as mkdirSync10, readdirSync as readdirSync10, readFileSync as readFileSync26, rmSync as rmSync10, statSync as statSync11, writeFileSync as writeFileSync20 } from "node:fs";
+import { copyFileSync as copyFileSync2, existsSync as existsSync29, mkdirSync as mkdirSync10, readdirSync as readdirSync10, readFileSync as readFileSync27, rmSync as rmSync11, statSync as statSync11, writeFileSync as writeFileSync21 } from "node:fs";
 import { basename as basename12, dirname as dirname16, extname, join as join31 } from "node:path";
 function nameFor(path) {
   const stem = basename12(path).replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "");
@@ -17113,7 +17447,7 @@ function trackedFiles(root) {
 }
 function walkFiles(root, rel) {
   const abs = join31(root, rel);
-  if (!existsSync28(abs)) return [];
+  if (!existsSync29(abs)) return [];
   if (!statSync11(abs).isDirectory()) return [rel];
   const out = [];
   for (const e of readdirSync10(abs, { withFileTypes: true })) {
@@ -17192,12 +17526,12 @@ function inventory(root, raw, assigns) {
     if (seen.has(path)) return;
     seen.add(path);
     const a = assigns.get(path);
-    const exists = existsSync28(join31(root, path));
+    const exists = existsSync29(join31(root, path));
     if (a && !OLD_KIT_FILES.includes(path)) sources.push({ path, kind: a.kind, name: a.name ?? (a.kind === "ledger" || a.kind === "state" ? nameFor(path) : void 0), why, tracked: tracked.has(path), exists });
     else sources.push({ path, kind, ...name ? { name } : {}, why, tracked: tracked.has(path), exists });
   };
   const kitKind = { [OLD_CYCLE_LOG]: "cycles", [OLD_OUTAGES]: "outages", [OLD_SEEN]: "seen", [OLD_WATERMARK]: "watermark" };
-  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync28(join31(root, f))) add(f, kitKind[f], "the kit's log");
+  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync29(join31(root, f))) add(f, kitKind[f], "the kit's log");
   const posts = postLogs(raw);
   const byPath = new Map(Object.entries(posts).map(([ch, p]) => [p, ch]));
   const classify2 = (p, why) => {
@@ -17214,7 +17548,7 @@ function inventory(root, raw, assigns) {
     if (files.length === 0) absent.push(entry);
     for (const f of files) if (!OLD_KIT_FILES.includes(f)) classify2(f, `listed in ${OLD_PATHS_KEY}`);
   }
-  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync28(join31(root, p))) add(p, "posts", `the ${ch} post log`, ch);
+  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync29(join31(root, p))) add(p, "posts", `the ${ch} post log`, ch);
   const rd = runsDir(raw);
   for (const f of [.../* @__PURE__ */ new Set([...walkFiles(root, rd), ...[...tracked].filter((t) => t.startsWith(`${rd}/`))])].sort()) {
     if (f.endsWith(".md") && basename12(f) !== "README.md") add(f, "runs", "a routine run");
@@ -17223,7 +17557,7 @@ function inventory(root, raw, assigns) {
   const hooks = [...tracked].filter((f) => f.startsWith("opsbot.d/"));
   const hookText = hooks.map((h) => {
     try {
-      return [h, readFileSync26(join31(root, h), "utf8")];
+      return [h, readFileSync27(join31(root, h), "utf8")];
     } catch {
       return [h, ""];
     }
@@ -17285,7 +17619,7 @@ function build2(root, sources, branch, now) {
       count3(sheet === "ledgers" ? `ledgers/${String(rec.ledger)}` : sheet === "posts" ? `posts/${String(rec.channel)}` : sheet);
     };
     if (src.kind === "runs") {
-      const text = readFileSync26(join31(root, src.path), "utf8");
+      const text = readFileSync27(join31(root, src.path), "utf8");
       tally.lines = 1;
       const at0 = lineTimes(root, src.path, now)[0] ?? now;
       try {
@@ -17311,7 +17645,7 @@ function build2(root, sources, branch, now) {
       continue;
     }
     if (src.kind === "state") {
-      const text = readFileSync26(join31(root, src.path), "utf8");
+      const text = readFileSync27(join31(root, src.path), "utf8");
       tally.lines = 1;
       const times2 = lineTimes(root, src.path, now).sort();
       const at = times2[times2.length - 1] ?? now;
@@ -17386,7 +17720,7 @@ function build2(root, sources, branch, now) {
 function readLines2(root, path, keepEmpty = false) {
   let text;
   try {
-    text = readFileSync26(join31(root, path), "utf8");
+    text = readFileSync27(join31(root, path), "utf8");
   } catch {
     return [];
   }
@@ -17484,7 +17818,7 @@ function prepare(root, o) {
     if (r.code !== 0) fail("git update-ref", r);
     return hash;
   } finally {
-    rmSync10(index, { force: true });
+    rmSync11(index, { force: true });
   }
 }
 function fetchLog(root, branch) {
@@ -17501,7 +17835,7 @@ function logMigrate(args) {
   }
   const headText = showHead(root, "opsbot.json");
   if (headText === null) throw new AxiError("opsbot.json is not committed in this checkout", "CANNOT_RUN");
-  const wt = existsSync28(join31(root, "opsbot.json")) ? readFileSync26(join31(root, "opsbot.json"), "utf8") : null;
+  const wt = existsSync29(join31(root, "opsbot.json")) ? readFileSync27(join31(root, "opsbot.json"), "utf8") : null;
   if (wt !== headText) {
     throw new AxiError("opsbot.json has changes that are not committed; the prepared commit is made from the one at HEAD", "CANNOT_RUN", ["Commit or discard the change to opsbot.json, then run log migrate again"]);
   }
@@ -17633,7 +17967,7 @@ ${body}
 `;
   const prepared = prepare(root, { remove: removeTracked, untrack: ignored.filter((s) => s.tracked).map((s) => s.path), ignore: ignored.map((s) => s.path), settings, message });
   const prBody = gitPath(root, "opsbot-log-migrate.md");
-  writeFileSync20(prBody, `${body}
+  writeFileSync21(prBody, `${body}
 `);
   const discard = [...removeTracked, ...ignored.filter((s) => s.tracked).map((s) => s.path)];
   out.migrate = `done \xB7 ${lineCount2} lines from ${built.tallies.length} files on ${branch} at ${logTip.slice(0, 12)}: ${sheetLine} \xB7 prepared ${MIGRATE_BRANCH} at ${prepared.slice(0, 12)} \xB7 nothing changed on ${cur}`;
@@ -17680,7 +18014,7 @@ var init_migrate = __esm({
 });
 
 // src/opsbot-core/commands/simple.ts
-import { existsSync as existsSync29, readFileSync as readFileSync27 } from "node:fs";
+import { existsSync as existsSync30, readFileSync as readFileSync28 } from "node:fs";
 import { join as join32 } from "node:path";
 import { userInfo as userInfo3 } from "node:os";
 function nextDelayCommand(args) {
@@ -17820,7 +18154,7 @@ function settingsCommand(args) {
     where = `${SETTINGS_FILE} at HEAD`;
   } else {
     const p = join32(root, SETTINGS_FILE);
-    text = existsSync29(p) ? readFileSync27(p, "utf8") : null;
+    text = existsSync30(p) ? readFileSync28(p, "utf8") : null;
     where = SETTINGS_FILE;
   }
   if (text === null) {
@@ -17833,7 +18167,7 @@ function settingsCommand(args) {
   if (raw && typeof raw.rule_card === "string" && raw.rule_card) {
     const card = raw.rule_card;
     const atHead = git(root, ["cat-file", "-e", `HEAD:${card}`]).code === 0;
-    const inTree = existsSync29(join32(root, card));
+    const inTree = existsSync30(join32(root, card));
     if (!atHead && inTree && !flags.head) {
       notes.push(`rule_card ${JSON.stringify(card)} is in the working tree but not at HEAD; the pack reads it at HEAD, so commit it`);
     } else if (!atHead) {
@@ -17848,9 +18182,9 @@ function settingsCommand(args) {
     for (const p of hostWorktreesProblems(host, root)) if (!known.has(p)) problems.push(p);
   }
   const claude = join32(root, ".claude", "settings.json");
-  if (raw && existsSync29(claude)) {
+  if (raw && existsSync30(claude)) {
     try {
-      const cs = JSON.parse(readFileSync27(claude, "utf8"));
+      const cs = JSON.parse(readFileSync28(claude, "utf8"));
       const loop = raw.loop ?? {};
       if (cs && cs.autoMemoryEnabled !== void 0) {
         problems.push(`.claude/settings.json sets autoMemoryEnabled; auto memory is set by memory in opsbot.json, which start passes to Claude Code, so set it in one place`);
