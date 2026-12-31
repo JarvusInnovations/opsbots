@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-177-gcf9602f" : "dev";
+    VERSION = true ? "v0.24.0-239-g9db39b6" : "dev";
   }
 });
 
@@ -2060,7 +2060,7 @@ var init_reference = __esm({
         commands: [
           {
             usage: "init [--name <bot>] [--surface slack|whatsapp|google-chat|discord|none] [--dry-run]",
-            summary: 'Scaffold a bot in this checkout, empty or not: a minimal `opsbot.json` (`name` from `--name` or the directory, the host\'s time zone, a dispatcher on the schedule monitor, herdr, `repo_sync: sync`), the rule-card stub at the path it names, the two-line `bin/start`, `CLAUDE.md` with the "Routine operations", "What is in your context" and "Skills and specs" sections, and a `.claude/settings.json` allowing the core\'s command (and with `--surface slack`, `whatsapp` or `discord` its guarded `post`). Never overwrites a file: each that exists is listed under `skipped` (with an existing `opsbot.json`, its names and `rule_card` are used). Prints the next steps, every file and command by its full path. `--dry-run` writes nothing. Exit 2 outside a git checkout, or on a bad name or surface.'
+            summary: 'Scaffold a bot in this checkout, empty or not: a minimal `opsbot.json` (`name` from `--name` or the directory, the host\'s time zone, a dispatcher on the schedule monitor, herdr, `repo_sync: sync`), the rule-card stub at the path it names, the two-line `bin/start`, `CLAUDE.md` with the "Routine operations", "What is in your context" and "Skills and specs" sections, and a `.claude/settings.json` allowing the core\'s command (and with `--surface slack`, `whatsapp` or `discord` its guarded `post`). Never overwrites a file: each that exists is listed under `skipped` (with an existing `opsbot.json`, its names and `rule_card` are used). Prints the next steps, every file and command by its full path, among them the GitHub skill\'s `install`, so the bot hears its own repository. `--dry-run` writes nothing. Exit 2 outside a git checkout, or on a bad name or surface.'
           },
           {
             usage: "hook install|uninstall|status [--scope project|global] [--dir PATH]",
@@ -2068,7 +2068,7 @@ var init_reference = __esm({
           },
           { usage: "ask-check [--hook] [--transcript PATH]", summary: "With `console.ask_check` set: a question or an offer to the operator in the last reply, with no open ask in `console.ask_check.sheet` named in its paragraph. As the Stop hook `start` passes (`--hook`, hook JSON on stdin) it blocks the stop once with what to do; it lets through (and records in the kit ledger `console-asks`) a stop already held, a sentence flagged the turn before, or a bot with no ask sheet, and never blocks a turn a person typed in. Without `--hook` it prints the flagged sentences, exit 1 when any. Its own errors are one line on stderr, exit 0." },
           { usage: "hooks list [--point P]", summary: "Every script that will run at each lifecycle point, in order, with its source." },
-          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice; and no `agent-recall-axi` on this `PATH`, which `start` refuses without. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal). An entry of `host.path_prepend` that is a version manager's versioned install directory gets a `warnings` line naming the shims directory to use instead (not a refusal)." }
+          { usage: "settings validate [--head]", summary: "Refuse a missing `opsbot.json` (naming `init`); a `rule_card` that names a file `HEAD` does not have (without `--head`, one only in the working tree is a note: commit it), naming `init`; an `opsbot.json` with an unknown key, a missing required key, a cadence over the cap, or a `memory.dir` or `routines` directory outside the repo; a `.claude/settings.json` that sets `autoMemoryEnabled`, `idleCompaction` to anything but `false`, or an `autoMemoryDirectory` other than `memory.dir` (the same directory, relative or absolute, is accepted, so a session `start` did not launch shares the bot's memory); any invalid routine definition; and a `record.recall` entry with an unknown key, an `at` other than `cold-start`, `cycle-end` or `item`, a filter that is not gitsheets-axi clauses, a sheet missing from `.gitsheets/`, or a query that fails; and a log branch (`log.branch`, default `opsbot/log`) that names the branch checked out, or no `gitsheets-axi` 2.15.0 or later to write it; `log.ledgers` or `log.state` that is not names with lists of field names; `repo_sync` other than `pull`, `sync`, `push` or `never`, and `repo_sync_paths` that is not a list of repo-relative path prefixes, or that is or holds `bin/`, `.github/`, `.claude` itself or a settings file (`.claude/CLAUDE.md` and `.claude/skills` are allowed); and, naming `log migrate`, every setting only the old log files needed (the list of files each cycle committed, `routines.runs_dir`, and `repo_sync` `pull-on-clean` or `never-pull`); and a `references.repos` tag that is not capital letters and digits, a repository that is not `owner/repo`, or a repository named twice; and no `agent-recall-axi` on this `PATH`, which `start` refuses without. A valid file with an explicit `loop.prompt` that differs from the standard prompt the kit would build gets a `notes` line saying so (not a refusal). An entry of `host.path_prepend` that is a version manager's versioned install directory gets a `warnings` line naming the shims directory to use instead (not a refusal). `opsbot-github` installed without `opsbot.d/heartbeat.d/20-github` gets a `warnings` line naming its `install`: the bot does not hear its own repository (not a refusal)." }
         ]
       }
     ];
@@ -15568,6 +15568,9 @@ ${claudeSections}` });
   }
   next3.push(`${core} settings validate --head`);
   next3.push(`${core} start --dry-run`);
+  const githubCmd = collapseHome(resolve12(skillDir(), "..", "opsbot-github", "scripts", "opsbot-github"));
+  if (!existsSync24(resolve12(skillDir(), "..", "opsbot-github"))) next3.push(`npx skills add JarvusInnovations/opsbots -s opsbot-github -y`);
+  next3.push(`Hear the bot's own repository: ${githubCmd} install, then commit opsbot.d/`);
   if (surface !== "none") {
     const s = SURFACE[surface];
     const skillCmd = collapseHome(resolve12(skillDir(), "..", s.skill, "scripts", s.skill));
@@ -17807,6 +17810,11 @@ function hooksCommand(args) {
   if (skipped.length) out.skipped = skipped;
   return out;
 }
+function githubInputWarning(root) {
+  if (!existsSync29(join32(root, ".agents", "skills", "opsbot-github"))) return null;
+  if (existsSync29(join32(root, "opsbot.d", "heartbeat.d", "20-github"))) return null;
+  return `opsbot-github is installed but opsbot.d/heartbeat.d/20-github is not, so the bot does not hear its own repository (pull requests and issues opened, merged, commented on); run \`${siblingInvocation("opsbot-github")} install\` and commit what it writes`;
+}
 function settingsCommand(args) {
   const [sub, ...rest] = args;
   const usage = "settings validate [--head]";
@@ -17901,6 +17909,8 @@ function settingsCommand(args) {
     if (cur && cur === branch) problems.push(`the log branch ${JSON.stringify(branch)} is the branch checked out here; the log's branch is never checked out`);
   }
   const warnings = raw ? prependWarnings(pathPrependEntries(raw.host), userInfo3().homedir) : [];
+  const github = githubInputWarning(root);
+  if (github) warnings.push(github);
   if (problems.length) {
     setExit(1);
     return { settings: `invalid \xB7 ${where} \xB7 ${problems.length} problem${problems.length === 1 ? "" : "s"}`, problems, ...warnings.length ? { warnings } : {} };
