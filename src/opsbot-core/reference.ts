@@ -79,7 +79,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       { usage: "lock status | lock release [--abandon]", summary: "Show the writer lock, or release it (another live process's only with `--abandon`)." },
       {
         usage: "outage record <kind> [--note TEXT] [--started ISO] [--ended ISO] | outage end | outage list",
-        summary: "Record, close or list outages: failed-turn, refused, plan-limit, session-ended, stopped.",
+        summary: "Record, close or list outages: failed-turn, refused, plan-limit, sign-in, session-ended, stopped.",
       },
       { usage: "log tail [--n N]", summary: "The last N cycle-log lines (default 10)." },
       { usage: "log append <ledger> | posts/<channel>", summary: "Append the JSON record(s) on stdin to a ledger declared in `log.ledgers` (each must carry its declared fields) or to a channel's post log. Inside a cycle it rides the cycle's commit; outside, it is its own commit. Never the working tree." },

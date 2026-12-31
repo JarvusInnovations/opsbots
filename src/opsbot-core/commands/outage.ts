@@ -4,7 +4,8 @@
  *
  *   failed-turn    a turn ended mid-cycle (an API error, a crash)
  *   refused        a command or a hook refused, and the cycle stopped
- *   plan-limit     the plan's usage limit ran out
+ *   plan-limit     a usage limit or a spend limit stopped the session
+ *   sign-in        the session needs a new sign-in (or is signed in to another organization)
  *   session-ended  the session went away
  *   stopped        no cycle logged, cause not known (what the watchdog sees)
  *

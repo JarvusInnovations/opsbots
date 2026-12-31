@@ -68,6 +68,9 @@ export interface Liveness {
   nudge_cooldown_minutes: number;
   wake_cooldown_minutes: number;
   interval_minutes: number;
+  /** How long after a usage limit's reset (or the nudge's prompt after it) the session may stay
+   * stopped before the nudge tells the operator once (What the session's screen says). */
+  limit_recheck_minutes: number;
 }
 
 /** Sleep after a quiet stretch, wake on an event (specs/skills/opsbot-core.md, Sleep). */
@@ -224,6 +227,7 @@ export const DEFAULT_LIVENESS: Liveness = {
   nudge_cooldown_minutes: 50,
   wake_cooldown_minutes: 10,
   interval_minutes: 10,
+  limit_recheck_minutes: 15,
 };
 
 /** With `loop.schedule: "monitor"` the nudge's unset quiet limit and cooldown: one missed wake
