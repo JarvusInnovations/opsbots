@@ -619,7 +619,7 @@ section carries their short form. When a request changes how the bot works:
 ### State
 
 - `scripts/opsbot-core lock status | lock release [--abandon]` — Show the writer lock, or release it (another live process's only with `--abandon`).
-- `scripts/opsbot-core outage record <kind> [--note TEXT] [--started ISO] [--ended ISO] | outage end | outage list` — Record, close or list outages: failed-turn, refused, plan-limit, session-ended, stopped.
+- `scripts/opsbot-core outage record <kind> [--note TEXT] [--started ISO] [--ended ISO] | outage end | outage list` — Record, close or list outages: failed-turn, refused, plan-limit, sign-in, session-ended, stopped.
 - `scripts/opsbot-core log tail [--n N]` — The last N cycle-log lines (default 10).
 - `scripts/opsbot-core log append <ledger> | posts/<channel>` — Append the JSON record(s) on stdin to a ledger declared in `log.ledgers` (each must carry its declared fields) or to a channel's post log. Inside a cycle it rides the cycle's commit; outside, it is its own commit. Never the working tree.
 - `scripts/opsbot-core log state get <name> [--json-out PATH] | log state set <name>` — Read a baseline, or replace it with the JSON object on stdin (a name declared in `log.state`, carrying its declared fields). An unchanged value writes nothing.
