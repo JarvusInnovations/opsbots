@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-177-gcf9602f" : "dev";
+    VERSION = true ? "v0.24.0-238-gfd47b6a" : "dev";
   }
 });
 
@@ -1937,8 +1937,8 @@ var init_reference = __esm({
         group: "Cold start",
         commands: [
           {
-            usage: "start [--continue] [--dry-run] [-- <extra claude args>]",
-            summary: "Refuse (exit 2, with the install commands) when `agent-recall-axi` is not found on this shell's `PATH`, which the session inherits, or on the units' `PATH`: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took; `--dry-run` refuses the same way. Otherwise launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. A bot's `bin/start` shim calls this."
+            usage: "start [--continue] [--dry-run] [--status] [-- <extra claude args>]",
+            summary: "Refuse (exit 2, with the install commands) when `agent-recall-axi` is not found on this shell's `PATH`, which the session inherits, or on the units' `PATH`: a bot that cannot read its own past sessions cannot recover what a compaction or a restart took; `--dry-run` refuses the same way. Otherwise launch the bot's Claude Code session with the flags opsbot.json implies: permission mode (default auto), model, autocompact window, autocompact forced on, idle compaction forced off (`idleCompaction: false`), auto memory in the repo (`autoMemoryDirectory` set to `memory.dir` as an absolute path, created when missing; off with `memory: false`), the worktree hooks (`worktree guard` on Bash, `worktree create-hook` and `remove-hook` for Claude Code's own worktrees) with `TREEHOUSE_ROOT` set to `host.worktrees.root`, the cold-start hooks (`cold-start --write` and `gate check`, each unless a settings file carries it), `SLACK_AXI_CONFIG_DIR` from `streams.slack.config_dir`, the session named `loop.session_name` (default `bot:<name>`), and `loop.prompt` as the first message. `--continue` resumes the session that last ran a cycle here, by id, else by that name. Sets `git config opsbot.writer true` where unset; refuses a checkout where it is false. Outside herdr (no `HERDR_ENV`), says on stderr, and as a `runtime` field with `--dry-run`, that the nudge cannot reach the session, then starts anyway. Before the launch, marks the checkout trusted in Claude Code's state file (`projects[<root>].hasTrustDialogAccepted` in `~/.claude.json`) when it is not, so the trust dialog cannot hold the first prompt (`--dry-run` shows it as `trust`). After the launch, inside herdr, watches up to 2 min: confirmed on a cycle begun or a turn taken; a dialog in the pane reported with what to press, never typed into; idle for 30 s with the prompt not taken, resent once (Enter when it sits typed, else the prompt); never a second resend. The outcome is in `.git/opsbot-start`; `--status` prints it. Exits with claude's code, or 3 when claude exited 0 and the loop was never confirmed (the message on stderr then). A bot's `bin/start` shim calls this."
           },
           {
             usage: "cold-start [--write]",
@@ -6045,7 +6045,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
       return;
     let end = size;
     let carry = [];
-    const join33 = (head2) => carry.length === 0 ? head2 : Buffer.concat([head2, ...carry.reverse()]);
+    const join34 = (head2) => carry.length === 0 ? head2 : Buffer.concat([head2, ...carry.reverse()]);
     let first = true;
     const emit = (offset, bytes2) => {
       if (first) {
@@ -6063,7 +6063,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
         const nl = buf.lastIndexOf(NL, stop - 1);
         if (nl === -1)
           break;
-        const line2 = emit(start + nl + 1, join33(buf.subarray(nl + 1, stop)));
+        const line2 = emit(start + nl + 1, join34(buf.subarray(nl + 1, stop)));
         carry = [];
         if (line2)
           yield line2;
@@ -6073,7 +6073,7 @@ async function* readLinesBackward(path, blockSize = BLOCK_SIZE) {
         carry.push(buf.subarray(0, stop));
       end = start;
     }
-    const line = emit(0, join33(Buffer.alloc(0)));
+    const line = emit(0, join34(Buffer.alloc(0)));
     if (line)
       yield line;
   } finally {
@@ -13765,7 +13765,7 @@ var init_unitpath = __esm({
 });
 
 // src/opsbot-core/runtime.ts
-import { appendFileSync as appendFileSync2, readFileSync as readFileSync19 } from "node:fs";
+import { appendFileSync as appendFileSync2, readFileSync as readFileSync19, writeFileSync as writeFileSync14 } from "node:fs";
 import { homedir as homedir14 } from "node:os";
 import { join as join27 } from "node:path";
 function normStatus(s) {
@@ -13825,6 +13825,31 @@ ${r.stdout}`) };
   if (!hit) return { ok: false, code: "agent_not_found", message: `no herdr agent named ${agent} and no single agent running in ${root}` };
   return { ok: true, pane: hit.pane, status: normStatus(hit.status), by: hit.by, ...hit.log ? { log: hit.log } : {} };
 }
+function herdrRead(agent, lines) {
+  const h = herdrResolve(agent);
+  if (!h.ok) return h;
+  const r = run("herdr", ["agent", "read", h.pane, "--source", "recent", "--lines", String(lines), "--format", "text"]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+  return { ok: true, text: r.stdout };
+}
+function herdrKeys(agent, keys) {
+  const h = herdrResolve(agent);
+  if (!h.ok) return h;
+  const r = run("herdr", ["agent", "send-keys", h.pane, ...keys]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code === 0) return { ok: true };
+  return { ok: false, ...herdrError(`${r.stderr}
+${r.stdout}`) };
+}
+function afterPrompt(file, s) {
+  const after = s.after_prompt;
+  if (!after || typeof after !== "object") return;
+  const next3 = { ...s, ...after };
+  delete next3.after_prompt;
+  writeFileSync14(file, JSON.stringify(next3));
+}
 function fakeAdapter(file) {
   const state = () => {
     try {
@@ -13847,6 +13872,17 @@ function fakeAdapter(file) {
       if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
       appendFileSync2(`${file}.prompts`, `${JSON.stringify(text)}
 `);
+      afterPrompt(file, state());
+      return { ok: true };
+    },
+    read() {
+      const s = state();
+      return { ok: true, text: typeof s.pane_text === "string" ? s.pane_text : "" };
+    },
+    keys(_agent, keys) {
+      appendFileSync2(`${file}.keys`, `${JSON.stringify(keys)}
+`);
+      afterPrompt(file, state());
       return { ok: true };
     }
   };
@@ -13866,6 +13902,8 @@ var init_runtime = __esm({
     "use strict";
     init_repo();
     herdrAdapter = {
+      read: herdrRead,
+      keys: herdrKeys,
       name: "herdr",
       get(agent) {
         const h = herdrResolve(agent);
@@ -13887,7 +13925,7 @@ ${r.stdout}`) };
 });
 
 // src/opsbot-core/commands/infra.ts
-import { existsSync as existsSync21, mkdirSync as mkdirSync6, readFileSync as readFileSync20, readdirSync as readdirSync8, rmSync as rmSync8, writeFileSync as writeFileSync14 } from "node:fs";
+import { existsSync as existsSync21, mkdirSync as mkdirSync6, readFileSync as readFileSync20, readdirSync as readdirSync8, rmSync as rmSync8, writeFileSync as writeFileSync15 } from "node:fs";
 import { homedir as homedir15, userInfo } from "node:os";
 import { isAbsolute as isAbsolute5, join as join28 } from "node:path";
 function unitDir() {
@@ -14168,7 +14206,7 @@ function infraCommand(args) {
       systemctl(["disable", "--now", ...stale2]);
       for (const f of stale2) rmSync8(join28(dir, f), { force: true });
     }
-    for (const u of units) writeFileSync14(join28(dir, u.file), u.content);
+    for (const u of units) writeFileSync15(join28(dir, u.file), u.content);
     const steps = [];
     const reload2 = systemctl(["daemon-reload"]);
     steps.push({ step: "daemon-reload", ok: reload2.ok, detail: firstLine(reload2.out) });
@@ -14233,9 +14271,184 @@ var init_infra = __esm({
   }
 });
 
+// src/opsbot-core/startcheck.ts
+import { existsSync as existsSync22, readFileSync as readFileSync21, renameSync as renameSync2, statSync as statSync8, writeFileSync as writeFileSync16 } from "node:fs";
+import { homedir as homedir16 } from "node:os";
+import { join as join29 } from "node:path";
+function claudeStateFile(env = process.env) {
+  return env.CLAUDE_CONFIG_DIR ? join29(env.CLAUDE_CONFIG_DIR, ".claude.json") : join29(env.HOME || homedir16(), ".claude.json");
+}
+function trustCheckout(root, opts = {}) {
+  const file = claudeStateFile(opts.env);
+  if (!existsSync22(file)) return { trust: "skipped", file, why: "no Claude Code state file yet (sign Claude Code in as this user first)" };
+  let state;
+  try {
+    state = JSON.parse(readFileSync21(file, "utf8"));
+  } catch {
+    return { trust: "skipped", file, why: "the state file does not parse; left alone" };
+  }
+  if (!state || typeof state !== "object" || Array.isArray(state)) return { trust: "skipped", file, why: "the state file is not an object; left alone" };
+  const s = state;
+  const projects = s.projects && typeof s.projects === "object" && !Array.isArray(s.projects) ? s.projects : {};
+  const cur = projects[root] && typeof projects[root] === "object" && !Array.isArray(projects[root]) ? projects[root] : {};
+  if (cur.hasTrustDialogAccepted === true) return { trust: "already", file };
+  if (opts.dry) return { trust: "would set", file };
+  const next3 = { ...s, projects: { ...projects, [root]: { ...cur, hasTrustDialogAccepted: true } } };
+  const tmp = `${file}.opsbot-${process.pid}`;
+  try {
+    writeFileSync16(tmp, `${JSON.stringify(next3, null, 2)}
+`, { mode: statSync8(file).mode & 511 });
+    renameSync2(tmp, file);
+  } catch (e) {
+    return { trust: "skipped", file, why: `could not write it: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}` };
+  }
+  return { trust: "set", file };
+}
+function dialogIn(text) {
+  return TRUST_DIALOG.some((re) => re.test(text)) ? "trust" : null;
+}
+function promptTyped(text, prompt) {
+  const head2 = prompt.replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!head2) return false;
+  const tail3 = text.split("\n").slice(-12).join(" ").replace(/\s+/g, " ");
+  return tail3.includes(head2);
+}
+function decide(seen, w, prompt, settleMs) {
+  if (seen.evidence) return { act: "confirmed", why: seen.evidence };
+  if (seen.status === null) return { act: "wait", why: `the runtime cannot find the session${seen.findError ? ` (${seen.findError})` : ""}` };
+  if (seen.status === "working") return { act: "confirmed", why: "the prompt was taken: a turn is running" };
+  if (seen.status === "done") return { act: "confirmed", why: "the prompt was taken: a turn ran" };
+  const d = dialogIn(seen.pane);
+  if (d === "trust") return { act: "dialog", dialog: "trust", help: TRUST_HELP };
+  if (seen.status === "blocked") return { act: "dialog", dialog: "other", help: "a dialog is open in the session: attach with `herdr` (as the bot's user), answer it, and the check resends the prompt if it is still not sent" };
+  if (seen.status !== "idle") return { act: "wait", why: `the runtime cannot tell what the session is doing (${seen.status})` };
+  if (w.resent) return { act: "wait", why: "idle after the one resend" };
+  if (w.idleSince === null || seen.elapsed - w.idleSince < settleMs) return { act: "wait", why: "idle; waiting for the prompt to be taken" };
+  return { act: "resend", how: promptTyped(seen.pane, prompt) ? "enter" : "prompt" };
+}
+function startRecordFile(root) {
+  return gitPath(root, "opsbot-start");
+}
+function writeStartRecord(root, r) {
+  try {
+    writeFileSync16(startRecordFile(root), `${JSON.stringify(r)}
+`);
+  } catch {
+  }
+}
+function readStartRecord(root) {
+  try {
+    return JSON.parse(readFileSync21(startRecordFile(root), "utf8"));
+  } catch {
+    return null;
+  }
+}
+function loopEvidence(root, launch, log) {
+  const since2 = (name) => {
+    try {
+      return statSync8(gitPath(root, name)).mtimeMs >= launch;
+    } catch {
+      return false;
+    }
+  };
+  if (since2("opsbot-cycle.lock")) return "a cycle is running";
+  if (since2("opsbot-loop-session")) return "a cycle began";
+  try {
+    if (cycleBegunSince(root, launch)) return "a cycle began";
+  } catch {
+  }
+  const path = log ?? sessionPointer(root)?.transcript_path;
+  if (path) {
+    const taken = readEvents(path).some((e) => e.type === "user" && !e.meta && Date.parse(e.timestamp) >= launch);
+    if (taken) return "the prompt was taken: the session log has it";
+  }
+  return null;
+}
+async function watchStart(d) {
+  const now = d.now ?? Date.now;
+  const sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const w = { resent: false, idleSince: null };
+  const at = () => new Date(now()).toISOString();
+  let rec = { at: at(), outcome: "watching", why: "the session is starting" };
+  writeStartRecord(d.root, rec);
+  let last = rec.why;
+  let resentHow;
+  while (!d.exited()) {
+    const elapsed = now() - d.launch;
+    const found2 = d.rt.get(d.agent);
+    const log = found2.ok ? found2.log : void 0;
+    const read2 = found2.ok && d.rt.read ? d.rt.read(d.agent, 40) : null;
+    const seen = {
+      elapsed,
+      evidence: loopEvidence(d.root, d.launch, log),
+      status: found2.ok ? found2.status : null,
+      ...found2.ok ? {} : { findError: `${found2.code}: ${found2.message}` },
+      pane: read2 && read2.ok ? read2.text : ""
+    };
+    if (seen.status === "idle") {
+      if (w.idleSince === null) w.idleSince = elapsed;
+    } else w.idleSince = null;
+    const step = decide(seen, w, d.prompt, d.settleMs);
+    const extra = { ...resentHow ? { resent: resentHow } : {} };
+    if (step.act === "confirmed") {
+      rec = { at: at(), outcome: "confirmed", why: step.why, ...extra };
+      writeStartRecord(d.root, rec);
+      return rec;
+    }
+    if (step.act === "dialog") {
+      last = step.help;
+      rec = { at: at(), outcome: "dialog", why: step.dialog === "trust" ? "the workspace trust dialog holds the prompt" : "a dialog holds the prompt", dialog: step.dialog, help: step.help, ...extra };
+      writeStartRecord(d.root, rec);
+    } else if (step.act === "resend") {
+      w.resent = true;
+      w.idleSince = null;
+      const r = step.how === "enter" && d.rt.keys ? d.rt.keys(d.agent, ["enter"]) : d.rt.prompt(d.agent, d.prompt);
+      resentHow = step.how === "enter" && d.rt.keys ? "pressed Enter on the typed prompt" : "typed the prompt";
+      if (!r.ok) resentHow += ` (the runtime said ${r.code}: ${r.message})`;
+      last = `idle with the prompt not sent; ${resentHow}`;
+      rec = { at: at(), outcome: "resent", why: last, resent: resentHow };
+      writeStartRecord(d.root, rec);
+    } else {
+      last = step.why;
+    }
+    if (elapsed >= d.limitMs) break;
+    await sleep(d.tickMs);
+  }
+  if (d.exited()) last = `the session exited before the loop was confirmed (last seen: ${last})`;
+  rec = {
+    at: at(),
+    outcome: "unconfirmed",
+    why: last,
+    ...resentHow ? { resent: resentHow } : {},
+    ...rec.dialog ? { dialog: rec.dialog } : {},
+    help: rec.help ?? "attach with `herdr` (as the bot's user) and look at the session; send the loop prompt once by hand if it sits unsent (`opsbot-core nudge --now`)"
+  };
+  writeStartRecord(d.root, rec);
+  return rec;
+}
+function startLine(r) {
+  return `start: loop ${r.outcome}: ${r.why}${r.help && r.outcome !== "confirmed" ? `. ${r.help}` : ""}`;
+}
+var TRUST_DIALOG, TRUST_HELP;
+var init_startcheck = __esm({
+  "src/opsbot-core/startcheck.ts"() {
+    "use strict";
+    init_backstop();
+    init_repo();
+    init_transcript();
+    init_coldstart();
+    TRUST_DIALOG = [/is this a project you created or one you trust/i, /do you trust the files in this folder/i, /yes, i trust this folder/i];
+    TRUST_HELP = 'the workspace trust dialog is open: attach with `herdr` (as the bot\'s user) and choose "Yes, I trust this folder" (Enter). start marks the checkout trusted before it launches; this shows when it could not';
+  }
+});
+
 // src/opsbot-core/commands/start.ts
-import { spawnSync as spawnSync2 } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { mkdirSync as mkdirSync7 } from "node:fs";
+function envMs(name, dflt) {
+  const v = process.env[name];
+  return v && /^\d+$/.test(v) ? Number(v) : dflt;
+}
 function runtimeNotice(env = process.env) {
   if (env.HERDR_ENV) return null;
   return "not inside herdr (HERDR_ENV is not set): the session will run cycles, but the nudge cannot reach it, so a stopped loop waits for a person to restart it. herdr is the only runtime the kit supports: run `herdr`, then start the session in one of its panes";
@@ -14309,16 +14522,20 @@ function startArgv(s, opts) {
   argv.push(s.loop.prompt);
   return argv;
 }
-function startCommand(args) {
+async function startCommand(args) {
   const sep7 = args.indexOf("--");
   const own = sep7 >= 0 ? args.slice(0, sep7) : args;
   const extra = sep7 >= 0 ? args.slice(sep7 + 1) : [];
-  const { flags } = parseArgs(own, { bool: ["continue", "dry-run"] }, USAGE);
+  const { flags } = parseArgs(own, { bool: ["continue", "dry-run", "status"] }, USAGE);
   setExit(0);
   const root = findRoot();
   if (!root) {
     setExit(1);
     return { error: "not inside a git checkout", help: ["Run from the bot's repo"] };
+  }
+  if (flags.status) {
+    const rec = readStartRecord(root);
+    return rec ? { start: rec } : { start: "no record: start has not run in this checkout" };
   }
   const s = trySettings(root);
   if (!s) {
@@ -14341,17 +14558,68 @@ function startCommand(args) {
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
   const notice2 = runtimeNotice();
-  if (flags["dry-run"]) return { start: "would run", cwd: root, ...notice2 ? { runtime: notice2 } : {}, argv };
+  if (flags["dry-run"]) {
+    const t2 = trustCheckout(root, { dry: true });
+    return { start: "would run", cwd: root, ...notice2 ? { runtime: notice2 } : {}, trust: t2.trust === "skipped" ? `skipped: ${t2.why}` : `${t2.trust} (${t2.file})`, argv };
+  }
   if (notice2) process.stderr.write(`start: ${notice2}
+`);
+  const t = trustCheckout(root);
+  if (t.trust === "set") process.stderr.write(`start: marked this checkout trusted for Claude Code (projects["${root}"].hasTrustDialogAccepted in ${t.file}), so the trust dialog does not hold the first prompt
+`);
+  else if (t.trust === "skipped") process.stderr.write(`start: did not mark this checkout trusted for Claude Code: ${t.why}
 `);
   if (memory) mkdirSync7(memory, { recursive: true });
   markWriter(root);
   const window = autocompactTokens(s.loop.autocompact);
   const env = { ...process.env, ...window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}, ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root), [KIT_HOOKS_ENV]: "on", ...streamEnv };
   if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
-  const r = spawnSync2(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
-  setExit(r.status ?? 1);
-  return r.error ? encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
+  return launchAndWatch(root, s, argv, env, !notice2 || !!process.env.OPSBOT_RUNTIME_FAKE);
+}
+async function launchAndWatch(root, s, argv, env, observable) {
+  const launch = Date.now();
+  const child = spawn2(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
+  let exited = false;
+  const done2 = new Promise((resolve16) => {
+    child.on("error", (error) => {
+      exited = true;
+      resolve16({ code: null, error });
+    });
+    child.on("exit", (code, signal) => {
+      exited = true;
+      resolve16({ code: code ?? (signal ? 128 : 1) });
+    });
+  });
+  const ignore = () => {
+  };
+  process.on("SIGINT", ignore);
+  let rec;
+  if (observable) {
+    rec = await watchStart({
+      root,
+      agent: s.runtime.agent,
+      prompt: s.loop.prompt,
+      rt: runtimeFor(s),
+      launch,
+      tickMs: envMs("OPSBOT_START_TICK_MS", 2e3),
+      limitMs: envMs("OPSBOT_START_LIMIT_MS", 12e4),
+      settleMs: envMs("OPSBOT_START_SETTLE_MS", 3e4),
+      exited: () => exited
+    });
+  } else {
+    rec = { at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "unverified", why: "not inside herdr: there is no runtime to watch the session with" };
+    writeStartRecord(root, rec);
+  }
+  const r = await done2;
+  process.off("SIGINT", ignore);
+  if (r.error) {
+    setExit(1);
+    return encode2({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] });
+  }
+  if (rec.outcome !== "confirmed" && rec.outcome !== "unverified") process.stderr.write(`${startLine(rec)}
+`);
+  setExit(r.code !== 0 ? r.code ?? 1 : rec.outcome === "confirmed" || rec.outcome === "unverified" ? 0 : 3);
+  return "";
 }
 var USAGE, RECALL, RECALL_INSTALL, IDLE_COMPACTION_ENV, START_ENV;
 var init_start = __esm({
@@ -14371,7 +14639,9 @@ var init_start = __esm({
     init_settings();
     init_unitpath();
     init_infra();
-    USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
+    init_runtime();
+    init_startcheck();
+    USAGE = "start [--continue] [--dry-run] [--status] [-- <extra claude args>]";
     RECALL = "agent-recall-axi";
     RECALL_INSTALL = `npm install -g ${RECALL} && ${RECALL} setup hooks --scope user --agent claude`;
     IDLE_COMPACTION_ENV = "OPSBOT_IDLE_COMPACTION";
@@ -14380,7 +14650,7 @@ var init_start = __esm({
 });
 
 // src/opsbot-core/drift.ts
-import { readFileSync as readFileSync21, writeFileSync as writeFileSync15 } from "node:fs";
+import { readFileSync as readFileSync22, writeFileSync as writeFileSync17 } from "node:fs";
 function modelMatches(want, have) {
   const w = cls(want);
   const h = cls(have);
@@ -14414,31 +14684,31 @@ function sessionDrift(s, env, model, wt, kitInFiles) {
   }
   return out;
 }
-function driftReport(root, sessionId, lines, startLine) {
+function driftReport(root, sessionId, lines, startLine2) {
   const marker = gitPath(root, "opsbot-session-drift");
   const sig = `${sessionId ?? "?"}
 ${lines.join("\n")}
 `;
   let prev2 = "";
   try {
-    prev2 = readFileSync21(marker, "utf8");
+    prev2 = readFileSync22(marker, "utf8");
   } catch {
   }
   if (lines.length === 0) {
     if (prev2) try {
-      writeFileSync15(marker, "");
+      writeFileSync17(marker, "");
     } catch {
     }
     return [];
   }
   if (prev2 === sig) return [];
   try {
-    writeFileSync15(marker, sig);
+    writeFileSync17(marker, sig);
   } catch {
   }
   return [
     ...lines,
-    `The session was not started by \`start\`, or the mode changed since. You cannot change this from inside. Tell your operator once, with the line that fixes it at the next restart: ${startLine}`
+    `The session was not started by \`start\`, or the mode changed since. You cannot change this from inside. Tell your operator once, with the line that fixes it at the next restart: ${startLine2}`
   ];
 }
 var WINDOW_ENV, cls;
@@ -14964,7 +15234,7 @@ var init_cycle = __esm({
 });
 
 // src/opsbot-core/commands/askcheck.ts
-import { closeSync as closeSync3, existsSync as existsSync22, fstatSync, openSync as openSync3, readFileSync as readFileSync22, readSync as readSync3 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync23, fstatSync, openSync as openSync3, readFileSync as readFileSync23, readSync as readSync3 } from "node:fs";
 function tail2(path) {
   const fd = openSync3(path, "r");
   try {
@@ -14981,7 +15251,7 @@ function tail2(path) {
 function readStdin2() {
   if (process.stdin.isTTY) return "";
   try {
-    return readFileSync22(0, "utf8");
+    return readFileSync23(0, "utf8");
   } catch {
     return "";
   }
@@ -15040,7 +15310,7 @@ function run2(args) {
   if (!a) return "";
   const path = transcript ?? (typeof input.transcript_path === "string" ? input.transcript_path : "");
   if (!path) return note("no transcript given; not checked");
-  if (!existsSync22(path)) return note(`no transcript at ${path}; not checked`);
+  if (!existsSync23(path)) return note(`no transcript at ${path}; not checked`);
   const { last, previous, operatorTyped } = replies(tail2(path), loopPromptForms(s.loop.prompt));
   if (!last) return "";
   const tells = compileTells(a.tells);
@@ -15144,7 +15414,7 @@ var init_outage = __esm({
 });
 
 // src/opsbot-core/commands/liveness.ts
-import { existsSync as existsSync23, readFileSync as readFileSync23, rmSync as rmSync9, statSync as statSync8, writeFileSync as writeFileSync16 } from "node:fs";
+import { existsSync as existsSync24, readFileSync as readFileSync24, rmSync as rmSync9, statSync as statSync9, writeFileSync as writeFileSync18 } from "node:fs";
 function watchdogCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"] }, "watchdog [--dry-run]");
   const dry = flags["dry-run"] === true;
@@ -15208,7 +15478,7 @@ function watchdogCommand(args) {
       return { watchdog: `alive \xB7 ${since2}; no cycle for ${quietFor} min (working limit ${working})` };
     }
     const said = `working \xB7 working for ${quietFor} minutes without a cycle (${since2})`;
-    if (existsSync23(toldWorking) && readFileSync23(toldWorking, "utf8").split("\n")[0] === started) {
+    if (existsSync24(toldWorking) && readFileSync24(toldWorking, "utf8").split("\n")[0] === started) {
       return { watchdog: `${said} \xB7 the operator already told` };
     }
     const message2 = [
@@ -15226,11 +15496,11 @@ function watchdogCommand(args) {
       setExit(1);
       return { watchdog: `${said} \xB7 cannot tell the operator: every escalation script failed`, escalations: results2 };
     }
-    writeFileSync16(toldWorking, `${started}
+    writeFileSync18(toldWorking, `${started}
 `);
     return { watchdog: `${said} \xB7 the operator noted`, escalations: results2 };
   }
-  if (existsSync23(told) && readFileSync23(told, "utf8").split("\n")[0] === started) {
+  if (existsSync24(told) && readFileSync24(told, "utf8").split("\n")[0] === started) {
     return { watchdog: `stopped since ${started} \xB7 the operator already told` };
   }
   const seen = [];
@@ -15264,7 +15534,7 @@ function watchdogCommand(args) {
     setExit(1);
     return { watchdog: `stopped since ${started} \xB7 cannot tell the operator: every escalation script failed`, escalations: results };
   }
-  writeFileSync16(told, `${started}
+  writeFileSync18(told, `${started}
 `);
   if (blocked) {
     return { watchdog: `stopped since ${started} \xB7 the operator told \xB7 outage not recorded while ${blocked}`, escalations: results };
@@ -15331,12 +15601,12 @@ function claimMarker(marker) {
   const f = `${marker}.claim`;
   for (let i = 0; i < 2; i++) {
     try {
-      writeFileSync16(f, `${process.pid}
+      writeFileSync18(f, `${process.pid}
 `, { flag: "wx" });
       return () => rmSync9(f, { force: true });
     } catch {
       try {
-        if (Date.now() - statSync8(f).mtimeMs > 6e4) {
+        if (Date.now() - statSync9(f).mtimeMs > 6e4) {
           rmSync9(f, { force: true });
           continue;
         }
@@ -15385,8 +15655,8 @@ function nudgeReply(args) {
 }
 function nudgeClaimed(root, settings, o) {
   const { wake: wake2, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake } = o;
-  if (existsSync23(marker) && !firstWake) {
-    const [prev2, why] = readFileSync23(marker, "utf8").split("\n");
+  if (existsSync24(marker) && !firstWake) {
+    const [prev2, why] = readFileSync24(marker, "utf8").split("\n");
     if (prev2 && /^\d+$/.test(prev2) && now - Number(prev2) * 1e3 < cooldown * 6e4) {
       const ago = Math.floor((now - Number(prev2) * 1e3) / 6e4);
       return { nudge: wake2 ? `nothing \xB7 woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing \xB7 nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
@@ -15411,11 +15681,11 @@ ${reason}
     writeSleep(root, { ...asleep, woken: { at, reason: `nudge --now${reason ? `: ${reason}` : ""}`, event_at: at, sent: true } });
   }
   if (!r.ok) {
-    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync16(marker, stamp);
+    if (r.code !== "agent_blocked" && r.code !== "agent_not_found") writeFileSync18(marker, stamp);
     setExit(1);
     return { nudge: `cannot \xB7 ${rt.name} prompt ${agent}: ${r.code}: ${r.message}` };
   }
-  writeFileSync16(marker, stamp);
+  writeFileSync18(marker, stamp);
   return { nudge: `${wake2 ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
 }
 var later;
@@ -15437,8 +15707,8 @@ var init_liveness = __esm({
 });
 
 // src/opsbot-core/commands/init.ts
-import { chmodSync, existsSync as existsSync24, mkdirSync as mkdirSync8, readFileSync as readFileSync24, writeFileSync as writeFileSync17 } from "node:fs";
-import { basename as basename10, dirname as dirname14, isAbsolute as isAbsolute6, join as join29, resolve as resolve12 } from "node:path";
+import { chmodSync, existsSync as existsSync25, mkdirSync as mkdirSync8, readFileSync as readFileSync25, writeFileSync as writeFileSync19 } from "node:fs";
+import { basename as basename10, dirname as dirname14, isAbsolute as isAbsolute6, join as join30, resolve as resolve12 } from "node:path";
 function nameFromDir(dir) {
   const n = basename10(dir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 32).replace(/-+$/, "");
   return NAME_RE4.test(n) ? n : null;
@@ -15455,7 +15725,7 @@ function fill2(text, vars) {
   return text.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
 }
 function template2(rel) {
-  return readFileSync24(join29(skillDir(), "templates", rel), "utf8");
+  return readFileSync25(join30(skillDir(), "templates", rel), "utf8");
 }
 function initCommand(args) {
   const { flags } = parseArgs(args, { bool: ["dry-run"], value: ["name", "surface"] }, INIT_USAGE);
@@ -15469,11 +15739,11 @@ function initCommand(args) {
   if (!SURFACES.includes(surface)) {
     throw usageError(`unknown surface ${JSON.stringify(surface)}`, INIT_USAGE, `surfaces: ${SURFACES.join(", ")}`);
   }
-  const settingsPath2 = join29(root, SETTINGS_FILE);
+  const settingsPath2 = join30(root, SETTINGS_FILE);
   let existing = null;
-  if (existsSync24(settingsPath2)) {
+  if (existsSync25(settingsPath2)) {
     try {
-      const v = JSON.parse(readFileSync24(settingsPath2, "utf8"));
+      const v = JSON.parse(readFileSync25(settingsPath2, "utf8"));
       if (v && typeof v === "object" && !Array.isArray(v)) existing = v;
     } catch {
       existing = null;
@@ -15501,7 +15771,7 @@ function initCommand(args) {
   const ruleCard = existing ? typeof existing.rule_card === "string" && existing.rule_card ? existing.rule_card : null : DEFAULT_RULE_CARD;
   const vars = { name, display_name: displayName, mark, gate_word: gateWord };
   const planned = [];
-  if (!existing && !existsSync24(settingsPath2)) {
+  if (!existing && !existsSync25(settingsPath2)) {
     const settings = {
       name,
       display_name: name,
@@ -15536,13 +15806,13 @@ ${claudeSections}` });
   const skipped = [];
   for (const f of planned) {
     const abs = resolve12(root, f.path);
-    if (existsSync24(abs)) {
+    if (existsSync25(abs)) {
       let why = "exists; left as it is";
       if (f.path === "CLAUDE.md") {
-        const text = readFileSync24(abs, "utf8");
+        const text = readFileSync25(abs, "utf8");
         const missing = CLAUDE_SECTIONS.filter((c) => !c.heading.test(text));
         if (missing.length) {
-          why = missing.map((c) => `exists without a "${c.title}" section; paste it from ${collapseHome(join29(skillDir(), "templates", ...c.template.split("/")))}`).join("; ");
+          why = missing.map((c) => `exists without a "${c.title}" section; paste it from ${collapseHome(join30(skillDir(), "templates", ...c.template.split("/")))}`).join("; ");
         }
       }
       skipped.push({ path: f.path, why });
@@ -15550,7 +15820,7 @@ ${claudeSections}` });
     }
     if (!flags["dry-run"]) {
       mkdirSync8(dirname14(abs), { recursive: true });
-      writeFileSync17(abs, f.content);
+      writeFileSync19(abs, f.content);
       if (f.mode) chmodSync(abs, f.mode);
     }
     wrote.push(f.path);
@@ -15563,7 +15833,7 @@ ${claudeSections}` });
   const fillIn = [ruleCard, "CLAUDE.md"].filter((p) => !!p && wrote.includes(p));
   if (fillIn.length) next3.push(`Replace every TK in ${fillIn.map(at).join(" and ")}`);
   if (wrote.length) {
-    const add = [...wrote, ...[".agents", ".claude/skills", "skills-lock.json"].filter((p) => existsSync24(join29(root, p)))];
+    const add = [...wrote, ...[".agents", ".claude/skills", "skills-lock.json"].filter((p) => existsSync25(join30(root, p)))];
     next3.push(`cd ${collapseHome(root)} && git add ${add.join(" ")} && git commit -m "feat: ${name} scaffold"`);
   }
   next3.push(`${core} settings validate --head`);
@@ -15571,14 +15841,14 @@ ${claudeSections}` });
   if (surface !== "none") {
     const s = SURFACE[surface];
     const skillCmd = collapseHome(resolve12(skillDir(), "..", s.skill, "scripts", s.skill));
-    if (!existsSync24(resolve12(skillDir(), "..", s.skill))) {
+    if (!existsSync25(resolve12(skillDir(), "..", s.skill))) {
       next3.push(`npx skills add JarvusInnovations/opsbots -s ${s.skill} -y`);
     }
     next3.push(`Set up ${surface} by its guide, ${GUIDES}${s.guide}; its install step is ${skillCmd} install`);
   } else {
     next3.push(`Choose a control surface: ${GUIDES}docs/surfaces/ (or rerun with --surface slack|whatsapp|google-chat|discord)`);
   }
-  next3.push(`Start the session in herdr: ${collapseHome(join29(root, "bin", "start"))}`);
+  next3.push(`Start the session in herdr: ${collapseHome(join30(root, "bin", "start"))}`);
   const dry = flags["dry-run"] === true;
   return {
     init: `${dry ? "would write" : "wrote"} ${wrote.length} \xB7 skipped ${skipped.length} \xB7 bot ${name}${surface !== "none" ? ` \xB7 surface ${surface}` : ""}`,
@@ -15619,7 +15889,7 @@ var init_init = __esm({
 });
 
 // src/opsbot-core/commands/sleep.ts
-import { statSync as statSync9 } from "node:fs";
+import { statSync as statSync10 } from "node:fs";
 import { basename as basename11 } from "node:path";
 function wakePrompt(s, reason) {
   return `${s.loop.prompt} (woken: ${reason})`;
@@ -15787,7 +16057,7 @@ var init_sleep2 = __esm({
     COMPACT = "/compact";
     mtime = (f) => {
       try {
-        return iso(statSync9(f).mtimeMs);
+        return iso(statSync10(f).mtimeMs);
       } catch {
         return null;
       }
@@ -15797,8 +16067,8 @@ var init_sleep2 = __esm({
 });
 
 // src/opsbot-core/commands/memory.ts
-import { copyFileSync, existsSync as existsSync25, mkdirSync as mkdirSync9, readdirSync as readdirSync9, readFileSync as readFileSync25, statSync as statSync10, writeFileSync as writeFileSync18 } from "node:fs";
-import { dirname as dirname15, join as join30, resolve as resolve13 } from "node:path";
+import { copyFileSync, existsSync as existsSync26, mkdirSync as mkdirSync9, readdirSync as readdirSync9, readFileSync as readFileSync26, statSync as statSync11, writeFileSync as writeFileSync20 } from "node:fs";
+import { dirname as dirname15, join as join31, resolve as resolve13 } from "node:path";
 function settingsFor(root) {
   try {
     return loadSettings(root).settings;
@@ -15844,14 +16114,14 @@ function status(args) {
   return out;
 }
 function protocolLines() {
-  const dir = process.env.OPSBOT_PACK_DIR || join30(skillDir(), "references", "pack");
-  const f = join30(dir, "50-memory.md");
-  const alt = join30(skillDir(), PACK_SECTION);
-  const file = existsSync25(f) ? f : existsSync25(alt) ? alt : null;
-  if (!file) return [`(the protocol is in ${join30(skillDir(), GUIDE)})`];
+  const dir = process.env.OPSBOT_PACK_DIR || join31(skillDir(), "references", "pack");
+  const f = join31(dir, "50-memory.md");
+  const alt = join31(skillDir(), PACK_SECTION);
+  const file = existsSync26(f) ? f : existsSync26(alt) ? alt : null;
+  if (!file) return [`(the protocol is in ${join31(skillDir(), GUIDE)})`];
   const items = [];
   let cur = null;
-  const body = readFileSync25(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
+  const body = readFileSync26(file, "utf8").replace(/^\s*<!--[\s\S]*?-->\s*/, "").replace(/^#\s+.+\n+/m, "");
   for (const line of body.split("\n")) {
     const t = line.trim();
     if (!t) {
@@ -15894,7 +16164,7 @@ function review(args) {
       })) : "0 memory files: nothing to review",
       index: st.index ? `${MEMORY_INDEX} \xB7 ${st.index.lines} lines \xB7 ${st.index.bytes} bytes` : `no ${MEMORY_INDEX}`,
       protocol: protocolLines(),
-      guide: join30(skillDir(), GUIDE),
+      guide: join31(skillDir(), GUIDE),
       help: [`For each file: fold, update, keep or prune; then run \`${cli} memory review --done --note "<what was folded where>"\``]
     };
     return out2;
@@ -15943,19 +16213,19 @@ function planImport(src, dest) {
       plan.skipped.push(e.name);
       continue;
     }
-    const to = join30(dest, e.name);
-    if (!existsSync25(to)) plan.copy.push(e.name);
-    else if (statSync10(to).isFile() && readFileSync25(to).equals(readFileSync25(join30(src, e.name)))) plan.same.push(e.name);
+    const to = join31(dest, e.name);
+    if (!existsSync26(to)) plan.copy.push(e.name);
+    else if (statSync11(to).isFile() && readFileSync26(to).equals(readFileSync26(join31(src, e.name)))) plan.same.push(e.name);
     else plan.clashes.push(e.name);
   }
-  const srcIdx = join30(src, MEMORY_INDEX);
-  if (existsSync25(srcIdx)) {
-    const destIdx = join30(dest, MEMORY_INDEX);
-    const have = existsSync25(destIdx) ? readFileSync25(destIdx, "utf8").split("\n") : [];
+  const srcIdx = join31(src, MEMORY_INDEX);
+  if (existsSync26(srcIdx)) {
+    const destIdx = join31(dest, MEMORY_INDEX);
+    const have = existsSync26(destIdx) ? readFileSync26(destIdx, "utf8").split("\n") : [];
     const haveLines = new Set(have.map((l) => l.trim()).filter(Boolean));
     const haveTargets = new Set(have.map(indexTarget).filter((t) => t !== null));
     const clash = new Set(plan.clashes);
-    for (const raw of readFileSync25(srcIdx, "utf8").split("\n")) {
+    for (const raw of readFileSync26(srcIdx, "utf8").split("\n")) {
       const l = raw.trimEnd();
       if (!l.trim()) continue;
       const t = indexTarget(l);
@@ -15979,7 +16249,7 @@ function importCommand(args) {
   const s = settingsFor(root);
   const dest = requireMemory(root, s);
   const src = resolve13(positionals[0].replace(/^~(?=$|\/)/, process.env.HOME ?? "~"));
-  if (!existsSync25(src) || !statSync10(src).isDirectory()) {
+  if (!existsSync26(src) || !statSync11(src).isDirectory()) {
     setExit(1);
     throw new AxiError(`${src} is not a directory`, "REFUSED", ["Give the memory directory to import, such as ~/.claude/projects/<project>/memory"]);
   }
@@ -15991,12 +16261,12 @@ function importCommand(args) {
   const dry = flags["dry-run"] === true;
   if (!dry) {
     mkdirSync9(dest, { recursive: true });
-    for (const f of plan.copy) copyFileSync(join30(src, f), join30(dest, f));
+    for (const f of plan.copy) copyFileSync(join31(src, f), join31(dest, f));
     if (plan.indexAdd.length) {
-      const destIdx = join30(dest, MEMORY_INDEX);
-      const cur = existsSync25(destIdx) ? readFileSync25(destIdx, "utf8") : "";
+      const destIdx = join31(dest, MEMORY_INDEX);
+      const cur = existsSync26(destIdx) ? readFileSync26(destIdx, "utf8") : "";
       mkdirSync9(dirname15(destIdx), { recursive: true });
-      writeFileSync18(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
+      writeFileSync20(destIdx, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}${plan.indexAdd.join("\n")}
 `);
     }
   }
@@ -16298,7 +16568,7 @@ var init_routines2 = __esm({
 });
 
 // src/opsbot-core/commands/wake.ts
-import { existsSync as existsSync26 } from "node:fs";
+import { existsSync as existsSync27 } from "node:fs";
 async function wakeCommand(args) {
   const [sub, ...rest] = args;
   if (sub === "backstop") return backstopCommand(rest);
@@ -16345,8 +16615,8 @@ async function backstopCommand(args) {
   });
   const line = await backstop({
     graceS,
-    tick: envMs("OPSBOT_WAKE_TICK_MS") ?? 1e3,
-    limitMs: envMs("OPSBOT_WAKE_LIMIT_MS") ?? BACKSTOP_LIMIT_MS,
+    tick: envMs2("OPSBOT_WAKE_TICK_MS") ?? 1e3,
+    limitMs: envMs2("OPSBOT_WAKE_LIMIT_MS") ?? BACKSTOP_LIMIT_MS,
     at,
     nudge: async () => {
       try {
@@ -16360,8 +16630,8 @@ async function backstopCommand(args) {
     },
     seen: () => keySeen(root, key),
     begunSince: (t) => cycleBegunSince(root, t),
-    cycleRunning: () => existsSync26(lockFile),
-    asleep: () => existsSync26(sleepFile2),
+    cycleRunning: () => existsSync27(lockFile),
+    asleep: () => existsSync27(sleepFile2),
     note: (l) => {
       try {
         process.stderr.write(`${l}
@@ -16373,7 +16643,7 @@ async function backstopCommand(args) {
   setExit(0);
   return { backstop: line };
 }
-var WAKE_USAGE, BACKSTOP_USAGE, envMs;
+var WAKE_USAGE, BACKSTOP_USAGE, envMs2;
 var init_wake2 = __esm({
   "src/opsbot-core/commands/wake.ts"() {
     "use strict";
@@ -16387,7 +16657,7 @@ var init_wake2 = __esm({
     init_liveness();
     WAKE_USAGE = "wake wait --until <epoch seconds>";
     BACKSTOP_USAGE = "wake backstop --key <key> --at <ISO time> [--grace <seconds>] --reason <text>";
-    envMs = (name) => {
+    envMs2 = (name) => {
       const n = Number(process.env[name]);
       return Number.isFinite(n) && n > 0 ? n : void 0;
     };
@@ -16466,7 +16736,7 @@ var init_record2 = __esm({
 });
 
 // src/opsbot-core/commands/worktrees.ts
-import { writeFileSync as writeFileSync19 } from "node:fs";
+import { writeFileSync as writeFileSync21 } from "node:fs";
 import { isAbsolute as isAbsolute7, resolve as resolve14 } from "node:path";
 function stateOf2(w) {
   if (w.missing) return "missing";
@@ -16587,7 +16857,7 @@ ${r.stderr}`.split("\n").map((l) => l.replace(/^🌳\s*/u, "").trim()).filter(Bo
   if (help.length) out.help = help;
   if (typeof flags["json-out"] === "string") {
     const p = flags["json-out"];
-    writeFileSync19(
+    writeFileSync21(
       isAbsolute7(p) ? p : resolve14(process.cwd(), p),
       `${JSON.stringify({ root: info?.root ?? null, pool: poolRows, strays: strays.map(({ v, w }) => ({ repo: v.repo, ...w })), clones, processes: procs.rows, removed, pool_prune: pruned })}
 `
@@ -16819,7 +17089,7 @@ var init_guard2 = __esm({
 });
 
 // src/opsbot-core/commands/worktree.ts
-import { existsSync as existsSync27 } from "node:fs";
+import { existsSync as existsSync28 } from "node:fs";
 import { userInfo as userInfo2 } from "node:os";
 import { resolve as resolve15 } from "node:path";
 function context(checkout) {
@@ -16856,7 +17126,7 @@ function getCommand(args) {
   const label = str2("label") ?? branch ?? "worktree";
   if (!LABEL_RE.test(label)) throw usageError(`--label ${JSON.stringify(label)} must be letters, digits, ., _, / and -, at most 64`, GET_USAGE);
   const repoArg = str2("repo");
-  const repo = repoArg ? existsSync27(repoArg) ? mainCheckout(resolve15(repoArg)) : null : mainCheckout(ctx.checkout) ?? ctx.checkout;
+  const repo = repoArg ? existsSync28(repoArg) ? mainCheckout(resolve15(repoArg)) : null : mainCheckout(ctx.checkout) ?? ctx.checkout;
   if (!repo) throw usageError(`--repo ${JSON.stringify(repoArg)} is not a git checkout`, GET_USAGE);
   const holder = `${ctx.name}:${label}`;
   const got = lease(ctx, repo, holder, { branch, base: str2("base"), noFetch: flags["no-fetch"] === true });
@@ -16876,7 +17146,7 @@ function getCommand(args) {
 }
 function findSlot(ctx, path) {
   if (!inPool(path, ctx.info.pool)) return { error: `${path} is not in the pool under ${ctx.info.pool}`, stray: true };
-  if (!existsSync27(path)) return { error: `${path} does not exist` };
+  if (!existsSync28(path)) return { error: `${path} does not exist` };
   const repo = mainCheckout(path);
   if (!repo) return { error: `${path} is not inside a git worktree` };
   const st = poolStatus(ctx.info.root, repo);
@@ -17101,8 +17371,8 @@ var init_worktree = __esm({
 });
 
 // src/opsbot-core/commands/migrate.ts
-import { copyFileSync as copyFileSync2, existsSync as existsSync28, mkdirSync as mkdirSync10, readdirSync as readdirSync10, readFileSync as readFileSync26, rmSync as rmSync10, statSync as statSync11, writeFileSync as writeFileSync20 } from "node:fs";
-import { basename as basename12, dirname as dirname16, extname, join as join31 } from "node:path";
+import { copyFileSync as copyFileSync2, existsSync as existsSync29, mkdirSync as mkdirSync10, readdirSync as readdirSync10, readFileSync as readFileSync27, rmSync as rmSync10, statSync as statSync12, writeFileSync as writeFileSync22 } from "node:fs";
+import { basename as basename12, dirname as dirname16, extname, join as join32 } from "node:path";
 function nameFor(path) {
   const stem = basename12(path).replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "");
   return (stem || "ledger").slice(0, 64);
@@ -17112,9 +17382,9 @@ function trackedFiles(root) {
   return r.code === 0 ? r.stdout.split("\0").filter(Boolean) : [];
 }
 function walkFiles(root, rel) {
-  const abs = join31(root, rel);
-  if (!existsSync28(abs)) return [];
-  if (!statSync11(abs).isDirectory()) return [rel];
+  const abs = join32(root, rel);
+  if (!existsSync29(abs)) return [];
+  if (!statSync12(abs).isDirectory()) return [rel];
   const out = [];
   for (const e of readdirSync10(abs, { withFileTypes: true })) {
     const p = rel ? `${rel}/${e.name}` : e.name;
@@ -17192,12 +17462,12 @@ function inventory(root, raw, assigns) {
     if (seen.has(path)) return;
     seen.add(path);
     const a = assigns.get(path);
-    const exists = existsSync28(join31(root, path));
+    const exists = existsSync29(join32(root, path));
     if (a && !OLD_KIT_FILES.includes(path)) sources.push({ path, kind: a.kind, name: a.name ?? (a.kind === "ledger" || a.kind === "state" ? nameFor(path) : void 0), why, tracked: tracked.has(path), exists });
     else sources.push({ path, kind, ...name ? { name } : {}, why, tracked: tracked.has(path), exists });
   };
   const kitKind = { [OLD_CYCLE_LOG]: "cycles", [OLD_OUTAGES]: "outages", [OLD_SEEN]: "seen", [OLD_WATERMARK]: "watermark" };
-  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync28(join31(root, f))) add(f, kitKind[f], "the kit's log");
+  for (const f of OLD_KIT_FILES) if (tracked.has(f) || existsSync29(join32(root, f))) add(f, kitKind[f], "the kit's log");
   const posts = postLogs(raw);
   const byPath = new Map(Object.entries(posts).map(([ch, p]) => [p, ch]));
   const classify2 = (p, why) => {
@@ -17214,7 +17484,7 @@ function inventory(root, raw, assigns) {
     if (files.length === 0) absent.push(entry);
     for (const f of files) if (!OLD_KIT_FILES.includes(f)) classify2(f, `listed in ${OLD_PATHS_KEY}`);
   }
-  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync28(join31(root, p))) add(p, "posts", `the ${ch} post log`, ch);
+  for (const [ch, p] of Object.entries(posts)) if (tracked.has(p) || existsSync29(join32(root, p))) add(p, "posts", `the ${ch} post log`, ch);
   const rd = runsDir(raw);
   for (const f of [.../* @__PURE__ */ new Set([...walkFiles(root, rd), ...[...tracked].filter((t) => t.startsWith(`${rd}/`))])].sort()) {
     if (f.endsWith(".md") && basename12(f) !== "README.md") add(f, "runs", "a routine run");
@@ -17223,7 +17493,7 @@ function inventory(root, raw, assigns) {
   const hooks = [...tracked].filter((f) => f.startsWith("opsbot.d/"));
   const hookText = hooks.map((h) => {
     try {
-      return [h, readFileSync26(join31(root, h), "utf8")];
+      return [h, readFileSync27(join32(root, h), "utf8")];
     } catch {
       return [h, ""];
     }
@@ -17285,7 +17555,7 @@ function build2(root, sources, branch, now) {
       count3(sheet === "ledgers" ? `ledgers/${String(rec.ledger)}` : sheet === "posts" ? `posts/${String(rec.channel)}` : sheet);
     };
     if (src.kind === "runs") {
-      const text = readFileSync26(join31(root, src.path), "utf8");
+      const text = readFileSync27(join32(root, src.path), "utf8");
       tally.lines = 1;
       const at0 = lineTimes(root, src.path, now)[0] ?? now;
       try {
@@ -17311,7 +17581,7 @@ function build2(root, sources, branch, now) {
       continue;
     }
     if (src.kind === "state") {
-      const text = readFileSync26(join31(root, src.path), "utf8");
+      const text = readFileSync27(join32(root, src.path), "utf8");
       tally.lines = 1;
       const times2 = lineTimes(root, src.path, now).sort();
       const at = times2[times2.length - 1] ?? now;
@@ -17386,7 +17656,7 @@ function build2(root, sources, branch, now) {
 function readLines2(root, path, keepEmpty = false) {
   let text;
   try {
-    text = readFileSync26(join31(root, path), "utf8");
+    text = readFileSync27(join32(root, path), "utf8");
   } catch {
     return [];
   }
@@ -17501,7 +17771,7 @@ function logMigrate(args) {
   }
   const headText = showHead(root, "opsbot.json");
   if (headText === null) throw new AxiError("opsbot.json is not committed in this checkout", "CANNOT_RUN");
-  const wt = existsSync28(join31(root, "opsbot.json")) ? readFileSync26(join31(root, "opsbot.json"), "utf8") : null;
+  const wt = existsSync29(join32(root, "opsbot.json")) ? readFileSync27(join32(root, "opsbot.json"), "utf8") : null;
   if (wt !== headText) {
     throw new AxiError("opsbot.json has changes that are not committed; the prepared commit is made from the one at HEAD", "CANNOT_RUN", ["Commit or discard the change to opsbot.json, then run log migrate again"]);
   }
@@ -17609,9 +17879,9 @@ function logMigrate(args) {
   const backup = gitPath(root, "opsbot-migrate");
   for (const s of ignored) {
     if (!s.exists) continue;
-    const dst = join31(backup, s.path);
+    const dst = join32(backup, s.path);
     mkdirSync10(dirname16(dst), { recursive: true });
-    copyFileSync2(join31(root, s.path), dst);
+    copyFileSync2(join32(root, s.path), dst);
   }
   const cur = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).stdout.trim() || "main";
   const body = [
@@ -17633,7 +17903,7 @@ ${body}
 `;
   const prepared = prepare(root, { remove: removeTracked, untrack: ignored.filter((s) => s.tracked).map((s) => s.path), ignore: ignored.map((s) => s.path), settings, message });
   const prBody = gitPath(root, "opsbot-log-migrate.md");
-  writeFileSync20(prBody, `${body}
+  writeFileSync22(prBody, `${body}
 `);
   const discard = [...removeTracked, ...ignored.filter((s) => s.tracked).map((s) => s.path)];
   out.migrate = `done \xB7 ${lineCount2} lines from ${built.tallies.length} files on ${branch} at ${logTip.slice(0, 12)}: ${sheetLine} \xB7 prepared ${MIGRATE_BRANCH} at ${prepared.slice(0, 12)} \xB7 nothing changed on ${cur}`;
@@ -17649,7 +17919,7 @@ ${body}
     `${untrackedLeft.length ? 5 : 4}. Start the loop again: \`${cli} cycle begin\` writes to ${branch} from here on. Until step 3 it refuses to run.`,
     ...built.ledgers.size || built.states.size ? [`${untrackedLeft.length ? 6 : 5}. Change the hooks that wrote ${[...built.ledgers].map((n) => `ledger ${n}`).concat([...built.states].map((n) => `state ${n}`)).join(", ")} to \`${cli} log append <ledger>\` and \`${cli} log state set <name>\`, and delete any repo-sync hook of the bot's own: cycle begin fast-forwards the checkout itself`] : [`${untrackedLeft.length ? 6 : 5}. Delete any repo-sync hook of the bot's own: cycle begin fast-forwards the checkout itself`]
   ];
-  if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join31(backup, s.path)}`);
+  if (ignored.length) out.ignored = ignored.map((s) => `${s.path}: untracked and ignored by ${MIGRATE_BRANCH}; the pull removes it from this checkout, a copy is at ${join32(backup, s.path)}`);
   return out;
 }
 var MIGRATE_USAGE, PREVIOUS_RELEASE, OLDEST_SHAPES, KIT, UNPARSED, MIGRATE_TIMEOUT_MS, DATA_EXT, CHECK_OUTCOMES2, PREVIEW2, isObj6, norm;
@@ -17680,8 +17950,8 @@ var init_migrate = __esm({
 });
 
 // src/opsbot-core/commands/simple.ts
-import { existsSync as existsSync29, readFileSync as readFileSync27 } from "node:fs";
-import { join as join32 } from "node:path";
+import { existsSync as existsSync30, readFileSync as readFileSync28 } from "node:fs";
+import { join as join33 } from "node:path";
 import { userInfo as userInfo3 } from "node:os";
 function nextDelayCommand(args) {
   parseArgs(args, {}, "next-delay");
@@ -17819,8 +18089,8 @@ function settingsCommand(args) {
     text = showHead(root, SETTINGS_FILE);
     where = `${SETTINGS_FILE} at HEAD`;
   } else {
-    const p = join32(root, SETTINGS_FILE);
-    text = existsSync29(p) ? readFileSync27(p, "utf8") : null;
+    const p = join33(root, SETTINGS_FILE);
+    text = existsSync30(p) ? readFileSync28(p, "utf8") : null;
     where = SETTINGS_FILE;
   }
   if (text === null) {
@@ -17833,7 +18103,7 @@ function settingsCommand(args) {
   if (raw && typeof raw.rule_card === "string" && raw.rule_card) {
     const card = raw.rule_card;
     const atHead = git(root, ["cat-file", "-e", `HEAD:${card}`]).code === 0;
-    const inTree = existsSync29(join32(root, card));
+    const inTree = existsSync30(join33(root, card));
     if (!atHead && inTree && !flags.head) {
       notes.push(`rule_card ${JSON.stringify(card)} is in the working tree but not at HEAD; the pack reads it at HEAD, so commit it`);
     } else if (!atHead) {
@@ -17847,10 +18117,10 @@ function settingsCommand(args) {
     const known = new Set(hostWorktreesProblems(host));
     for (const p of hostWorktreesProblems(host, root)) if (!known.has(p)) problems.push(p);
   }
-  const claude = join32(root, ".claude", "settings.json");
-  if (raw && existsSync29(claude)) {
+  const claude = join33(root, ".claude", "settings.json");
+  if (raw && existsSync30(claude)) {
     try {
-      const cs = JSON.parse(readFileSync27(claude, "utf8"));
+      const cs = JSON.parse(readFileSync28(claude, "utf8"));
       const loop = raw.loop ?? {};
       if (cs && cs.autoMemoryEnabled !== void 0) {
         problems.push(`.claude/settings.json sets autoMemoryEnabled; auto memory is set by memory in opsbot.json, which start passes to Claude Code, so set it in one place`);
