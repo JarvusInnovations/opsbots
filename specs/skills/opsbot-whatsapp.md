@@ -234,12 +234,31 @@ dry_run?}`. `posted` is `true`, `false` or `"unknown"`. `send_id` is on every li
 the send; `retry: true` marks a `--retry-id` post. `file` is the base name and size. Never the
 draft, never the passage.
 
+## After linking
+
+Right after `whatsapp-axi auth link` succeeds, the account's daemon can sit in `connecting`
+("connection lost; reconnecting") and never connect, until the daemon is restarted. A
+first-time operator's bot did this. The cause is in whatsapp-axi, not in the order the kit gives
+(the daemon runs the link itself, so it cannot be stopped while linking): the link opens its
+WhatsApp connection with the link request's own context, the connection WhatsApp restarts after
+pairing inherits it, and when the request ends the connection drops and the library's automatic
+reconnect, bound to the same ended context, gives up at once. A restart reconnects from the
+saved session with the daemon's own context. Until whatsapp-axi fixes it:
+
+- Linking ends with a restart: `whatsapp-axi daemon restart <account>`, then
+  `whatsapp-axi daemon status <account>` shows `connected`. The guide's linking step says so,
+  and `install` prints it among its next steps (it never runs it: install never changes the
+  account).
+- `status` turns a daemon `connecting` for more than two minutes, measured from the state's
+  `since` in `daemon status`, into a `differs` row with that restart as its fix. Under two
+  minutes it is the ordinary `differs` row: the library may still be reconnecting by itself.
+
 ## Commands (`scripts/opsbot-whatsapp`)
 
 | Command | Does | Exit |
 | --- | --- | --- |
-| `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, as opsbot-slack's install does; prints the `streams.whatsapp` block, the `wake.files` entry and the `whatsapp-axi settings set wake_file` command to run. Never writes `opsbot.json` and never changes the account's scope or operators | 0 · 2 |
-| `status` | one row each with `ok`, `missing` or `differs` and the fix: whatsapp-axi present and new enough (its `doctor --json-out` file has a `checks` array); the account exists; its daemon installed, running and `connected` (else the state and the first failing check); one `differs` row per failing `doctor` check, with `whatsapp-axi doctor --account <account>` as the fix (skipped checks and the all-accounts hooks row are ignored); the account's `wake_file` equals the setting and is in `wake.files`; the account's operators equal `operators`; `read_receipts` is `on-read` when `mark_read` is `seen`; the account scope and each per-chat override, printed so the operator sees what the bot can read; each script present and matching its template; the waker unit active; `escalate_chat` set and an operator's direct chat; with `screen`, the command and policies usable; with `peers`, each peer usable and the bot a member of each listed chat | 0 · 1 |
+| `install [--dry-run] [--force]` | copies the three scripts into `opsbot.d/`, as opsbot-slack's install does; prints the `streams.whatsapp` block, the `wake.files` entry, the `whatsapp-axi settings set wake_file` command to run, and the restart that ends a link ([After linking](#after-linking)). Never writes `opsbot.json` and never changes the account's scope or operators | 0 · 2 |
+| `status` | one row each with `ok`, `missing` or `differs` and the fix: whatsapp-axi present and new enough (its `doctor --json-out` file has a `checks` array); the account exists; its daemon installed, running and `connected` (else the state and the first failing check; `connecting` for longer than two minutes, by the state's `since`, is a `differs` row whose fix is `whatsapp-axi daemon restart <account>`, [After linking](#after-linking)); one `differs` row per failing `doctor` check, with `whatsapp-axi doctor --account <account>` as the fix (skipped checks and the all-accounts hooks row are ignored); the account's `wake_file` equals the setting and is in `wake.files`; the account's operators equal `operators`; `read_receipts` is `on-read` when `mark_read` is `seen`; the account scope and each per-chat override, printed so the operator sees what the bot can read; each script present and matching its template; the waker unit active; `escalate_chat` set and an operator's direct chat; with `screen`, the command and policies usable; with `peers`, each peer usable and the bot a member of each listed chat | 0 · 1 |
 | `post …` | [Posting](#posting-opsbot-whatsapp-post) | 0 · 1 · 2 · 3 · 4 · 6 |
 | `classify <chat>` | `{chat, class, why, cached}` | 0 · 2 |
 
@@ -261,6 +280,8 @@ draft, never the passage.
   turns.
 - The reader computes `reply`; the loop answers there and nowhere else.
 - `install` prints settings and never writes them.
+- A daemon stuck reconnecting is restarted, never left for the bot to find: `status` names the
+  restart once the state is older than two minutes.
 
 ## Principles
 
