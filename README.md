@@ -117,6 +117,7 @@ lives in git, a restart or a context compaction loses nothing.
 | [agent-recall-axi](https://www.npmjs.com/package/agent-recall-axi), with its session hook | Required: a bot that cannot read its own past sessions cannot recover what a compaction or restart took. The bot searches its own past sessions with it, and `start` refuses without it. The bootstrap installs it and its hook, whatever `--tools` says |
 | [herdr](https://herdr.dev) | The terminal the session runs in. The nudge restarts a stopped loop by typing into it, and herdr is the only runtime the kit supports so far. A session run elsewhere (tmux, a plain terminal) runs cycles, but nothing restarts a stopped loop; `start` and `infra status` say so. The bootstrap installs it |
 | A private git repo for the bot, with an `origin` the bot's user can push to | The bot's program (settings, rule card, scripts) and its record. Its log is pushed to a branch there |
+| A GitHub account for the bot, `gh` 2.50.0 or later signed in as it, and `jq` (a root install; the bootstrap prints the command) | The bot hears its own repository on GitHub: pull requests and issues opened, merged, commented on, and its checks failing. The same account merges its own pull requests |
 
 **Per channel, only for the ones you add:**
 
@@ -125,7 +126,7 @@ lives in git, a restart or a context compaction loses nothing.
 | Slack | A workspace where you may create and install an app | The bot's own bot user: it reads DMs and mentions and posts as itself |
 | Your Google account | A Google Cloud project of yours with a Desktop OAuth client. No Pub/Sub | The bot reads and acts on your Gmail, Calendar, Docs, Drive, Sheets and Slides through `gws-axi`, with your grant ([guide](docs/google-account.md)) |
 | Google push and Chat | A Google account for the bot; a Google Cloud project where you can make Pub/Sub topics and an OAuth client; a Workspace account for Meet, and for Chat (the only kind the Chat push has run on); a Chat app configured on the project for the bot to send in Chat | Pub/Sub push tells the bot within seconds that mail, a Meet transcript or a Chat message arrived |
-| GitHub | A GitHub account for the bot, and `jq` (a root install; the bootstrap prints the command) | Reads issue and pull request activity; merges the bot's own pull requests |
+| GitHub, beyond its own repo | Read access for the bot's account to the other repos | Issue and pull request activity in other repos, an organization or a watch list; failed Actions runs |
 | WhatsApp | A phone number and a phone for the bot, and [whatsapp-axi](https://github.com/JarvusInnovations/whatsapp-axi) | The bot's own WhatsApp account |
 
 Optional: an Anthropic API key of the bot's own, to screen posts; Tailscale, to see the bot's
@@ -133,20 +134,20 @@ browser over VNC; Google Chrome, for a signed-in browser; Docker.
 
 ## What it can do
 
-Each is a skill you add when you need it. [docs/capabilities.md](docs/capabilities.md) has what
+Every bot gets the first three: `opsbot-core`, `opsbot-host` and `opsbot-github`. Each of the
+rest is a skill you add when you need it. [docs/capabilities.md](docs/capabilities.md) has what
 each one is, when to add it, the steps and how to check it.
 
 | Skill or tool | Gives the bot |
 | --- | --- |
 | `opsbot-core` | The loop, the log, routines, memory and records, the cold-start pack, the worktree pool |
 | `opsbot-host` | Its Linux user set up: tools, a desktop and a signed-in browser, status checks |
+| `opsbot-github` | Its own repository heard with no setting: pull requests and issues opened, merged, commented on and reviewed, and failing checks, within a minute. A guarded merge of its own pull requests. Other repos, an organization and a watch list when you name them |
 | `opsbot-slack` | Slack as itself: a listener, a reader, a guarded post command, a DM when the loop stops ([guide](docs/surfaces/slack.md)) |
 | `opsbot-whatsapp` | Its own WhatsApp number ([guide](docs/surfaces/whatsapp.md)) |
 | `gws-axi` (installed by the bootstrap) | Your own Google account: mail, calendar, documents, drive, sheets, slides ([guide](docs/google-account.md)) |
 | `opsbot-google` | Gmail, Meet and Chat pushes, the Gmail readers, and one guarded mail send ([guide](docs/surfaces/google-chat.md)) |
 | `opsbot-discord` | Discord as its own application ([guide](docs/surfaces/discord.md)) |
-| `opsbot-github` | Issue and pull request activity, a watch list, and a guarded merge of its own pull requests |
-| `mothership` | Fleet sheets, when you run several bots |
 
 Outgoing posts can be screened against a written policy by a separate model call before they
 are sent, with the bot's own API key.
@@ -168,6 +169,14 @@ are sent, with the bot's own API key.
   before it starts work on it.
 
 [docs/governance.md](docs/governance.md) has each rule and where it is enforced.
+
+## Advanced: several bots
+
+Most people run one bot and can skip this. When you run several, each gets its own Linux user
+and repo, and two of them can share a channel as peers without looping. A separate repo, a
+**mothership**, can keep track of the fleet: the `mothership` skill ships sheets for bots,
+hosts, incidents and lessons. It is early: the part that examines bots from outside is not
+built yet. [docs/capabilities.md](docs/capabilities.md#advanced-several-bots) has both.
 
 ## Read more
 

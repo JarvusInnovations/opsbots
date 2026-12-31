@@ -35,6 +35,7 @@ import {
 } from "../shared/guard.js";
 import { lockHashMatch } from "./lockhash.js";
 import { installedCmd } from "../shared/kit-paths.js";
+import { repoOfUrl } from "../shared/github-repo.js";
 
 export const SKILL_NAME = "opsbot-github";
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -202,10 +203,7 @@ export interface Self {
 }
 
 /** The repository `origin` names, as owner/name; null when it is not a GitHub URL. */
-export function repoOfUrl(url: string): string | null {
-  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? m[1]! : null;
-}
+export { repoOfUrl };
 
 function verifySelf(skillDir: string): Self {
   const fix = [`npx skills add ${KIT_REPO}#<release tag> -s ${SKILL_NAME} -y, commit it, and merge it to the default branch`];

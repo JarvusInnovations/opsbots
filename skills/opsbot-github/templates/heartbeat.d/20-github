@@ -4,7 +4,8 @@
 // through `gh api graphql` with the login gh is signed in as. Never comments, labels, reviews,
 // merges or marks anything read.
 //
-// Scope, streams.github in opsbot.json (at least one):
+// Scope: the bot's own repository, the owner/name the checkout's origin names, always, with no
+// setting (streams.github.own_repo: false turns it off); then, in streams.github in opsbot.json:
 //   repos         ["owner/repo", ...]: each read directly, so a change is seen at once
 //   org           "owner": every repo of it, through search
 //   involves      true: anything the signed-in user is involved in, through search
@@ -17,6 +18,14 @@
 //   automated_prefixes  a body that starts with one is `automated: true` (default: the bot's mark)
 //   operator            the operator's login; their items carry `operator: true`
 //   cap                 the most items printed in one check (50)
+// The bot's own actions are not news to it. On its own account (the signed-in login is the
+// bot's), what that login did is dropped: its comments, reviews, review requests, releases, and an
+// update showing only its own opening, closing, merging or reopening, or showing none on its own
+// work (a push). Its PR merged or closed by someone else, a person's comment, a failing check are
+// kept. The account is shared (the operator's) when operator is the signed-in login, or operator is
+// unset and 35-github-notifications is installed; then nothing is dropped by login, and on the
+// own repo only its marked posts and the updates of PRs whose head is a local branch at that
+// commit are dropped.
 //
 // Two queries, so a quiet check costs one cheap one:
 //   1. what changed since OPSBOT_SINCE, every repo and search at once: issue and PR numbers with
@@ -34,9 +43,11 @@
 //   review_comment  github:review-comment:<id>      on a line of a PR's diff, with path and line
 //   review          github:review:<id>              a submitted review: its verdict and summary
 //   release         github:release:<repo>@<tag>     conv is github:<repo>
+//   review_requested github:review-request:<id>     someone asked to review a PR: requested, from
 //   check_failed    github:check-failed:<repo>#<n>@<sha>   an open PR the signed-in login (the bot)
 //                   or the operator authored whose latest commit's checks fail: once per head
 //                   commit, with sha, checks (the failing names), ci: "failed" and mine
+//                   github:check-failed:<repo>@<branch>@<sha>   the own repo's default branch head
 // `mine` ("bot" or "operator") marks every item of a pull request the signed-in login or the
 // operator opened: work the bot owes. The failing checks come from one search per author in the
 // first query (`is:pr is:open author:@me` and `author:<operator>`, within repos and org unless
@@ -84,6 +95,8 @@ for (const re of strings(st.ignore_actors)) {
 const prefixes = (Array.isArray(st.automated_prefixes) ? strings(st.automated_prefixes) : strings([cfg.mark]));
 const cap = Number.isInteger(st.cap) && st.cap > 0 ? st.cap : 50;
 const checks = st.checks !== false;
+const ownOn = st.own_repo !== false;
+if (st.own_repo !== undefined && typeof st.own_repo !== "boolean") errors.push(`streams.github.own_repo is ${JSON.stringify(st.own_repo)}, not true or false`);
 const tags = new Map();
 const refRepos = cfg.references && cfg.references.repos && typeof cfg.references.repos === "object" ? cfg.references.repos : {};
 for (const [tag, repo] of Object.entries(refRepos)) if (typeof repo === "string") tags.set(lc(repo), tag);
@@ -99,6 +112,29 @@ const SINCE = new Date(Number.isFinite(givenSince) ? givenSince : Date.now() - 8
 const seen = new Set();
 if (process.env.OPSBOT_SEEN && existsSync(process.env.OPSBOT_SEEN)) {
   for (const l of readFileSync(process.env.OPSBOT_SEEN, "utf8").split("\n")) if (l.trim()) seen.add(l.trim());
+}
+
+// ------------------------------------------------------------------ the bot's own repository
+
+// The same rule as repoOfUrl in src/shared/github-repo.ts, which the merge command uses; the
+// tests run every copy on one table. Keep them in step.
+function repoOfUrl(url) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(String(url).trim());
+  return m ? m[1] : null;
+}
+const git = (...a) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8", timeout: 30000 });
+const ownRepo = ownOn ? repoOfUrl(git("config", "--get", "remote.origin.url").stdout || "") : null;
+/** The checkout's local branches, name -> tip; read once, when a shared account needs them. */
+let localHeads = null;
+function localBranch(name, oid) {
+  if (!localHeads) {
+    localHeads = new Map();
+    for (const l of String(git("for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads").stdout || "").split("\n")) {
+      const [n, o] = l.split("\t");
+      if (n && o) localHeads.set(n, o);
+    }
+  }
+  return !!name && !!oid && localHeads.get(name) === oid;
 }
 
 // ------------------------------------------------------------------ the watch list
@@ -132,13 +168,16 @@ if (watchState) {
   }
 }
 
-if (!repos.length && !org && !involves && !watchState) {
-  die("streams.github sets no scope: give repos, org, involves or watch_state in opsbot.json");
+if (!ownRepo && !repos.length && !org && !involves && !watchState) {
+  // the own repo on, but origin names none: not a failure (status says it); nothing to read
+  if (ownOn && !errors.length) process.exit(0);
+  die(errors.length ? errors.join("; ") : "streams.github sets no scope and own_repo is false: give repos, org, involves or watch_state in opsbot.json, or turn own_repo back on");
 }
 
 // ------------------------------------------------------------------ reading GitHub
 
 const J = JSON.stringify;
+const loginOf = (a) => (a && typeof a.login === "string" ? a.login : "ghost");
 const GH = process.env.OPSBOT_GH || "gh";
 /** One GraphQL call. {data, errors: [messages]}; throws when there is no data at all. */
 function gql(body, vars = {}) {
@@ -161,7 +200,8 @@ const repoArgs = (r) => { const [o, n] = r.split("/"); return `owner: ${J(o)}, n
 
 // the canonical spelling of a repo: as written in settings when it is there, else GitHub's
 const spelled = new Map();
-for (const r of [...repos, ...watchRepos, ...watchItems.map((w) => w.repo)]) if (!spelled.has(lc(r))) spelled.set(lc(r), r);
+for (const r of [...(ownRepo ? [ownRepo] : []), ...repos, ...watchRepos, ...watchItems.map((w) => w.repo)]) if (!spelled.has(lc(r))) spelled.set(lc(r), r);
+const isOwn = (r) => !!ownRepo && lc(r) === lc(ownRepo);
 const spell = (r) => spelled.get(lc(r)) || r;
 
 // ------------------------------------------------------------------ 1. what changed
@@ -176,7 +216,7 @@ const STAMP = "... on Issue { number updatedAt repository { nameWithOwner } } ..
 const SEARCH = (q, after) => `search(type: ISSUE, first: ${PAGE}${after ? ", after: $after" : ""}, query: ${J(`${q} updated:>=${SINCE}`)}) { issueCount pageInfo { hasNextPage endCursor } nodes { ${STAMP} } }`;
 
 const allRepos = [];
-for (const r of [...repos, ...watchRepos]) if (!allRepos.some((x) => lc(x) === lc(r))) allRepos.push(r);
+for (const r of [...(ownRepo ? [ownRepo] : []), ...repos, ...watchRepos]) if (!allRepos.some((x) => lc(x) === lc(r))) allRepos.push(r);
 const searches = [];
 if (org) searches.push(`org:${org}`);
 if (involves) searches.push("involves:@me");
@@ -197,12 +237,14 @@ function readOn(what, sel, conn, first) {
   return nodes;
 }
 
+const CONTEXTS = "contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion completedAt detailsUrl } ... on StatusContext { context state createdAt targetUrl } } }";
+// the own repo's default branch: its head commit's checks, in the same query
+const HEAD = `defaultBranchRef { name target { ... on Commit { oid url statusCheckRollup { state ${CONTEXTS} } } } }`;
 const lines = [];
-allRepos.forEach((r, i) => lines.push(`  r${i}: repository(${repoArgs(r)}) { ${ISSUES()} ${PULLS()} releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName name publishedAt isDraft url author { login } } } }`));
+allRepos.forEach((r, i) => lines.push(`  r${i}: repository(${repoArgs(r)}) { ${ISSUES()} ${PULLS()} releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName name publishedAt isDraft url author { login } } }${isOwn(r) ? ` ${HEAD}` : ""} }`));
 searches.forEach((q, i) => lines.push(`  s${i}: ${SEARCH(q)}`));
 singles.forEach((w, i) => lines.push(`  w${i}: repository(${repoArgs(w.repo)}) { issueOrPullRequest(number: ${w.number}) { ${STAMP} } }`));
 // the failing checks on the open PRs the bot or the operator authored, in the same query
-const CONTEXTS = "contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion completedAt detailsUrl } ... on StatusContext { context state createdAt targetUrl } } }";
 const OWN_PR = `... on PullRequest { number title url isDraft author { login } repository { nameWithOwner } commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${CONTEXTS} } } } } }`;
 const scopeQ = involves ? "" : [...allRepos.map((r) => `repo:${r}`), ...(org ? [`org:${org}`] : [])].join(" ");
 const authors = checks && (involves || scopeQ) ? ["@me", ...(operator ? [operator] : [])] : [];
@@ -210,6 +252,7 @@ authors.forEach((a, i) => lines.push(`  c${i}: search(type: ISSUE, first: 50, qu
 lines.push("  viewer { login }");
 let viewer = null;
 const ownPrs = []; // {node, who}
+let ownHead = null; // {repo, branch, commit}
 try {
   const { data, errors: said } = gql(lines.join("\n"));
   viewer = data.viewer && typeof data.viewer.login === "string" ? lc(data.viewer.login) : null;
@@ -241,6 +284,7 @@ try {
     }
     for (const n of prs) addChanged(r, n.number);
     for (const node of (x.releases && x.releases.nodes) || []) releases.push({ repo: r, node });
+    if (isOwn(r) && x.defaultBranchRef && x.defaultBranchRef.target) ownHead = { repo: r, branch: x.defaultBranchRef.name, commit: x.defaultBranchRef.target };
   });
   searches.forEach((q, i) => {
     const x = data[`s${i}`];
@@ -258,6 +302,15 @@ try {
   errors.unshift(`GitHub could not be read: ${e.message}`);
 }
 
+// ------------------------------------------------------------------ who is the bot
+
+// shared: the signed-in login is a person's (the operator's), so nothing is dropped by login
+const shared = !!viewer && (operator ? operator === viewer : existsSync(join(root, "opsbot.d", "heartbeat.d", "35-github-notifications")));
+const self = viewer && !shared ? viewer : null;
+const bySelf = (a) => !!self && !!a && lc(loginOf(a)) === self;
+const byViewer = (a) => !!viewer && !!a && lc(loginOf(a)) === viewer;
+const marked = (body) => typeof body === "string" && prefixes.some((p) => body.trimStart().startsWith(p));
+
 // ------------------------------------------------------------------ 2. each one's events
 
 const ACTOR = "author { __typename login }";
@@ -271,13 +324,14 @@ const TL_PR = `pageInfo { hasNextPage endCursor } nodes { __typename
       ... on ClosedEvent { id createdAt actor { __typename login } }
       ... on ReopenedEvent { id createdAt actor { __typename login } }
       ... on MergedEvent { id createdAt actor { __typename login } }
+      ... on ReviewRequestedEvent { id createdAt actor { __typename login } requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { name } } }
       ... on PullRequestReview { id databaseId url body state submittedAt createdAt ${ACTOR} ${REVIEW_COMMENTS()} } }`;
 const TL_ARGS = (after, types) => `since: $since, first: ${PAGE}${after ? ", after: $after" : ""}, itemTypes: [${types}]`;
 const ISSUE_TYPES = "ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT";
-const PR_TYPES = "ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, MERGED_EVENT, PULL_REQUEST_REVIEW";
+const PR_TYPES = "ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, MERGED_EVENT, REVIEW_REQUESTED_EVENT, PULL_REQUEST_REVIEW";
 const ITEM = `... on Issue { __typename id number title url state createdAt updatedAt body ${ACTOR}
     timelineItems(${TL_ARGS(false, ISSUE_TYPES)}) { ${TL_ISSUE} } }
-  ... on PullRequest { __typename id number title url state isDraft createdAt updatedAt body ${ACTOR}
+  ... on PullRequest { __typename id number title url state isDraft createdAt updatedAt body headRefName headRefOid ${ACTOR}
     timelineItems(${TL_ARGS(false, PR_TYPES)}) { ${TL_PR} } }`;
 
 const details = []; // {repo, x}
@@ -306,13 +360,15 @@ for (let b = 0; b < list.length; b += BATCH) {
 
 // ------------------------------------------------------------------ items
 
-const loginOf = (a) => (a && typeof a.login === "string" ? a.login : "ghost");
 const isBot = (a) => !!a && (a.__typename === "Bot" || /\[bot\]$/.test(a.login || ""));
 const items = [];
-/** Who-is-who on an item; null when its author is skipped. */
-function decorate(item, actor, body) {
+/** Who-is-who on an item; null when its author is skipped, or it is the bot's own (unless keepSelf). */
+function decorate(item, actor, body, keepSelf = false) {
   const login = loginOf(actor);
   if (skip.has(lc(login).replace(/\[bot\]$/, ""))) return null;
+  if (!keepSelf && bySelf(actor)) return null;
+  // a shared account: on the own repo, what the bot marked is its own
+  if (!keepSelf && shared && isOwn(item.repo || "") && byViewer(actor) && marked(body)) return null;
   item.from = login;
   if (typeof body === "string" && prefixes.some((p) => body.trimStart().startsWith(p))) item.automated = true;
   if (operator && lc(login) === operator) item.operator = true;
@@ -339,6 +395,11 @@ for (const { repo, x } of details) {
     if (t.__typename === "IssueComment") {
       if (t.createdAt < SINCE) continue;
       own.push(decorate({ key: `github:comment:${t.databaseId}`, at: t.createdAt, ...base, event: "comment", url: t.url, text: `comment on ${ref}: ${t.body || ""}` }, t.author, t.body));
+    } else if (t.__typename === "ReviewRequestedEvent") {
+      if (t.createdAt < SINCE) continue;
+      const rr = t.requestedReviewer || {};
+      const requested = rr.login || rr.name || "someone";
+      own.push(decorate({ key: `github:review-request:${t.id}`, at: t.createdAt, ...base, event: "review_requested", requested, url: x.url, text: `review of ${ref} requested from ${requested}` }, t.actor));
     } else if (t.__typename === "ClosedEvent" || t.__typename === "ReopenedEvent" || t.__typename === "MergedEvent") {
       if (t.createdAt < SINCE) continue;
       changes.push({ what: { ClosedEvent: "closed", ReopenedEvent: "reopened", MergedEvent: "merged" }[t.__typename], actor: t.actor, at: t.createdAt });
@@ -367,14 +428,26 @@ for (const { repo, x } of details) {
     const opened = shown.find((c) => c.what === "opened");
     const says = shown.map((c) => `${c.what} by ${loginOf(c.actor)}`).join(", ");
     const text = `${ref} ${state}${x.isDraft ? " draft" : ""}: ${x.title}${says ? ` (${says})` : ""}${opened && x.body ? `\n\n${x.body}` : ""}`;
-    const up = decorate({ key: `github:${repo}#${x.number}@${x.updatedAt}`, at: x.updatedAt, ...base, event: "update", url: x.url, text }, latest ? latest.actor : x.author, opened ? x.body : undefined);
-    if (up && !shown.length && own.some((o) => o && o.report !== false)) up.report = false;
-    keep(up);
+    // the bot's own: every change shown is its own, or none is shown on its own work (a push)
+    const mineOnly = self && (shown.length ? shown.every((c) => bySelf(c.actor)) : bySelf(x.author));
+    // a shared account: a PR of the own repo whose head is a local branch at that commit
+    const ownBranch = shared && pr && isOwn(repo) && shown.every((c) => c.what === "opened" && byViewer(c.actor)) && byViewer(x.author) && localBranch(x.headRefName, x.headRefOid);
+    if (!mineOnly && !ownBranch) {
+      const up = decorate({ key: `github:${repo}#${x.number}@${x.updatedAt}`, at: x.updatedAt, ...base, event: "update", url: x.url, text }, latest ? latest.actor : x.author, opened ? x.body : undefined, true);
+      if (up && !shown.length && own.some((o) => o && o.report !== false)) up.report = false;
+      keep(up);
+    }
   }
   own.forEach(keep);
 }
 // a failing check on an open PR the bot or the operator opened: once per head commit
 const FAILED_RUN = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE"]);
+/** The failing check runs and statuses of a check rollup. */
+const failingOf = (roll) => ((roll.contexts && roll.contexts.nodes) || []).flatMap((x) => {
+  if (!x) return [];
+  if (x.__typename === "CheckRun") return FAILED_RUN.has(x.conclusion) ? [{ name: x.name, how: lc(x.conclusion).replace(/_/g, " "), at: x.completedAt || "", url: x.detailsUrl }] : [];
+  return ["FAILURE", "ERROR"].includes(x.state) ? [{ name: x.context, how: lc(x.state), at: x.createdAt || "", url: x.targetUrl }] : [];
+});
 const reported = new Set();
 for (const { node: n, who } of ownPrs) {
   const repo = spell(n.repository.nameWithOwner);
@@ -384,11 +457,7 @@ for (const { node: n, who } of ownPrs) {
   const key = `github:check-failed:${repo}#${n.number}@${c.oid}`;
   if (reported.has(key)) continue;
   reported.add(key);
-  const failing = ((roll.contexts && roll.contexts.nodes) || []).flatMap((x) => {
-    if (!x) return [];
-    if (x.__typename === "CheckRun") return FAILED_RUN.has(x.conclusion) ? [{ name: x.name, how: lc(x.conclusion).replace(/_/g, " "), at: x.completedAt || "", url: x.detailsUrl }] : [];
-    return ["FAILURE", "ERROR"].includes(x.state) ? [{ name: x.context, how: lc(x.state), at: x.createdAt || "", url: x.targetUrl }] : [];
-  });
+  const failing = failingOf(roll);
   const at = failing.map((f) => f.at).filter(Boolean).sort().pop() || new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   const ref = refOf(repo, n.number, true);
   const names = failing.map((f) => `${f.name} (${f.how})`);
@@ -397,6 +466,19 @@ for (const { node: n, who } of ownPrs) {
     repo, number: n.number, type: "pr", title: n.title, state: "open", ref, ...(n.isDraft ? { draft: true } : {}),
     event: "check_failed", ci: "failed", mine: who, sha: c.oid, checks: failing.map((f) => f.name),
     text: `checks failing on ${ref} at ${c.oid.slice(0, 7)} (${who === "bot" ? "your" : "the operator's"} pull request): ${names.length ? names.join(", ") : roll.state.toLowerCase()}`,
+  });
+}
+// the own repo's default branch failing at its head: once per head commit
+if (checks && ownHead && ownHead.commit.statusCheckRollup && ["FAILURE", "ERROR"].includes(ownHead.commit.statusCheckRollup.state) && typeof ownHead.commit.oid === "string") {
+  const { repo, branch, commit: c } = ownHead;
+  const failing = failingOf(c.statusCheckRollup);
+  const at = failing.map((f) => f.at).filter(Boolean).sort().pop() || new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const names = failing.map((f) => `${f.name} (${f.how})`);
+  items.push({
+    key: `github:check-failed:${repo}@${branch}@${c.oid}`, at, conv: `github:${repo}`, kind: "group", from: "checks", reply: `https://github.com/${repo}`,
+    url: (failing.find((f) => f.url) || {}).url || c.url || `https://github.com/${repo}/commit/${c.oid}`,
+    repo, branch, event: "check_failed", ci: "failed", sha: c.oid, checks: failing.map((f) => f.name),
+    text: `DEFAULT BRANCH ${branch} checks failing at ${c.oid.slice(0, 7)} in ${repo}: ${names.length ? names.join(", ") : lc(c.statusCheckRollup.state)}`,
   });
 }
 for (const { repo, node } of releases) {

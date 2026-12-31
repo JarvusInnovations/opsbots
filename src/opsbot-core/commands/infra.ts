@@ -22,10 +22,12 @@ import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit, usageError } from "../args.js";
 import { absoluteInvocation, cliInvocation, skillDir } from "../invocation.js";
 import { discover, POINT_DIRS, type Point } from "../lifecycle.js";
-import { firstLine, requireRoot, run } from "../repo.js";
+import { firstLine, nowMs, parseIso, requireRoot, run } from "../repo.js";
 import { loadSettings, streamEnvOf, type Settings } from "../settings.js";
 import { readSleep, sleepStatusLine } from "../sleep.js";
+import { lastCycleTime } from "../state.js";
 import { runtimeFor } from "../runtime.js";
+import { SCREEN_LINES, classifyScreen, shortCause } from "../screen.js";
 import { WRITER_KEY, markWriter } from "./logbranch.js";
 import {
   addNeeds, deltaText, judgeNeeds, lossFixes, pathDelta, prependWarnings, scriptNeeds, tilde, verdictLine, type Reference, type Verdict,
@@ -335,7 +337,7 @@ export function infraCommand(args: string[]): Record<string, unknown> {
     if (discover(root, "escalate").scripts.length === 0) {
       out.escalate = "no script in opsbot.d/escalate.d/: the watchdog cannot tell anyone the loop stopped. A channel skill's install adds one (opsbot-slack, opsbot-whatsapp, opsbot-discord), or add your own";
     }
-    out.runtime = runtimeLine(settings);
+    out.runtime = runtimeLine(settings, root);
     if (settings.sleep) {
       const st = readSleep(root);
       out.sleep = st ? sleepStatusLine(settings, st) : "awake";
@@ -432,9 +434,20 @@ export function infraCommand(args: string[]): Record<string, unknown> {
 /** Whether the runtime adapter finds the bot's session now: the nudge, the backstop and the sleep
  * timer reach it only through the adapter, and herdr is the only one. Information, never a unit
  * problem: a session that is not running yet is not a broken install. */
-export function runtimeLine(settings: Settings): string {
+export function runtimeLine(settings: Settings, root?: string): string {
   const rt = runtimeFor(settings);
   const found = rt.get(settings.runtime.agent);
-  if (found.ok) return `${rt.name} · session found (pane ${found.pane}, ${found.status}): the nudge can reach it`;
+  if (found.ok) {
+    // the cause, when the screen shows a limit or sign-in message, as the watchdog words it
+    let cause = "";
+    const screen = rt.read(settings.runtime.agent, SCREEN_LINES);
+    if (screen.ok) {
+      let last: string | null = null;
+      try { last = root ? lastCycleTime(root) : null; } catch { last = null; }
+      const c = classifyScreen(screen.text, { anchor: parseIso(last ?? "") ?? nowMs(), timezone: settings.timezone });
+      if (c) cause = ` · the screen shows: ${shortCause(c, settings.timezone)} ("${c.line}")`;
+    }
+    return `${rt.name} · session found (pane ${found.pane}, ${found.status}): the nudge can reach it${cause}`;
+  }
   return `${rt.name} cannot find the session (${found.code}: ${found.message}): the nudge cannot reach it. herdr is the only runtime the kit supports; start the session in a herdr pane`;
 }

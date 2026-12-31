@@ -173,7 +173,8 @@ you could write down. The first two are quick and open; the detail comes after.
    - in the kit: **the operator's own Google account** (Gmail, Calendar, Docs, Drive, Sheets,
      Slides through `gws-axi`, with the operator's grant:
      [google-account.md](google-account.md)); mail push, a guarded mail send, and Meet
-     transcripts (`opsbot-google`); issues and pull requests (`opsbot-github`); a website it
+     transcripts (`opsbot-google`); issues and pull requests in other repos (`opsbot-github`,
+     which every bot has: it hears its own repository from the first setup); a website it
      signs in to (the browser in `opsbot-host`); WhatsApp (`opsbot-whatsapp`);
    - through the installed tools: anything else a tool the bootstrap installs can do
      ([capabilities](capabilities.md#through-the-installed-tools)). Check `<tool> --help`
@@ -305,7 +306,9 @@ Tell the person plainly, before any command:
 
 - run the bootstrap that installs the tools (asdf, node, the GitHub CLI, the AXI tools, Claude
   Code, herdr), each only when missing;
-- install the kit's skills into the repo and run `opsbot-core init`;
+- install the kit's skills into the repo (`opsbot-core`, `opsbot-host`, `opsbot-github` and the
+  chat's skill) and run `opsbot-core init`, then `opsbot-github install`, so the bot hears its
+  own repository with no settings;
 - draft the rule card and `CLAUDE.md` from your answers;
 - install the chat's scripts, merge the config blocks, validate, and install the units;
 - check each `status` row and fix what is not `ok`.
@@ -319,15 +322,17 @@ Follow [manual-setup.md](manual-setup.md) step by step. The stops are:
 | 1. Make the bot's user | **Stop.** Root. Give the person the commands to run themselves, or, when the host is theirs to administer, show them once and run them on their yes |
 | 2. Install the tools | Offer a `--dry-run` of the bootstrap first. Then **stop** for the two sign-ins (`claude`, `gh auth login`): the person does them. Then check that `gh auth status` names the bot's account |
 | 3. Clone the repo, install the skills | **Stop** until the empty private repo exists and the bot's account can push. Install from the release tag you read |
-| 4. `opsbot-core init` | Run `--dry-run` first and show the plan. Set `loop.mode` from [step 2](#2-choose-the-loops-mode) |
+| 4. `opsbot-core init` | Run `--dry-run` first and show the plan. Set `loop.mode` from [step 2](#2-choose-the-loops-mode). Then `opsbot-github install`: no stop, it writes only `opsbot.d/` |
 | 5. Rule card and `CLAUDE.md` | Draft from the interview. **Stop** and show the whole card. Change it until the person says yes |
 | 6. Commit, validate, dry-run start | `settings validate --head` must say valid. Show the `start --dry-run` line and its model |
 | 7. The control surface | **Stop** for each thing made in the person's name and for each token. Follow the surface guide's own order |
 | 8. Start the session in herdr | **Stop.** Ask before the first real start. Then start it yourself in a headless herdr server ([below](#starting-the-session-in-herdr)), or the person starts it from their own terminal |
 | 9. Check it is alive | Have the person message the bot. Confirm the receipt, the read mark and the answer |
 
-After step 7, every row of the surface's `status` command and of
-`opsbot-core infra status` should say `ok`. A row that does not prints its fix; apply it and
+After step 7, every row of the surface's `status` command, of `opsbot-github status` and of
+`opsbot-core infra status` should say `ok`. `opsbot-github status`'s `account` row must name the
+bot's own account; if it says shared, the bot is signed in as a person, which question 8 of
+the interview warns against. A row that does not prints its fix; apply it and
 check again. Do not go to step 8 with a row that is not `ok` unless the person accepts it.
 
 `opsbot-host status` is different. It has rows for the desktop, the browser and the worktree

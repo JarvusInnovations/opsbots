@@ -3,13 +3,15 @@ name: opsbot-github
 description: >-
   GitHub as an ops bot's stream: a check input that turns issue and pull request activity into
   items (updates, comments, inline review comments with path and line, reviews with verdict and
-  summary, releases), each person's text whole, with the repos, a whole org, the account's
-  involvement or a watch list as scope; an ETag watcher that wakes the loop within a poll when a
+  summary, review requests, releases), each person's text whole, for the bot's own repository
+  (from origin, with no setting) and the repos, a whole org, the account's involvement or a watch
+  list; an ETag watcher that wakes the loop within a poll when a
   person comments, reviews, opens, closes or merges; inputs for failed Actions runs and for one
   person's notifications; a start-pack section listing the operator's open work; and a guarded
   merge command (`opsbot-github merge`) that merges the bot's own PRs pinned to the reviewed
   head, or refuses, with the guard shipped in the kit. Use when
-  giving a bot GitHub, when GitHub feedback reaches it late or never, when the GitHub input is
+  giving a bot GitHub, when GitHub feedback reaches it late or never, when the bot did not hear
+  its own pull request merged, when the GitHub input is
   degraded or over its cap, when the watcher is down, when merging the bot's own PR, or when
   watching one more repo or PR. Triggers: "opsbot-github", "GitHub stream", "20-github",
   "github-activity", "opsbot-github merge", "merge-pr", "watch list", "gh-watch", "failed runs",
@@ -19,15 +21,16 @@ description: >-
 # opsbot-github: GitHub as a stream
 
 Five scripts that drop into the bot's `opsbot.d/` (the `opsbot-core` lifecycle directories), and
-one command that installs and checks them and merges the bot's own pull requests. Everything reads
+one command that installs and checks them and merges the bot's own pull requests. Every bot has
+it: with no settings, you hear your own repository, the one your checkout's `origin` names. Everything reads
 through `gh`, signed in as the bot's own GitHub account. Nothing here writes to GitHub except one
 merge by `opsbot-github merge` (or the deprecated `bin/merge-pr`).
 
 | Piece | Goes to | Does |
 | --- | --- | --- |
-| `templates/heartbeat.d/20-github` | `opsbot.d/heartbeat.d/` | the input: issue and PR updates, comments, review comments, reviews, releases |
-| `templates/monitor.d/30-github-activity` | `opsbot.d/monitor.d/` | always on: polls the repos with ETags; a person's action writes a wake line and runs the backstop |
-| `templates/wake.d/50-github` | `opsbot.d/wake.d/` | the start pack's section: the operator's open PRs and issues, and those the records link |
+| `templates/heartbeat.d/20-github` | `opsbot.d/heartbeat.d/` | the input: issue and PR updates, comments, review comments, reviews, review requests, releases, failing checks |
+| `templates/monitor.d/30-github-activity` | `opsbot.d/monitor.d/` | always on: polls your own repo and `repos` with ETags; a person's action writes a wake line and runs the backstop |
+| `templates/wake.d/50-github` | `opsbot.d/wake.d/` | the start pack's section: your own repo's open PRs and issues, the operator's, and those the records link |
 | `templates/heartbeat.d/22-github-actions` | `opsbot.d/heartbeat.d/` (`--with actions`) | failed Actions runs, default branch and deploy/release first |
 | `templates/heartbeat.d/35-github-notifications` | `opsbot.d/heartbeat.d/` (`--with notifications`) | one person's notifications by reason, for a bot that acts for one person |
 | `scripts/opsbot-github merge` | runs from the skill | merges the bot's own PR, pinned to the reviewed head, or refuses |
@@ -55,7 +58,13 @@ Spec: `specs/skills/opsbot-github.md` in the kit repository.
 6. **A held overflow is not an outage.** `N more GitHub items past the cap` means the check holds
    the watermark and the next check prints the next ones. Run the cycle again; do not raise it as
    a failure unless it repeats with no progress.
-7. **Merge only through `opsbot-github merge`**, never `gh pr merge` or the API. Pass the head
+7. **What you did yourself is not reported back.** On your own account, your comments, reviews,
+   review requests, releases, pushes and your own merges are dropped; your pull request merged or
+   closed by someone else, a person's comment on it, a failing check are items. If `gh` is signed
+   in as the operator (no account of your own), only your marked posts and the pull requests of
+   branches you hold at that commit are dropped: an unmarked comment of yours comes back as the
+   operator's, so mark everything (rule 4).
+8. **Merge only through `opsbot-github merge`**, never `gh pr merge` or the API. Pass the head
    SHA your reviewer passed (`--head <sha>`); if the head moved, review again. A refusal is the
    answer and is final for you: split the pull request, fix the cause, or say it and hand the PR
    to a person when it names a guarded place, the kit's code, the merge scope or a release. Never
@@ -72,6 +81,8 @@ title, state, ref}` plus the fields of its kind:
 | `comment` | `github:comment:<id>` | the whole body |
 | `review_comment` | `github:review-comment:<id>` | `path`, `line` |
 | `review` | `github:review:<id>` | `verdict`: approved, changes requested, commented, dismissed |
+| `review_requested` | `github:review-request:<id>` | `requested`: who was asked; `from` is who asked |
+| `check_failed` | `github:check-failed:<repo>#<n>@<sha>`, or on your own repo's default branch `github:check-failed:<repo>@<branch>@<sha>` | `sha`, `checks`, `ci: "failed"`, `mine` on a PR, `branch` on the default branch; `from: "checks"` |
 | `release` | `github:release:<repo>@<tag>` | conv `github:<repo>` |
 
 And on any of them: `automated: true`, `operator: true`, `bot: true`, `report: false`
@@ -83,7 +94,8 @@ Failed runs: `github-run:<repo>:<run id>:<attempt>` with `workflow`, `branch`, `
 
 ## Settings (`streams.github`)
 
-Scope, at least one: `repos`, `org`, `involves`, `watch_state`. Who is who: `operator`,
+Scope: your own repository always (`own_repo: false` turns it off; then at least one of the
+rest), and `repos`, `org`, `involves`, `watch_state`. Who is who: `operator`,
 `skip_authors`, `ignore_actors`, `automated_prefixes`. Limits: `cap` (50). `checks` (`true`):
 a `check_failed` item (key `github:check-failed:<repo>#<n>@<head sha>`, once per head commit, with
 `sha`, `checks`, `ci: "failed"`) for each open pull request the signed-in login or the operator
@@ -98,7 +110,7 @@ tags are the core's `references.repos`.
 `opsbot-github watch add <url|owner/repo#n|owner/repo> [note]`, `watch remove <ref>`, `watch list`.
 It is a baseline on the log branch (`watch_state`), so watching one more PR needs no rules pull
 request. `add` reads the target once first; `--no-check` skips that. Watching does not wake: the
-watcher polls `repos` only, and the watch list is read at each check.
+watcher polls your own repo and `repos` only, and the watch list is read at each check.
 
 ## The merge command
 
@@ -155,5 +167,8 @@ For the merge command, one pull request a person merges adds its allow rule, set
   GitHub error is said as GitHub said it.
 - **Feedback arrives only at the full check**: the watcher is down or the wake file is not in
   `wake.files` with `inputs: ["20-github"]`. `opsbot-github status` names which.
+- **Your own repository is not heard**: `opsbot-github status`'s `own-repo` row says why (no
+  `origin`, an `origin` that is not a GitHub URL, `own_repo: false`, or a login that cannot read
+  it). `settings validate` warns when the skill is installed and `20-github` is not.
 - **The watcher's journal says `cannot read GitHub`**: it is waiting it out; it logs once and
   says `reading GitHub again` when it recovers.

@@ -109,18 +109,28 @@ each skill's command.
 
 ### GitHub (`opsbot-github`)
 
-- **What it gives you:** GitHub activity as items: comments, inline review comments with path
+Part of every bot's install, with `opsbot-core` and `opsbot-host`.
+
+- **What it gives you, with no settings:** the bot hears its own repository, the one `origin`
+  names: pull requests and issues opened, closed, merged and reopened, comments, reviews and
+  review requests, each with who did it, and the default branch or one of its own pull requests
+  failing its checks. A watcher wakes the loop within about a minute. What the bot did itself
+  (its comments, pushes, its own merges) is not reported back to it; its pull request merged by
+  someone else is. `streams.github.own_repo: false` turns this off.
+- **And when you name more:** GitHub activity as items: comments, inline review comments with path
   and line, reviews, merges and releases, each person's text whole. A watcher polls with ETags,
   so an idle poll costs nothing, and wakes the loop within about a minute. Optional inputs read
   failed Actions runs and one person's notifications. `opsbot-github merge` merges the bot's own
   pull requests at the reviewed head, or refuses. Its guard ships in the kit: `bin/`, `.github/`
   and the settings files always wait for a person, the kit's own scripts merge only as a
   published release, and a change to the guard reaches every bot as a kit update.
-- **Add it when:** the bot follows repos, or opens pull requests of its own.
+- **Add it when:** always. Name other repos, an organization or a watch list when the bot follows
+  more than its own.
 - **Steps:** [skills/opsbot-github/README.md](../skills/opsbot-github/README.md): `gh auth login` as
-  the bot's account, `install`, merge the settings, `opsbot-core infra install`.
-- **Check:** `opsbot-github status`. Comment on an issue in a watched repo; within about a
-  minute the watcher's journal says `1 by people woke the loop`.
+  the bot's account, `install`, the `wake.files` entry it prints, `opsbot-core infra install`.
+- **Check:** `opsbot-github status`: `own-repo` names the repository and `account` says it is the
+  bot's own. Comment on an issue in the bot's repository; within about a minute the watcher's
+  journal says `1 by people woke the loop`.
 - **Tested state:** extracted from four running bots' scripts. The kit's tests use a stand-in
   for `gh` and GitHub's API.
 
@@ -236,17 +246,6 @@ purpose.
   other `external`. Without a screen setting nothing is screened, for any of them.
 - **Check:** `opsbot-slack status`: the `screen` and `screen-key` rows say `ok`.
 
-### Several bots, and the mothership
-
-- **Several bots on one host:** give each its own Linux user and repo. Display, VNC and browser
-  ports are derived from the user id, so they do not collide. Two of your bots can share a Slack
-  channel: list each as the other's peer in `streams.slack.peers`. After six messages in a row
-  between bots with no person in between, the post command refuses the next one.
-- **The mothership** (`mothership` skill): a separate repo that tracks a fleet. It ships four
-  gitsheets configs, `bots`, `hosts`, `incidents` and `lessons`. Copy them to `.gitsheets/` and
-  commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
-  The mechanic that examines bots from outside is not built yet.
-
 ## Through the installed tools
 
 The host bootstrap installs these for the bot's user. What they can do, the bot can do once the
@@ -262,6 +261,19 @@ tool is signed in, with no skill of the kit's. Before you answer "can it do X", 
 | `chrome-devtools-axi` | A browser the bot drives: open, click, fill, read, screenshot. It needs a Chrome on the host ([the host](#the-host-opsbot-host)) |
 | `agent-recall-axi` | The bot's own past sessions: search and read them back |
 | Claude Code and herdr | The session itself, and the terminal it runs in |
+
+## Advanced: several bots
+
+Most people run one bot and can skip this section.
+
+- **Several bots on one host:** give each its own Linux user and repo. Display, VNC and browser
+  ports are derived from the user id, so they do not collide. Two of your bots can share a Slack
+  channel: list each as the other's peer in `streams.slack.peers`. After six messages in a row
+  between bots with no person in between, the post command refuses the next one.
+- **A mothership** (`mothership` skill, early): a separate repo that tracks a fleet. It ships four
+  gitsheets configs, `bots`, `hosts`, `incidents` and `lessons`. Copy them to `.gitsheets/` and
+  commit them before writing a record. See [skills/mothership/SKILL.md](../skills/mothership/SKILL.md).
+  The mechanic that examines bots from outside is not built yet.
 
 ## Not in the kit yet
 

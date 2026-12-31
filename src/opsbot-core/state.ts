@@ -17,7 +17,7 @@ import { branchCycleLines, branchLastCycleAt, branchOutageLines, branchSeen, bra
 
 export const LOCK_NAME = "opsbot-cycle.lock";
 
-export const OUTAGE_KINDS = ["failed-turn", "refused", "plan-limit", "session-ended", "stopped"] as const;
+export const OUTAGE_KINDS = ["failed-turn", "refused", "plan-limit", "sign-in", "session-ended", "stopped"] as const;
 export type OutageKind = (typeof OUTAGE_KINDS)[number];
 
 export const CHECK_OUTCOMES = ["nothing-new", "new", "degraded"];

@@ -27,12 +27,13 @@ import { AxiError } from "axi-sdk-js";
 import { parseArgs, setExit } from "../args.js";
 import { baseEnv, configSnapshot, discover, runScript } from "../lifecycle.js";
 import { blockedBy, firstLine, gitPath, humanTime, nowIso, nowMs, parseIso, requireRoot } from "../repo.js";
-import { loadSettings, type Settings } from "../settings.js";
-import { runtimeFor, type Found } from "../runtime.js";
+import { loadSettings, promptCorePath, type Settings } from "../settings.js";
+import { runtimeFor, type Found, type RuntimeAdapter } from "../runtime.js";
+import { SCREEN_LINES, classifyScreen, limitPage, observe, outageKindOf, readEpisode, resetWords, shortCause, writeEpisode, type Episode } from "../screen.js";
 import { readEvents, turnEnded } from "../transcript.js";
 import { sessionPointer } from "./coldstart.js";
 import { activeSleep, lastWakeLine, readWoke, sleepStatusLine, writeSleep } from "../sleep.js";
-import { CYCLE_OUTCOMES, judgeLock, lastCycleTime, openOutage, readCycleLog, readLock, recordOutage, recordOutageEnd, type LogLine } from "../state.js";
+import { CYCLE_OUTCOMES, judgeLock, lastCycleTime, openOutage, outages, readCycleLog, readLock, recordOutage, recordOutageEnd, type LogLine } from "../state.js";
 
 // --------------------------------------------------------------- watchdog
 
@@ -141,9 +142,17 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
     return { watchdog: `${said} · the operator noted`, escalations: results };
   }
 
-  if (existsSync(told) && readFileSync(told, "utf8").split("\n")[0] === started) {
-    return { watchdog: `stopped since ${started} · the operator already told` };
+  // what the session's screen says: a usage limit, a spend limit, a sign-in, or none of these
+  const { episode } = found.ok ? readScreen(root, settings, runtimeFor(settings), { since: started === "never" ? nowIso() : started, lastCycle: last, write: !dry }) : { episode: null };
+  const kind = episode?.kind ?? "stopped";
+  const cause = episode ? ` · ${shortCause(episode, settings.timezone)}` : "";
+  // the stop marker: the silence's start, then the kind it was told for (none: stopped)
+  const [toldStart, toldKind] = existsSync(told) ? readFileSync(told, "utf8").split("\n") : [];
+  const sameStop = toldStart === started;
+  if (sameStop && (toldKind || "stopped") === kind) {
+    return { watchdog: `stopped since ${started}${cause} · the operator already told` };
   }
+  const changed = sameStop;
 
   // what can be seen from outside the session
   const seen: string[] = [];
@@ -168,37 +177,63 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
     : fromWake
       ? `${settings.mark} ${settings.name} woke from sleep at ${humanTime(parseIso(from)!, settings.timezone)} and has logged no cycle since, over ${watch} minutes ago, so nothing is being read or answered.`
       : `${settings.mark} ${settings.name} has logged no cycle since ${humanTime(parseIso(from)!, settings.timezone)}, over ${watch} minutes ago, so nothing is being read or answered.`;
-  const message = [first, ...seen, "The watchdog will not repeat this for the same stop."].join("\n");
+  const message = episode
+    ? limitPage({ mark: settings.mark, name: settings.name, timezone: settings.timezone, core: promptCorePath(root), recheck: settings.liveness.limit_recheck_minutes, episode, since: from ?? nowIso(), changed })
+    : [changed ? `The cause changed: ${first}` : first, ...seen, "The watchdog will not repeat this for the same stop."].join("\n");
 
-  if (dry) return { watchdog: `stopped since ${started} · would tell the operator`, message: message.split("\n") };
+  if (dry) return { watchdog: `stopped since ${started}${cause} · would tell the operator`, message: message.split("\n") };
 
   const results = escalate(root, settings, text, message, "urgent");
   if (results === null) {
     setExit(1);
     return {
-      watchdog: `stopped since ${started} · cannot tell the operator: no script in opsbot.d/escalate.d/`,
+      watchdog: `stopped since ${started}${cause} · cannot tell the operator: no script in opsbot.d/escalate.d/`,
       help: ["Install an escalation script (a channel skill provides one) so the watchdog can reach the operator"],
     };
   }
   const sent = results.filter((r) => r.ok);
   if (sent.length === 0) {
     setExit(1);
-    return { watchdog: `stopped since ${started} · cannot tell the operator: every escalation script failed`, escalations: results };
+    return { watchdog: `stopped since ${started}${cause} · cannot tell the operator: every escalation script failed`, escalations: results };
   }
-  writeFileSync(told, `${started}\n`);
+  writeFileSync(told, `${started}\n${kind}\n`);
 
   if (blocked) {
-    return { watchdog: `stopped since ${started} · the operator told · outage not recorded while ${blocked}`, escalations: results };
+    return { watchdog: `stopped since ${started}${cause} · the operator told · outage not recorded while ${blocked}`, escalations: results };
   }
+  const outageKind = outageKindOf(kind);
+  const note = episode
+    ? `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; the session's screen says: ${episode.line}`
+    : `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`;
   if (!open) {
     // from the start of the silence: after a wake, the wake, never the last cycle before the sleep
-    recordOutage(root, {
-      kind: "stopped",
-      started: from ?? nowIso(),
-      note: `${fromWake ? "woke from sleep and " : ""}no cycle logged for ${watch} minutes or more; seen from outside: ${seen.join(" ")}`,
-    });
+    recordOutage(root, { kind: outageKind, started: from ?? nowIso(), note });
+    return { watchdog: `stopped since ${started}${cause} · the operator told · outage recorded (${outageKind})`, escalations: results };
   }
-  return { watchdog: `stopped since ${started} · the operator told · outage recorded`, escalations: results };
+  const openKind = outages(root).find((o) => o.started === open)?.kind;
+  if (changed && openKind !== outageKind) {
+    // the cause changed: the open outage ends now and one of the new kind starts, so outages count by cause
+    const at = nowIso();
+    recordOutageEnd(root, open, at);
+    recordOutage(root, { kind: outageKind, started: at, note });
+    return { watchdog: `stopped since ${started}${cause} · the operator told · outage ${openKind ?? "open"} ended, ${outageKind} recorded`, escalations: results };
+  }
+  return { watchdog: `stopped since ${started}${cause} · the operator told · outage recorded`, escalations: results };
+}
+
+/** Read and classify the session's screen, and bring the episode file up to date with it. A
+ * screen that cannot be read changes nothing (null). */
+export function readScreen(root: string, settings: Settings, rt: RuntimeAdapter, o: { since: string; lastCycle: string | null; write: boolean }): { episode: Episode | null } {
+  const r = rt.read(settings.runtime.agent, SCREEN_LINES);
+  if (!r.ok) {
+    // changes nothing: an episode already open stays, so a failed read does not page a new cause
+    const e = readEpisode(root);
+    return { episode: e && !(o.lastCycle && o.lastCycle > e.seen) ? e : null };
+  }
+  // the message was printed after the silence began: a reset is the first such moment after it
+  const anchor = parseIso(o.since) ?? nowMs();
+  const c = classifyScreen(r.text, { anchor, timezone: settings.timezone });
+  return { episode: observe(root, c, { since: o.since, now: nowIso(), lastCycle: o.lastCycle, write: o.write }).episode };
 }
 
 /** The newest `cycle.d/begin/` failure, when no check has run since it: "<script> at <time>, <error>". */
@@ -303,7 +338,7 @@ function nudgeReply(args: string[]): Record<string, unknown> {
   const dry = flags["dry-run"] === true;
 
   const root = requireRoot();
-  const { settings } = loadSettings(root);
+  const { settings, text } = loadSettings(root);
   const agent = settings.runtime.agent;
   const line = settings.loop.prompt;
   const now = nowMs();
@@ -328,7 +363,7 @@ function nudgeReply(args: string[]): Record<string, unknown> {
   const release = dry ? () => {} : claimMarker(marker);
   if (!release) return { nudge: `nothing · another nudge is ${wake ? "waking" : "prompting"} ${agent} now`, outcome: "cooldown" };
   try {
-    return nudgeClaimed(root, settings, { wake, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake });
+    return nudgeClaimed(root, settings, text, { wake, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake, last });
   } finally {
     release();
   }
@@ -337,16 +372,20 @@ function nudgeReply(args: string[]): Record<string, unknown> {
 function nudgeClaimed(
   root: string,
   settings: Settings,
-  o: { wake: boolean; reason: string; dry: boolean; agent: string; line: string; now: number; cooldown: number; marker: string; asleep: ReturnType<typeof activeSleep>; firstWake: boolean },
+  settingsText: string,
+  o: { wake: boolean; reason: string; dry: boolean; agent: string; line: string; now: number; cooldown: number; marker: string; asleep: ReturnType<typeof activeSleep>; firstWake: boolean; last: string | null },
 ): Record<string, unknown> {
   const { wake, reason, dry, agent, line, now, cooldown, marker, asleep, firstWake } = o;
+  let cooling: Record<string, unknown> | null = null;
   if (existsSync(marker) && !firstWake) {
     const [prev, why] = readFileSync(marker, "utf8").split("\n");
     if (prev && /^\d+$/.test(prev) && now - Number(prev) * 1000 < cooldown * 60_000) {
       const ago = Math.floor((now - Number(prev) * 1000) / 60_000);
-      return { nudge: wake ? `nothing · woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing · nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
+      cooling = { nudge: wake ? `nothing · woke ${ago} min ago${why ? ` for: ${why}` : ""}` : `nothing · nudged ${ago} min ago and no cycle since`, outcome: "cooldown" };
     }
   }
+  // the cooldown holds a prompt, never the check on a limit episode (it prompts nothing)
+  if (cooling && !readEpisode(root)) return cooling;
 
   const rt = runtimeFor(settings);
   const found = rt.get(agent);
@@ -355,12 +394,25 @@ function nudgeClaimed(
     return { nudge: found.code === "agent_not_found" ? `cannot · the runtime has no agent named ${agent}` : `cannot · ${rt.name}: ${found.code}: ${found.message}` };
   }
   const idle = sessionIdle(root, agent, found);
+  // a limit or sign-in on the session's screen: hold, prompt once after a stated reset, tell once
+  // when still stopped (What the session's screen says)
+  const { episode } = readScreen(root, settings, rt, { since: o.last ?? nowIso(), lastCycle: o.last, write: !dry });
+  let afterReset = "";
+  if (episode) {
+    const d = resumeDecision(episode, now, settings.liveness.limit_recheck_minutes, settings.timezone, idle.idle);
+    if (d.act === "hold") return { nudge: `nothing · ${d.why}`, outcome: "refused" };
+    if (d.act === "tell") return tellStillStopped(root, settings, settingsText, episode, d.why, dry);
+    afterReset = ` after the usage limit's reset (${resetWords(episode.reset!, settings.timezone)})`;
+  }
+  if (cooling) return cooling;
   if (!idle.idle) return { nudge: `nothing · ${idle.why}` };
   const via = idle.via;
 
-  if (dry) return { nudge: `would prompt ${agent} (${found.pane}, ${found.status})${wake ? ` now${reason ? `, for: ${reason}` : ""}` : ""}: ${line}` };
+  if (dry) return { nudge: `would prompt ${agent}${afterReset} (${found.pane}, ${found.status})${wake ? ` now${reason ? `, for: ${reason}` : ""}` : ""}: ${line}` };
   const stamp = `${Math.floor(now / 1000)}\n${reason}\n`;
   const r = rt.prompt(agent, line);
+  // once per episode: a prompt that may have landed counts
+  if (episode && (r.ok || (r.code !== "agent_blocked" && r.code !== "agent_not_found"))) writeEpisode(root, { ...episode, prompted_at: nowIso() });
   if (asleep && (r.ok || (r.code !== "agent_blocked" && r.code !== "agent_not_found")) && !asleep.woken) {
     // the wake `cycle begin` answers; a prompt that may have landed counts, as for the cooldown
     const at = nowIso();
@@ -373,5 +425,65 @@ function nudgeClaimed(
     return { nudge: `cannot · ${rt.name} prompt ${agent}: ${r.code}: ${r.message}` };
   }
   writeFileSync(marker, stamp);
-  return { nudge: `${wake ? `woke ${agent}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}: ${line}`}${via}`, at: nowIso() };
+  return { nudge: `${wake ? `woke ${agent}${afterReset}${reason ? ` for: ${reason}` : ""}` : `nudged ${agent}${afterReset}: ${line}`}${via}`, at: nowIso() };
+}
+
+/**
+ * What the nudge does about a limit or sign-in on the screen:
+ *   hold     no prompt yet (before the reset, no reset stated, a spend limit, a sign-in, or
+ *            waiting out an automatic continue or a prompt already sent)
+ *   prompt   the reset has passed: prompt once, as an ordinary nudge
+ *   tell     still stopped limit_recheck_minutes later: tell the operator once
+ * Exported for tests.
+ */
+export function resumeDecision(e: Episode, now: number, recheck: number, timezone: string, idle: boolean): { act: "hold"; why: string } | { act: "prompt" } | { act: "tell"; why: string } {
+  const cause = shortCause(e, timezone);
+  if (e.kind === "spend-limit") return { act: "hold", why: `${cause}: a prompt cannot run until the limit is raised` };
+  if (e.kind === "sign-in") return { act: "hold", why: `${cause}: a prompt cannot run until someone runs /login in the session` };
+  if (!e.reset) return { act: "hold", why: `${cause}: waiting for the operator` };
+  const from = parseIso(e.reset.from)!;
+  const until = parseIso(e.reset.until)!;
+  const at = (ms: number) => humanTime(ms, timezone);
+  const grace = recheck * 60_000;
+  if (now < from) return { act: "hold", why: cause };
+  const told = e.told_at ? "; the operator already told" : "";
+  if (e.auto) {
+    if (now < until + grace) return { act: "hold", why: `${cause}; checking at ${at(until + grace)} whether it continued` };
+    return e.told_at ? { act: "hold", why: `the session did not continue automatically after the reset${told}` } : { act: "tell", why: "auto" };
+  }
+  if (e.prompted_at) {
+    const p = parseIso(e.prompted_at)!;
+    if (now < p + grace) return { act: "hold", why: `prompted after the usage limit's reset at ${at(p)}; checking again at ${at(p + grace)}` };
+    return e.told_at ? { act: "hold", why: `still stopped after the reset and a prompt${told}` } : { act: "tell", why: "prompted" };
+  }
+  if (idle) return { act: "prompt" };
+  if (now < until + grace) return { act: "hold", why: `past the usage limit's reset, but the session is not ready for a prompt; checking at ${at(until + grace)}` };
+  return e.told_at ? { act: "hold", why: `still stopped after the reset, at a dialog${told}` } : { act: "tell", why: "dialog" };
+}
+
+/** Tell the operator once that the session is still stopped after a usage limit's reset. */
+function tellStillStopped(root: string, settings: Settings, settingsText: string, e: Episode, why: string, dry: boolean): Record<string, unknown> {
+  const reset = resetWords(e.reset!, settings.timezone);
+  const core = promptCorePath(root);
+  const first = why === "auto"
+    ? `${settings.mark} ${settings.name} did not continue automatically after its usage limit reset ${reset}: no cycle has run since.`
+    : why === "prompted"
+      ? `${settings.mark} ${settings.name} is still stopped after its usage limit reset ${reset}: the nudge prompted it ${settings.liveness.limit_recheck_minutes} or more minutes ago and no cycle has run since.`
+      : `${settings.mark} ${settings.name} is still stopped after its usage limit reset ${reset}: the session is at a dialog the nudge cannot type into.`;
+  const message = [
+    first,
+    `The session's screen says: "${e.line}"`,
+    why === "auto"
+      ? `What to do: look at the bot's pane. A prompt hook can refuse the automatic continue; type the loop prompt there, or run \`${core} nudge --now\`.`
+      : `What to do: look at the bot's pane (/usage shows the limits), answer any dialog there, and type the loop prompt or run \`${core} nudge --now\`.`,
+    "The nudge will not repeat this for the same stop.",
+  ].join("\n");
+  if (dry) return { nudge: "would tell the operator the session is still stopped after the reset", outcome: "dry-run", message: message.split("\n") };
+  const results = escalate(root, settings, settingsText, message, "urgent");
+  if (results === null || !results.some((r) => r.ok)) {
+    setExit(1);
+    return { nudge: `cannot · tell the operator the session is still stopped after the reset: ${results === null ? "no script in opsbot.d/escalate.d/" : "every escalation script failed"}`, outcome: "cannot", ...(results ? { escalations: results } : {}) };
+  }
+  writeEpisode(root, { ...e, told_at: nowIso() });
+  return { nudge: "nothing · still stopped after the usage limit's reset · the operator told", outcome: "refused", escalations: results };
 }

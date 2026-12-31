@@ -17,10 +17,11 @@ A bot runs a released kit and moves to the next release on purpose.
 2. **Install the new release for every skill you have**, named by its tag, in one command:
 
    ```bash
-   npx skills add JarvusInnovations/opsbots#v0.27.0 -s opsbot-core -s opsbot-host -s opsbot-slack -y
+   npx skills add JarvusInnovations/opsbots#v0.27.0 -s opsbot-core -s opsbot-host -s opsbot-github -s opsbot-slack -y
    ```
 
-   `skills-lock.json` then records `"ref": "v0.27.0"` for each.
+   `skills-lock.json` then records `"ref": "v0.27.0"` for each. Include `opsbot-github` even if
+   the bot did not have it: it is part of every bot's install now (next step).
 3. **Refresh the scripts the skills copied into `opsbot.d/`.** Those are copies, so an update
    does not change them. Each channel skill's `status` compares them with the new templates:
 
@@ -32,6 +33,25 @@ A bot runs a released kit and moves to the next release on purpose.
    Keep any change you made on purpose, then run `install --force` for that skill. A
    `bin/merge-pr` installed from the GitHub skill is deprecated: move to `opsbot-github merge`
    (below) rather than refresh it.
+
+   **The bot's own repository.** From the release that made `opsbot-github` standard, every
+   bot hears its own repository with no setting. After updating, run the GitHub skill's
+   install once, even on a bot that never had GitHub set up:
+
+   ```bash
+   .agents/skills/opsbot-github/scripts/opsbot-github install    # --force where status said differs
+   .agents/skills/opsbot-github/scripts/opsbot-github status
+   ```
+
+   What changes: new check items for the repository `origin` names (pull requests and issues
+   opened, closed, merged and reopened; comments, reviews and review requests; the default
+   branch failing its checks), and the watcher wakes the loop for them within a minute. The
+   bot's own comments, pushes and merges are no longer reported back to it, nor do they wake it.
+   If `gh` is signed in as a person rather than an account of the bot's own, set
+   `streams.github.operator` to that login first, so that person's actions are kept
+   (`status`'s `account` row says which the kit took it for). To turn the own repository off,
+   set `streams.github.own_repo` to `false`. `settings validate` warns while the skill is
+   installed and its input is not.
 4. **Bring your `CLAUDE.md` up to the templates.** It is your own, so an update never edits it.
    `$core init --dry-run` writes nothing and names each section your `CLAUDE.md` lacks, with the
    template to paste from `.agents/skills/opsbot-core/templates/claude/`. The section *What is in
@@ -110,8 +130,43 @@ silence: after a wake, from the wake.
    waits on a permission prompt, Claude Code hit a usage limit, or herdr restarted.
 4. Restart it in its pane: `$core start --continue`. It resumes the session that last ran a
    cycle, reads its pack, and carries on.
-5. Record a known cause, if you want it in the log:
-   `$core outage record plan-limit --note "usage limit until 3 p.m."`.
+5. Record a known cause the watchdog did not name, if you want it in the log:
+   `$core outage record plan-limit --note "usage limit until 3 p.m."` (or `sign-in`).
+
+### Usage limits, spend limits and sign-ins
+
+When the loop stops, the watchdog reads the last lines of the session's screen. If they show a
+usage limit, a spend limit or an expired sign-in, the page says so, quotes the line, and says
+what to do. You get one page per stop, and a second only if the cause changes (a usage limit
+followed by an expired sign-in, say). The outage is recorded as `plan-limit` (both limits) or
+`sign-in`, so `$core log read outages` can be counted by cause. `infra status`'s `runtime`
+line shows the same cause while it is on the screen.
+
+| The page says | What it means | What to do |
+| --- | --- | --- |
+| *stopped at a usage limit … The limit resets \<time\>* | The session's usage limit ran out. The reset is in the bot's timezone; a day with no time means the screen gave only the day | Wait. After the reset the nudge types the loop prompt once, with no page. If the session is still stopped 15 minutes later (`liveness.limit_recheck_minutes`), the nudge tells you once |
+| *… and the session is set to continue automatically then* | Claude Code will continue on its own at the reset | Wait. The nudge types nothing; 15 minutes after the reset it tells you once if no cycle ran |
+| *The screen states no reset time* | The message gave no time the kit could read | `/usage` in the bot's pane shows it. Type the loop prompt after the reset, or run `$core nudge --now` |
+| *stopped at a spend limit* | A monthly spend limit was reached (the organization's, or the account's own) | Raise the limit (an organization's is raised by its admin), then type the loop prompt in the pane or run `$core nudge --now` |
+| *needs a new sign-in* | The session's sign-in expired or was refused | Run `/login` in the bot's pane, signed in to the organization the bot runs under, then `$core nudge --now` |
+| *is signed in to a different organization* | Someone signed in to another organization in the bot's session or on its account | Run `/login` and sign in to the bot's own organization. The thinking the session wrote before the switch cannot be used under the other sign-in; it is not deleted, and returns when you sign back in |
+| *is still stopped after its usage limit reset* (from the nudge) | The nudge prompted after the reset and no cycle ran, or the session sits at a dialog it cannot type into | Look at the pane: answer the dialog, check `/usage`, then type the loop prompt or run `$core nudge --now` |
+| *did not continue automatically after its usage limit reset* (from the nudge) | The automatic continue did not run, or something refused it | See the prompt hook below; then type the loop prompt or run `$core nudge --now` |
+
+Three things to know:
+
+- **Bots on one sign-in share one quota.** Every session signed in to the same account draws
+  on the same usage limit, so bots that share a sign-in stop together, and each one's watchdog
+  pages you. If one bot's work matters more, give it a sign-in of its own.
+- **A prompt hook can block the continue.** A user-level `UserPromptSubmit` hook (in
+  `~/.claude/settings.json`) that refuses or holds prompts after the prompt cache has gone cold
+  also catches the automatic continue after a reset, and the nudge's loop prompt, since both
+  arrive after a long idle. Let the bot's own prompts through: skip the hook when the
+  environment has `OPSBOT_KIT_HOOKS=on` (the kit sets it in every session `start` launches), or
+  when the prompt is the bot's loop prompt (it contains `cycle begin`).
+- **Signing in to another organization discards the session's thinking.** Claude Code cannot
+  use thinking written under one organization after a sign-in to another. The session goes on,
+  slower and with less context. Sign the bot's session in to its own organization only.
 
 ## After the host reboots
 

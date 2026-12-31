@@ -2,6 +2,10 @@
 // The opsbot-github skill's helper, run by scripts/opsbot-github. Node 22, no dependencies.
 //
 //   github-lib.mjs settings-check            one problem per line on stdout, none when sane; exit 0
+//   github-lib.mjs own-repo                  the bot's own repository from origin: one line,
+//                                            "off", "repo <owner/name>" or "none <why>"; exit 0
+//   github-lib.mjs gh-version <text>         exit 0 when `gh --version`'s text is MIN_GH or later
+//   github-lib.mjs gh-min                    MIN_GH
 //   github-lib.mjs render-merge <json>       bin/merge-pr from the template with the scope written in
 //   github-lib.mjs same-merge <file>         exit 0 when <file> is the template apart from its scope
 //   github-lib.mjs scope-of <file>           the scope block of an installed bin/merge-pr
@@ -36,6 +40,7 @@ const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 // ------------------------------------------------------------------ settings
 
 const KEYS = {
+  own_repo: "true or false",
   repos: "a list of owner/repo",
   org: "an owner name",
   involves: "true or false",
@@ -58,7 +63,7 @@ const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string
 /** Problems with streams.github, one string each. Pure. */
 export function settingsProblems(cfg) {
   const st = cfg && cfg.streams && cfg.streams.github;
-  if (st === undefined) return ["streams.github is not set"];
+  if (st === undefined) return []; // nothing set: the own repository is read
   if (!st || typeof st !== "object" || Array.isArray(st)) return ["streams.github is not an object"];
   const out = [];
   for (const k of Object.keys(st)) if (k !== "//" && !(k in KEYS)) out.push(`streams.github.${k} is not a setting of this skill`);
@@ -71,6 +76,7 @@ export function settingsProblems(cfg) {
   }
   if (st.org !== undefined && !(typeof st.org === "string" && /^[\w.-]+$/.test(st.org))) bad("org");
   if (st.involves !== undefined && typeof st.involves !== "boolean") bad("involves");
+  if (st.own_repo !== undefined && typeof st.own_repo !== "boolean") bad("own_repo");
   for (const k of ["watch_state", "operator", "wake_file"]) if (st[k] !== undefined && !(typeof st[k] === "string" && st[k])) bad(k);
   if (st.operator !== undefined && typeof st.operator === "string" && !/^[\w-]+$/.test(st.operator)) bad("operator");
   if (st.cap !== undefined && !(Number.isInteger(st.cap) && st.cap > 0)) bad("cap");
@@ -78,8 +84,44 @@ export function settingsProblems(cfg) {
   if (st.debounce_seconds !== undefined && !(typeof st.debounce_seconds === "number" && st.debounce_seconds >= 0)) bad("debounce_seconds");
   if (st.wake_grace_seconds !== undefined && !(Number.isInteger(st.wake_grace_seconds) && st.wake_grace_seconds >= 0)) bad("wake_grace_seconds");
   const hasScope = (Array.isArray(st.repos) && st.repos.length) || st.org || st.involves === true || st.watch_state;
-  if (!hasScope) out.push("streams.github sets no scope: give repos, org, involves or watch_state");
+  if (!hasScope && st.own_repo === false) out.push("streams.github sets no scope and own_repo is false: give repos, org, involves or watch_state, or turn own_repo back on");
   return out;
+}
+
+// ------------------------------------------------------------------ the bot's own repository
+
+/**
+ * The same rule as repoOfUrl in src/shared/github-repo.ts, which the merge command uses; the
+ * tests run every copy on one table. Keep them in step.
+ */
+export function repoOfUrl(url) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(String(url).trim());
+  return m ? m[1] : null;
+}
+
+/** "off", "repo <owner/name>", or "none <why>". */
+export function ownRepoLine(cfg, rootDir) {
+  const st = (cfg && cfg.streams && cfg.streams.github) || {};
+  if (st.own_repo === false) return "off";
+  const r = spawnSync("git", ["-C", rootDir, "config", "--get", "remote.origin.url"], { encoding: "utf8", timeout: 30000 });
+  const url = String(r.stdout || "").trim();
+  if (!url) return "none the checkout has no origin remote";
+  const repo = repoOfUrl(url);
+  return repo ? `repo ${repo}` : `none origin (${url}) is not a GitHub URL`;
+}
+
+// gh older than this has broken the kit on running hosts (issue 238): `gh auth token`, the JSON
+// fields the merge command reads
+export const MIN_GH = "2.50.0";
+/** The version in `gh --version`'s first line, or null. */
+export const ghVersionOf = (text) => { const m = /gh version (\d+)\.(\d+)\.(\d+)/.exec(String(text || "")); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
+/** True when `gh --version`'s text names MIN_GH or later. */
+export function ghVersionOk(text) {
+  const v = ghVersionOf(text);
+  if (!v) return false;
+  const min = MIN_GH.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (v[i] !== min[i]) return v[i] > min[i];
+  return true;
 }
 
 // ------------------------------------------------------------------ bin/merge-pr
@@ -204,6 +246,9 @@ export function main(argv) {
   const [cmd, ...rest] = argv;
   try {
     if (cmd === "settings-check") { for (const p of settingsProblems(readConfig())) console.log(p); return 0; }
+    if (cmd === "own-repo") { console.log(ownRepoLine(readConfig(), root)); return 0; }
+    if (cmd === "gh-version") return ghVersionOk(rest[0]) ? 0 : 1;
+    if (cmd === "gh-min") { console.log(MIN_GH); return 0; }
     if (cmd === "render-merge") { process.stdout.write(renderMerge(JSON.parse(rest[0]))); return 0; }
     if (cmd === "same-merge") return sameMerge(readFileSync(rest[0], "utf8")) ? 0 : 1;
     if (cmd === "scope-of") { process.stdout.write(split(readFileSync(rest[0], "utf8")).scope); return 0; }
