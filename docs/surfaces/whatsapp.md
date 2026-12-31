@@ -51,8 +51,17 @@ whatsapp-axi auth link --phone +15550100000 --account mybot
 ```
 
 The last command prints an 8-character code. On the bot's phone, open WhatsApp, go to
-**Linked devices**, choose to link with a phone number, and type the code. The daemon now holds
-the session and keeps running after you log out. `whatsapp-axi doctor` checks it.
+**Linked devices**, choose to link with a phone number, and type the code. Once it says
+`linked`, restart the daemon once and check that it is connected:
+
+```bash
+whatsapp-axi daemon restart mybot
+whatsapp-axi daemon status mybot
+```
+
+Right after a link, whatsapp-axi's daemon can stay "reconnecting" until it is restarted; the
+restart reconnects it from the saved session. The daemon now holds the session and keeps
+running after you log out. `whatsapp-axi doctor` checks it.
 
 ## 3. Say who the bot answers to
 
@@ -174,6 +183,7 @@ Each is described in the skill's [README](../../skills/opsbot-whatsapp/README.md
 | What you see | Why | Fix |
 | --- | --- | --- |
 | A post is refused `NOT_CONNECTED` | The phone link is down | `whatsapp-axi doctor --account mybot` |
+| `status` says the daemon is `connecting` for some minutes, "stuck" | Most often right after linking: the daemon lost its first connection and stopped retrying | `whatsapp-axi daemon restart mybot` |
 | A post is refused `DAEMON_NOT_RUNNING` | The daemon's user service stopped | `whatsapp-axi doctor --account mybot` names the fix |
 | The linked device was logged out | The phone was offline for about two weeks | Link again (step 2) and keep the phone online |
 | A post is refused `FIRST_CONTACT` | The bot never starts a chat with someone new | The person writes to the bot first |
