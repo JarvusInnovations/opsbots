@@ -110,8 +110,43 @@ silence: after a wake, from the wake.
    waits on a permission prompt, Claude Code hit a usage limit, or herdr restarted.
 4. Restart it in its pane: `$core start --continue`. It resumes the session that last ran a
    cycle, reads its pack, and carries on.
-5. Record a known cause, if you want it in the log:
-   `$core outage record plan-limit --note "usage limit until 3 p.m."`.
+5. Record a known cause the watchdog did not name, if you want it in the log:
+   `$core outage record plan-limit --note "usage limit until 3 p.m."` (or `sign-in`).
+
+### Usage limits, spend limits and sign-ins
+
+When the loop stops, the watchdog reads the last lines of the session's screen. If they show a
+usage limit, a spend limit or an expired sign-in, the page says so, quotes the line, and says
+what to do. You get one page per stop, and a second only if the cause changes (a usage limit
+followed by an expired sign-in, say). The outage is recorded as `plan-limit` (both limits) or
+`sign-in`, so `$core log read outages` can be counted by cause. `infra status`'s `runtime`
+line shows the same cause while it is on the screen.
+
+| The page says | What it means | What to do |
+| --- | --- | --- |
+| *stopped at a usage limit … The limit resets \<time\>* | The session's usage limit ran out. The reset is in the bot's timezone; a day with no time means the screen gave only the day | Wait. After the reset the nudge types the loop prompt once, with no page. If the session is still stopped 15 minutes later (`liveness.limit_recheck_minutes`), the nudge tells you once |
+| *… and the session is set to continue automatically then* | Claude Code will continue on its own at the reset | Wait. The nudge types nothing; 15 minutes after the reset it tells you once if no cycle ran |
+| *The screen states no reset time* | The message gave no time the kit could read | `/usage` in the bot's pane shows it. Type the loop prompt after the reset, or run `$core nudge --now` |
+| *stopped at a spend limit* | A monthly spend limit was reached (the organization's, or the account's own) | Raise the limit (an organization's is raised by its admin), then type the loop prompt in the pane or run `$core nudge --now` |
+| *needs a new sign-in* | The session's sign-in expired or was refused | Run `/login` in the bot's pane, signed in to the organization the bot runs under, then `$core nudge --now` |
+| *is signed in to a different organization* | Someone signed in to another organization in the bot's session or on its account | Run `/login` and sign in to the bot's own organization. The thinking the session wrote before the switch cannot be used under the other sign-in; it is not deleted, and returns when you sign back in |
+| *is still stopped after its usage limit reset* (from the nudge) | The nudge prompted after the reset and no cycle ran, or the session sits at a dialog it cannot type into | Look at the pane: answer the dialog, check `/usage`, then type the loop prompt or run `$core nudge --now` |
+| *did not continue automatically after its usage limit reset* (from the nudge) | The automatic continue did not run, or something refused it | See the prompt hook below; then type the loop prompt or run `$core nudge --now` |
+
+Three things to know:
+
+- **Bots on one sign-in share one quota.** Every session signed in to the same account draws
+  on the same usage limit, so bots that share a sign-in stop together, and each one's watchdog
+  pages you. If one bot's work matters more, give it a sign-in of its own.
+- **A prompt hook can block the continue.** A user-level `UserPromptSubmit` hook (in
+  `~/.claude/settings.json`) that refuses or holds prompts after the prompt cache has gone cold
+  also catches the automatic continue after a reset, and the nudge's loop prompt, since both
+  arrive after a long idle. Let the bot's own prompts through: skip the hook when the
+  environment has `OPSBOT_KIT_HOOKS=on` (the kit sets it in every session `start` launches), or
+  when the prompt is the bot's loop prompt (it contains `cycle begin`).
+- **Signing in to another organization discards the session's thinking.** Claude Code cannot
+  use thinking written under one organization after a sign-in to another. The session goes on,
+  slower and with less context. Sign the bot's session in to its own organization only.
 
 ## After the host reboots
 
