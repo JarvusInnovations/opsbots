@@ -2,7 +2,7 @@
 status: done
 done: 2026-12-31
 depends: [watchdog-after-sleep]
-pr: 252
+pr: 253
 specs:
   - specs/skills/opsbot-core.md
 issues: [234]
@@ -86,13 +86,15 @@ Where each box is tested:
 - `infra status`'s `runtime` line: `tests/setup.test.ts`, "infra status says whether the adapter
   finds the session".
 
-Suite: the whole `bun test --timeout 30000` did not finish within 25 minutes on the shared
-machine, so it ran file by file: 54 files, 1 304 pass, 2 fail, both in the known-flaky Google
-files (issue 229). `tests/google-mail-send.test.ts` passed on its rerun;
-`tests/google.test.ts` ("install copies the source's scripts…") failed again on the first
-rerun and passed on the next two. Neither file touches this change.
+Suite, on the replacement branch (from `develop` after #250): run file by file, since the
+whole `bun test --timeout 30000` did not finish within 25 minutes on the shared machine
+earlier: 55 files, 1 324 pass, 2 fail, both in `tests/record.test.ts` (two `record.recall`
+cases at 6.4 s and 1.6 s under load), which passed 32 of 32 on its one rerun. The Google files
+(issue 229) all passed this run. On the first branch, the same run had 2 Google flakes.
 
 Choices within the spec:
+- The herdr pane read is its own function (`herdrReadPane`), its exact command in a comment,
+  so another reader of the pane can share it.
 - A failed screen read keeps an open episode, so a flaky read never pages a new cause.
 - A reset is read against the start of the silence, not the time of the read, so a reset that
   passed while nobody looked is not moved to the next day.
