@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-31
+pr: 251
 depends: [start-command, google-first-class-and-chat-choice]
 specs:
   - specs/skills/opsbot-core.md
@@ -69,16 +71,16 @@ Out:
 
 ## Validation
 
-- [ ] `start` with the fake runtime: the prompt taken (`working`) is confirmed with no resend.
-- [ ] Idle after launch: exactly one resend, by the prompt; then confirmed when it is taken.
-- [ ] The prompt sitting typed in the pane: one Enter, no second copy of the prompt.
-- [ ] The trust dialog in the pane: no resend, no keys; the record and stderr say what to press;
+- [x] `start` with the fake runtime: the prompt taken (`working`) is confirmed with no resend.
+- [x] Idle after launch: exactly one resend, by the prompt; then confirmed when it is taken.
+- [x] The prompt sitting typed in the pane: one Enter, no second copy of the prompt.
+- [x] The trust dialog in the pane: no resend, no keys; the record and stderr say what to press;
       exit 3.
-- [ ] A turn in progress: no resend.
-- [ ] Before the launch, an untrusted checkout is marked trusted in the state file, other keys
+- [x] A turn in progress: no resend.
+- [x] Before the launch, an untrusted checkout is marked trusted in the state file, other keys
       kept; a missing or unreadable file is left alone; `--dry-run` writes nothing.
-- [ ] `start --status` prints the record.
-- [ ] `opsbot-whatsapp status`: `connecting` for over two minutes is a `differs` row with the
+- [x] `start --status` prints the record.
+- [x] `opsbot-whatsapp status`: `connecting` for over two minutes is a `differs` row with the
       restart as its fix; under two minutes it is not.
-- [ ] `opsbot-whatsapp install` prints the restart step.
-- [ ] `bun run check`, type-check and tests pass.
+- [x] `opsbot-whatsapp install` prints the restart step.
+- [x] `bun run check`, type-check and tests pass.
