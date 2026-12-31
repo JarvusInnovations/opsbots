@@ -401,6 +401,11 @@ describe("the runtime: herdr is the only adapter, and the kit says when it canno
     writeFileSync(fake, JSON.stringify({ status: "idle", pane: "p7" }));
     const found = cli(bot, ["infra", "status"], { env: { OPSBOT_RUNTIME_FAKE: fake } });
     expect(found.out).toContain("session found (pane p7, idle): the nudge can reach it");
+    // the screen shows a limit: the line names the cause as the watchdog words it
+    writeFileSync(fake, JSON.stringify({ status: "idle", pane: "p7", screen: "  ⎿  You've hit your org's monthly spend limit\n> " }));
+    const limited = cli(bot, ["infra", "status"], { env: { OPSBOT_RUNTIME_FAKE: fake } });
+    expect(limited.out).toContain(`the nudge can reach it · the screen shows: spend limit (\\"You've hit your org's monthly spend limit\\")`);
+    expect(limited.code).toBe(found.code);
     writeFileSync(fake, JSON.stringify({ error: { code: "agent_not_found", message: "no herdr agent named testbot" } }));
     const lost = cli(bot, ["infra", "status"], { env: { OPSBOT_RUNTIME_FAKE: fake } });
     expect(lost.out).toContain("cannot find the session (agent_not_found: no herdr agent named testbot): the nudge cannot reach it");
