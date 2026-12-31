@@ -57,7 +57,7 @@
  * stdio and exits with its code. A bot's repo carries a two-line bin/start shim that calls this.
  */
 import { MODE_MODEL, type LoopMode } from "../settings.js";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { memoryDir } from "../memory.js";
 import { encode } from "@toon-format/toon";
@@ -72,8 +72,16 @@ import { ASK_HOOK, KIT_HOOKS, KIT_HOOKS_ENV, askHookInFiles, kitHooksInFiles } f
 import { streamEnvOf } from "../settings.js";
 import { resolveOn } from "../unitpath.js";
 import { unitPathValue } from "./infra.js";
+import { runtimeFor } from "../runtime.js";
+import { readStartRecord, startLine, trustCheckout, watchStart, writeStartRecord, type StartRecord } from "../startcheck.js";
 
-const USAGE = "start [--continue] [--dry-run] [-- <extra claude args>]";
+/** start's watch, in ms (test-only overrides): every 2 s, for 2 min, resending after 30 s idle. */
+function envMs(name: string, dflt: number): number {
+  const v = process.env[name];
+  return v && /^\d+$/.test(v) ? Number(v) : dflt;
+}
+
+const USAGE = "start [--continue] [--dry-run] [--status] [-- <extra claude args>]";
 
 /** What `start` says when it is not inside herdr, the only runtime adapter: herdr sets HERDR_ENV in
  * every pane. The session still starts; only the nudge (and the backstop and the sleep timer, which
@@ -190,14 +198,19 @@ export function startArgv(s: { loop: { prompt: string; autocompact: string | nul
   return argv;
 }
 
-export function startCommand(args: string[]): string | Record<string, unknown> {
+export async function startCommand(args: string[]): Promise<string | Record<string, unknown>> {
   const sep = args.indexOf("--");
   const own = sep >= 0 ? args.slice(0, sep) : args;
   const extra = sep >= 0 ? args.slice(sep + 1) : [];
-  const { flags } = parseArgs(own, { bool: ["continue", "dry-run"] }, USAGE);
+  const { flags } = parseArgs(own, { bool: ["continue", "dry-run", "status"] }, USAGE);
   setExit(0);
   const root = findRoot();
   if (!root) { setExit(1); return { error: "not inside a git checkout", help: ["Run from the bot's repo"] }; }
+  // the last start's outcome, for a setup agent that started the session headless
+  if (flags.status) {
+    const rec = readStartRecord(root);
+    return rec ? { start: rec } : { start: "no record: start has not run in this checkout" };
+  }
   const s = trySettings(root);
   if (!s) { setExit(1); return { error: "opsbot.json is missing or invalid", help: ["Run `settings validate`"] }; }
   // auto memory in the repo (memory.dir as an absolute path), or off with memory: false
@@ -218,8 +231,15 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   const kit = { core: wt.core, skip: kitHooksInFiles(root), ask: !!s.console.ask_check && !askHookInFiles(root) };
   const argv = startArgv(s, { cont: flags["continue"] === true, extra, loopSession: readLoopSession(root), memory, worktrees: wt, kit, env: streamEnv });
   const notice = runtimeNotice();
-  if (flags["dry-run"]) return { start: "would run", cwd: root, ...(notice ? { runtime: notice } : {}), argv };
+  if (flags["dry-run"]) {
+    const t = trustCheckout(root, { dry: true });
+    return { start: "would run", cwd: root, ...(notice ? { runtime: notice } : {}), trust: t.trust === "skipped" ? `skipped: ${t.why}` : `${t.trust} (${t.file})`, argv };
+  }
   if (notice) process.stderr.write(`start: ${notice}\n`);
+  // the workspace trust dialog would hold the first prompt: mark the checkout trusted first
+  const t = trustCheckout(root);
+  if (t.trust === "set") process.stderr.write(`start: marked this checkout trusted for Claude Code (projects["${root}"].hasTrustDialogAccepted in ${t.file}), so the trust dialog does not hold the first prompt\n`);
+  else if (t.trust === "skipped") process.stderr.write(`start: did not mark this checkout trusted for Claude Code: ${t.why}\n`);
   // the first memory write needs its directory
   if (memory) mkdirSync(memory, { recursive: true });
   // the checkout the loop runs in is the one that writes the log (an explicit value is kept)
@@ -229,7 +249,44 @@ export function startCommand(args: string[]): string | Record<string, unknown> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}), ...memorySettings(memory).env, ...START_ENV, ...worktreeEnv(wt.root), [KIT_HOOKS_ENV]: "on", ...streamEnv };
   // an inherited switch must not turn off the memory opsbot.json turns on
   if (memory) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
-  const r = spawnSync(argv[0]!, argv.slice(1), { cwd: root, stdio: "inherit", env });
-  setExit(r.status ?? 1);
-  return r.error ? encode({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }) : "";
+  return launchAndWatch(root, s, argv, env, !notice || !!process.env.OPSBOT_RUNTIME_FAKE);
+}
+
+/** Run claude as a child in this terminal and, inside herdr, watch that the loop began
+ * (specs/skills/opsbot-core.md, *Confirming the loop began*). Exits with claude's code, or 3 when
+ * claude exited 0 and the loop was never confirmed. */
+async function launchAndWatch(root: string, s: NonNullable<ReturnType<typeof trySettings>>, argv: string[], env: NodeJS.ProcessEnv, observable: boolean): Promise<string | Record<string, unknown>> {
+  const launch = Date.now();
+  const child = spawn(argv[0]!, argv.slice(1), { cwd: root, stdio: "inherit", env });
+  let exited = false;
+  const done = new Promise<{ code: number | null; error?: Error }>((resolve) => {
+    child.on("error", (error) => { exited = true; resolve({ code: null, error }); });
+    child.on("exit", (code, signal) => { exited = true; resolve({ code: code ?? (signal ? 128 : 1) }); });
+  });
+  // the terminal's Ctrl-C reaches claude itself; start must outlive it to report
+  const ignore = () => {};
+  process.on("SIGINT", ignore);
+  let rec: StartRecord;
+  if (observable) {
+    rec = await watchStart({
+      root,
+      agent: s.runtime.agent,
+      prompt: s.loop.prompt,
+      rt: runtimeFor(s),
+      launch,
+      tickMs: envMs("OPSBOT_START_TICK_MS", 2000),
+      limitMs: envMs("OPSBOT_START_LIMIT_MS", 120_000),
+      settleMs: envMs("OPSBOT_START_SETTLE_MS", 30_000),
+      exited: () => exited,
+    });
+  } else {
+    rec = { at: new Date().toISOString(), outcome: "unverified", why: "not inside herdr: there is no runtime to watch the session with" };
+    writeStartRecord(root, rec);
+  }
+  const r = await done;
+  process.off("SIGINT", ignore);
+  if (r.error) { setExit(1); return encode({ error: `could not start claude: ${r.error.message}`, help: ["Is `claude` on PATH for this user?"] }); }
+  if (rec.outcome !== "confirmed" && rec.outcome !== "unverified") process.stderr.write(`${startLine(rec)}\n`);
+  setExit(r.code !== 0 ? (r.code ?? 1) : rec.outcome === "confirmed" || rec.outcome === "unverified" ? 0 : 3);
+  return "";
 }

@@ -5,10 +5,11 @@
  *
  * OPSBOT_RUNTIME_FAKE=<file> replaces the adapter with a file-backed fake for
  * tests: the file holds {"status": "...", "pane": "...", "error": {code,
- * message}?, "prompt_error": {code, message}?}, and each prompt is appended
- * to <file>.prompts.
+ * message}?, "prompt_error": {code, message}?, "pane_text": "..."?,
+ * "after_prompt": {...}?}, each prompt is appended to <file>.prompts (and
+ * after_prompt merged into the file), and each key press to <file>.keys.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { run } from "./repo.js";
@@ -21,10 +22,17 @@ export type AgentStatus = "idle" | "done" | "working" | "blocked" | "unknown";
 export type Found = { ok: true; status: AgentStatus; pane: string; log?: string } | { ok: false; code: string; message: string };
 export type Prompted = { ok: true } | { ok: false; code: string; message: string };
 
+export type Read = { ok: true; text: string } | { ok: false; code: string; message: string };
+
 export interface RuntimeAdapter {
   name: string;
   get(agent: string): Found;
   prompt(agent: string, text: string): Prompted;
+  /** The pane's last `lines` lines as plain text (start's check; specs/skills/opsbot-core.md,
+   * *Confirming the loop began*). */
+  read?(agent: string, lines: number): Read;
+  /** Key presses, by herdr's key names (`Enter`). */
+  keys?(agent: string, keys: string[]): Prompted;
 }
 
 function normStatus(s: unknown): AgentStatus {
@@ -92,7 +100,29 @@ function herdrResolve(agent: string): { ok: true; pane: string; status: AgentSta
   return { ok: true, pane: hit.pane, status: normStatus(hit.status), by: hit.by, ...(hit.log ? { log: hit.log } : {}) };
 }
 
+/** `herdr agent read <pane> --source recent --lines <n>`: the pane's recent text. */
+function herdrRead(agent: string, lines: number): Read {
+  const h = herdrResolve(agent);
+  if (!h.ok) return h;
+  const r = run("herdr", ["agent", "read", h.pane, "--source", "recent", "--lines", String(lines), "--format", "text"]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
+  return { ok: true, text: r.stdout };
+}
+
+/** `herdr agent send-keys <pane> <key>…`. */
+function herdrKeys(agent: string, keys: string[]): Prompted {
+  const h = herdrResolve(agent);
+  if (!h.ok) return h;
+  const r = run("herdr", ["agent", "send-keys", h.pane, ...keys]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code === 0) return { ok: true };
+  return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
+}
+
 export const herdrAdapter: RuntimeAdapter = {
+  read: herdrRead,
+  keys: herdrKeys,
   name: "herdr",
   get(agent) {
     const h = herdrResolve(agent);
@@ -113,6 +143,15 @@ export const herdrAdapter: RuntimeAdapter = {
     return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
   },
 };
+
+/** The fake's `after_prompt`: merged into its state once something is typed, then dropped. */
+function afterPrompt(file: string, s: Record<string, unknown>): void {
+  const after = s.after_prompt;
+  if (!after || typeof after !== "object") return;
+  const next: Record<string, unknown> = { ...s, ...(after as Record<string, unknown>) };
+  delete next.after_prompt;
+  writeFileSync(file, JSON.stringify(next));
+}
 
 function fakeAdapter(file: string): RuntimeAdapter {
   const state = () => {
@@ -135,6 +174,16 @@ function fakeAdapter(file: string): RuntimeAdapter {
       const e = state().prompt_error as { code?: string; message?: string } | undefined;
       if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
       appendFileSync(`${file}.prompts`, `${JSON.stringify(text)}\n`);
+      afterPrompt(file, state());
+      return { ok: true };
+    },
+    read() {
+      const s = state();
+      return { ok: true, text: typeof s.pane_text === "string" ? s.pane_text : "" };
+    },
+    keys(_agent, keys) {
+      appendFileSync(`${file}.keys`, `${JSON.stringify(keys)}\n`);
+      afterPrompt(file, state());
       return { ok: true };
     },
   };
