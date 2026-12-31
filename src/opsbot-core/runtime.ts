@@ -6,7 +6,8 @@
  * OPSBOT_RUNTIME_FAKE=<file> replaces the adapter with a file-backed fake for
  * tests: the file holds {"status": "...", "pane": "...", "error": {code,
  * message}?, "prompt_error": {code, message}?}, and each prompt is appended
- * to <file>.prompts.
+ * to <file>.prompts. A "screen" field is the text `read` returns (the session's last lines);
+ * "read_error": {code, message} makes `read` fail.
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,11 +21,15 @@ export type AgentStatus = "idle" | "done" | "working" | "blocked" | "unknown";
  * and cwd; Claude Code keeps the log under ~/.claude/projects/<cwd slug>/<id>.jsonl). */
 export type Found = { ok: true; status: AgentStatus; pane: string; log?: string } | { ok: false; code: string; message: string };
 export type Prompted = { ok: true } | { ok: false; code: string; message: string };
+/** The session's last screen lines, as plain text. */
+export type Screen = { ok: true; text: string } | { ok: false; code: string; message: string };
 
 export interface RuntimeAdapter {
   name: string;
   get(agent: string): Found;
   prompt(agent: string, text: string): Prompted;
+  /** The session's last `lines` screen lines (What the session's screen says). */
+  read(agent: string, lines: number): Screen;
 }
 
 function normStatus(s: unknown): AgentStatus {
@@ -112,6 +117,15 @@ export const herdrAdapter: RuntimeAdapter = {
     if (r.code === 0) return { ok: true };
     return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
   },
+  read(agent, lines) {
+    const h = herdrResolve(agent);
+    if (!h.ok) return h;
+    // unwrapped, so a message the terminal wrapped is one line again
+    const r = run("herdr", ["pane", "read", h.pane, "--source", "recent-unwrapped", "--lines", String(lines), "--format", "text"]);
+    if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+    if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
+    return { ok: true, text: r.stdout };
+  },
 };
 
 function fakeAdapter(file: string): RuntimeAdapter {
@@ -136,6 +150,12 @@ function fakeAdapter(file: string): RuntimeAdapter {
       if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
       appendFileSync(`${file}.prompts`, `${JSON.stringify(text)}\n`);
       return { ok: true };
+    },
+    read() {
+      const s = state();
+      const e = (s.read_error ?? s.error) as { code?: string; message?: string } | undefined;
+      if (e) return { ok: false, code: String(e.code ?? "error"), message: String(e.message ?? "") };
+      return { ok: true, text: typeof s.screen === "string" ? s.screen : "" };
     },
   };
 }
