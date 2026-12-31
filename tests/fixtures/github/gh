@@ -56,7 +56,7 @@ function graphql() {
     const tl = (it.timeline || []).filter((t) => at(t) >= since).map((t) => (t.__typename === "PullRequestReview" ? { ...t, comments: reviewComments(t, seg, false) } : t));
     return {
       __typename: it.type === "pr" ? "PullRequest" : "Issue", id: `I:${repo}#${it.number}`, number: it.number, title: it.title, url: it.url || `https://github.com/${repo}/${it.type === "pr" ? "pull" : "issues"}/${it.number}`,
-      state: it.state || "OPEN", isDraft: !!it.isDraft, createdAt: it.createdAt, updatedAt: it.updatedAt, body: it.body || "", author: it.author || { __typename: "User", login: "someone" },
+      state: it.state || "OPEN", isDraft: !!it.isDraft, headRefName: it.headRefName || null, headRefOid: it.headRefOid || null, createdAt: it.createdAt, updatedAt: it.updatedAt, body: it.body || "", author: it.author || { __typename: "User", login: "someone" },
       timelineItems: page(tl, firstOf(seg, "timelineItems"), false),
       commits: { nodes: [{ commit: { statusCheckRollup: it.checks ? { state: it.checks } : null } }] },
       repository: { nameWithOwner: repo },
@@ -84,6 +84,8 @@ function graphql() {
       if (/\bissues\(/.test(seg)) v.issues = page(desc(items.filter((x) => x.type !== "pr" && x.updatedAt >= since)).map((x) => ({ number: x.number, updatedAt: x.updatedAt })), firstOf(seg, "issues"), usesAfter);
       if (/\bpullRequests\(/.test(seg)) v.pullRequests = page(desc(items.filter((x) => x.type === "pr")).map((x) => ({ number: x.number, updatedAt: x.updatedAt })), firstOf(seg, "pullRequests"), usesAfter);
       if (/\breleases\(/.test(seg)) v.releases = { nodes: R.releases || [] };
+      // world.repos[r].head: the default branch's head, {name, oid, rollup, contexts}
+      if (/\bdefaultBranchRef\b/.test(seg)) v.defaultBranchRef = R.head ? { name: R.head.name || "main", target: { oid: R.head.oid, url: `https://github.com/${repo}/commit/${R.head.oid}`, statusCheckRollup: R.head.rollup ? { state: R.head.rollup, contexts: { nodes: R.head.contexts || [] } } : null } } : { name: R.default_branch || "main", target: null };
       data[alias] = v;
     } else if (m[2] === "search") {
       const qs = JSON.parse(/query: ("(?:[^"\\]|\\.)*")/.exec(seg)[1]);
@@ -195,7 +197,8 @@ function rest() {
   die(`stub gh: unexpected api ${method} ${path}`);
 }
 
-if (argv[0] === "api" && argv[1] === "graphql") graphql();
+if (argv[0] === "--version") out(`gh version ${W.gh_version || "2.83.1"} (2025-11-13)\nhttps://github.com/cli/cli/releases/tag/v${W.gh_version || "2.83.1"}\n`);
+else if (argv[0] === "api" && argv[1] === "graphql") graphql();
 else if (argv[0] === "api") rest();
 else if (argv[0] === "auth" && argv[1] === "token") out(`${W.token || "ghs_stub"}\n`);
 else if (argv[0] === "pr" && argv[1] === "view") {

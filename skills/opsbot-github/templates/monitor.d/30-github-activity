@@ -2,7 +2,8 @@
 // requires: gh
 // monitor.d: a person's activity on the bot's GitHub repos wakes the loop, installed by the
 // opsbot-github skill. `opsbot-core infra install` runs it as a user service. Every poll_seconds
-// (60) it reads four lists per repo in streams.github.repos, each with the ETag of its last answer
+// (60) it reads four lists per repo, the bot's own (the owner/name origin names, unless
+// streams.github.own_repo is false) and each in streams.github.repos, each with the ETag of its last answer
 // (If-None-Match), so a list that has not changed answers 304 and costs nothing against the rate
 // limit:
 //   issues/comments   newest first: a comment on an issue, or in a PR's conversation
@@ -13,7 +14,12 @@
 //                     has no repo-wide list of reviews
 // What a PERSON did wakes: not a bot account (type Bot or a [bot] login), not a login in
 // skip_authors, not a login matching ignore_actors, and not a body that starts with one of
-// automated_prefixes (default: the bot's mark, which the bot puts at the start of what it posts).
+// automated_prefixes (default: the bot's mark, which the bot puts at the start of what it posts),
+// and not the bot itself: the signed-in login (GET /user at start, and after a 401) on its own
+// account; on a shared account (operator is the signed-in login, or operator is unset and
+// 35-github-notifications is installed) a PR the login opens whose head is a local branch at that
+// commit (one GET pulls/<n>). Its PR merged or closed by someone else wakes it. With nothing to
+// poll (origin names no GitHub repo and repos is empty) it says so once and waits, polling nothing.
 // A wake appends one JSON line {at, events: [{key, kind, repo, n, who}]} to the wake file
 // (streams.github.wake_file, default ~/.cache/<bot>/github-wake.jsonl): keys, numbers and logins,
 // never what anyone wrote. That file is in wake.files with the inputs ["20-github"], so the
@@ -31,7 +37,7 @@
 // GITHUB_API_URL replaces https://api.github.com; OPSBOT_GH_TICK_MS replaces the poll interval
 // and, when set, is passed on to the backstop as its tick, so tests can run it fast.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -39,8 +45,20 @@ const root = process.env.OPSBOT_ROOT || process.cwd();
 const cfg = JSON.parse(readFileSync(process.env.OPSBOT_CONFIG || join(root, "opsbot.json"), "utf8"));
 const gh = (cfg.streams && cfg.streams.github) || {};
 const home = (p) => (typeof p === "string" && p.startsWith("~") ? join(homedir(), p.slice(1)) : p);
-const repos = Array.isArray(gh.repos) ? gh.repos.filter((r) => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r)) : [];
 const lc = (s) => String(s).toLowerCase();
+// The same rule as repoOfUrl in src/shared/github-repo.ts, which the merge command uses; the
+// tests run every copy on one table. Keep them in step.
+function repoOfUrl(url) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(String(url).trim());
+  return m ? m[1] : null;
+}
+const git = (...a) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8", timeout: 30000 });
+const ownRepo = gh.own_repo === false ? null : repoOfUrl(git("config", "--get", "remote.origin.url").stdout || "");
+const repos = [];
+for (const r of [...(ownRepo ? [ownRepo] : []), ...(Array.isArray(gh.repos) ? gh.repos : [])]) {
+  if (typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r) && !repos.some((x) => lc(x) === lc(r))) repos.push(r);
+}
+const operator = typeof gh.operator === "string" && gh.operator ? lc(gh.operator) : null;
 const skip = new Set((Array.isArray(gh.skip_authors) ? gh.skip_authors : []).filter((s) => typeof s === "string").map((s) => lc(s).replace(/\[bot\]$/, "")));
 const ignore = (Array.isArray(gh.ignore_actors) ? gh.ignore_actors : []).flatMap((re) => { try { return [new RegExp(re)]; } catch { return []; } });
 const prefixes = (Array.isArray(gh.automated_prefixes) ? gh.automated_prefixes : [cfg.mark]).filter((p) => typeof p === "string" && p);
@@ -119,14 +137,30 @@ const waker = makeBackstop({ core, root, graceS, tickMs: process.env.OPSBOT_GH_T
 
 // ------------------------------------------------------------------ who counts as a person
 
-/** A person: not a bot, not a skipped or ignored login, not a body the bot marked as its own. Pure. */
-export function byPerson(user, body, { skip, ignore, prefixes }) {
+/**
+ * A person: not a bot, not a skipped or ignored login, not a body the bot marked as its own, and
+ * not `self` (the bot's own login, on its own account; null when unknown or shared). Pure.
+ */
+export function byPerson(user, body, { skip, ignore, prefixes, self = null }) {
   if (!user || typeof user.login !== "string") return false;
   if (user.type === "Bot" || /\[bot\]$/.test(user.login) || skip.has(lc(user.login)) || ignore.some((re) => re.test(user.login))) return false;
+  if (self && lc(user.login) === self) return false;
   const b = typeof body === "string" ? body.trimStart() : "";
   return !prefixes.some((p) => b.startsWith(p));
 }
-const person = (user, body) => byPerson(user, body, { skip, ignore, prefixes });
+// who the bot is: the signed-in login, read once a token is in hand
+let viewer = null; // lc login, null until read
+let viewerTries = 0;
+const notesInstalled = existsSync(join(root, "opsbot.d", "heartbeat.d", "35-github-notifications"));
+const isShared = () => !!viewer && (operator ? operator === viewer : notesInstalled);
+const selfLogin = () => (viewer && !isShared() ? viewer : null);
+const person = (user, body) => byPerson(user, body, { skip, ignore, prefixes, self: selfLogin() });
+/** A shared account: is this local branch, at this commit, the checkout's own? */
+function localBranch(name, sha) {
+  if (!name || !sha) return false;
+  const r = git("rev-parse", "--verify", "-q", `refs/heads/${name}`);
+  return r.status === 0 && String(r.stdout).trim() === sha;
+}
 const lastPart = (url) => Number(String(url || "").split("/").pop()) || null;
 
 // ------------------------------------------------------------------ reading GitHub
@@ -144,7 +178,7 @@ class Lapse extends Error {
 }
 
 /** GET a path with an optional ETag. {status: 304} or {status: 200, etag, body}; throws a Lapse. */
-async function get(path, etag) {
+async function get(path, etag, list = true) {
   const headers = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
@@ -170,7 +204,7 @@ async function get(path, etag) {
   if (!r.ok) throw new Lapse(`HTTP ${r.status} reading ${where}`);
   let body;
   try { body = await r.json(); } catch { throw new Lapse(`unreadable JSON from ${where}`); }
-  if (!Array.isArray(body)) throw new Lapse(`no list from ${where}`);
+  if (list ? !Array.isArray(body) : !body || typeof body !== "object") throw new Lapse(`no ${list ? "list" : "answer"} from ${where}`);
   // spend no more than the last 5% of the hour: wait for the reset instead
   if (remaining !== null && Number(remaining) < 250 && reset > Date.now()) {
     throw new Lapse(`${remaining} requests left this hour; waiting for the reset at ${new Date(reset).toISOString()}`, { pauseUntil: reset });
@@ -218,6 +252,11 @@ async function take(feed, body, out) {
     if (!primed) continue;
     if (x.number > s.maxNumber && !s.opened.has(x.number) && person(x.user, x.body)) {
       s.opened.add(x.number);
+      // a shared account: a PR the login opened from a branch the checkout holds at that commit
+      if (x.pull_request && isShared() && lc(x.user.login) === viewer && lc(feed.repo) === lc(ownRepo || "")) {
+        const p = await get(`/repos/${feed.repo}/pulls/${x.number}`, null, false);
+        if (p.body && p.body.head && localBranch(p.body.head.ref, p.body.head.sha)) continue;
+      }
       out.push({ key: `github:${feed.repo}#${x.number}@${x.updated_at}`, kind: x.pull_request ? "pr-opened" : "issue-opened", repo: feed.repo, n: x.number, who: x.user.login });
     }
     const before = s.updated.get(x.number) || startedAt;
@@ -266,7 +305,14 @@ function wake(events) {
 // ------------------------------------------------------------------ the poll
 
 function main() {
-  if (!repos.length) { console.error("streams.github.repos is not set in opsbot.json: the watcher polls those repos"); process.exit(1); }
+  if (!repos.length) {
+    // not a failure: the unit would only restart every 30 s. status says why there is nothing
+    log(gh.own_repo === false
+      ? "nothing to poll: own_repo is false and streams.github.repos is empty; waiting, polling nothing"
+      : "nothing to poll: origin names no GitHub repository and streams.github.repos is empty; waiting, polling nothing");
+    setInterval(() => {}, 1 << 30);
+    return;
+  }
   try {
     mkdirSync(dirname(wakeFile), { recursive: true, mode: 0o700 });
     closeSync(openSync(wakeFile, "a", 0o600));
@@ -281,6 +327,20 @@ function main() {
     const found = [];
     if (!token) token = readToken();
     if (!token) lapse = new Lapse("no GitHub token (GH_TOKEN unset and `gh auth token` gave none)", { auth: true });
+    // the signed-in login, once; unknown, nothing is dropped by login, and it is asked again
+    // every tenth poll (and after a 401)
+    if (!lapse && !viewer && viewerTries++ % 10 === 0) {
+      try {
+        const u = await get("/user", null, false);
+        if (u.body && typeof u.body.login === "string") {
+          viewer = lc(u.body.login);
+          log(`signed in as ${u.body.login}: ${isShared() ? "a shared account; only what the bot marks, and its own branches' pull requests, are its own" : "the bot's own account; its own actions wake nothing"}`);
+        }
+      } catch (e) {
+        if (e instanceof Lapse && e.auth) lapse = e;
+        else if (viewerTries === 1) log("!", "cannot read the signed-in login:", e.message, "(nothing is dropped as the bot's own until it is read)");
+      }
+    }
     for (const feed of lapse ? [] : feeds) {
       try {
         const r = await get(feed.path, feed.etag);
@@ -295,7 +355,7 @@ function main() {
     }
     if (found.length) wake(found);
     if (lapse) {
-      if (lapse.auth) token = null;
+      if (lapse.auth) { token = null; viewer = null; viewerTries = 0; }
       // one outage is one line: an outage that starts part way through a poll fails a later list
       // first and the first list after, so the list a lapse names is not part of what is the same
       const kind = lapse.message.replace(/ (?:reading|from) \/\S*$/, "");
