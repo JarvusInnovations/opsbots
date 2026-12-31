@@ -120,13 +120,22 @@ export const herdrAdapter: RuntimeAdapter = {
   read(agent, lines) {
     const h = herdrResolve(agent);
     if (!h.ok) return h;
-    // unwrapped, so a message the terminal wrapped is one line again
-    const r = run("herdr", ["pane", "read", h.pane, "--source", "recent-unwrapped", "--lines", String(lines), "--format", "text"]);
-    if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
-    if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
-    return { ok: true, text: r.stdout };
+    return herdrReadPane(h.pane, lines);
   },
 };
+
+/**
+ * The session's last screen lines, as plain text (What the session's screen says). The exact
+ * command: `herdr pane read <pane> --source recent-unwrapped --lines <n> --format text`.
+ * `recent-unwrapped` joins the lines the terminal wrapped, so a long message is one line again.
+ * Kept in its own function so another reader of the pane can share it.
+ */
+export function herdrReadPane(pane: string, lines: number): Screen {
+  const r = run("herdr", ["pane", "read", pane, "--source", "recent-unwrapped", "--lines", String(lines), "--format", "text"]);
+  if (r.code === 127) return { ok: false, code: "no_runtime", message: "herdr is not installed" };
+  if (r.code !== 0) return { ok: false, ...herdrError(`${r.stderr}\n${r.stdout}`) };
+  return { ok: true, text: r.stdout };
+}
 
 function fakeAdapter(file: string): RuntimeAdapter {
   const state = () => {
