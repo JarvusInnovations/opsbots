@@ -1,6 +1,8 @@
 ---
-status: in-progress
+status: done
+done: 2026-12-31
 depends: [watchdog-after-sleep]
+pr: 252
 specs:
   - specs/skills/opsbot-core.md
 issues: [234]
@@ -47,20 +49,20 @@ reset time were on the session's screen. As *What the session's screen says* in
 
 ## Validation
 
-- [ ] Each message in the table has a captured-screen fixture that classifies to its kind, with
+- [x] Each message in the table has a captured-screen fixture that classifies to its kind, with
       the reset time where one is stated; the non-stopping limit messages do not match
-- [ ] Reset times: time only, weekday and time, month and day, day only, a stated zone, relative;
+- [x] Reset times: time only, weekday and time, month and day, day only, a stated zone, relative;
       a reset that has passed is not moved to the next day
-- [ ] The watchdog pages once per episode with the cause, the reset in the bot's timezone, the
+- [x] The watchdog pages once per episode with the cause, the reset in the bot's timezone, the
       action and the start; a second run says already told
-- [ ] A kind change pages again and splits the outage by kind
-- [ ] The outage record carries `plan-limit` or `sign-in`; `outage record sign-in` works
-- [ ] An unknown dialog keeps today's message and a `stopped` outage
-- [ ] The nudge holds before the reset, prompts once after it with no page, and tells once when
+- [x] A kind change pages again and splits the outage by kind
+- [x] The outage record carries `plan-limit` or `sign-in`; `outage record sign-in` works
+- [x] An unknown dialog keeps today's message and a `stopped` outage
+- [x] The nudge holds before the reset, prompts once after it with no page, and tells once when
       still stopped `limit_recheck_minutes` later
-- [ ] With `auto`, the nudge never prompts and tells once when the session did not continue
-- [ ] `infra status`'s `runtime` line names the cause
-- [ ] `bun run check`, type-check and the suite pass
+- [x] With `auto`, the nudge never prompts and tells once when the session did not continue
+- [x] `infra status`'s `runtime` line names the cause
+- [x] `bun run check`, type-check and the suite pass
 
 ## Risks / unknowns
 
@@ -72,4 +74,35 @@ reset time were on the session's screen. As *What the session's screen says* in
 
 ## Notes
 
+Where each box is tested:
+- The message table, reset times and the short cause: `tests/screen.test.ts` (every row's
+  example; the field's wordings; the non-stopping limits; the newest line wins; a cancelled
+  automatic continue; time only, weekday, month and day, day only, a stated zone, relative, a
+  stated year, 24-hour and dotted p.m.).
+- The watchdog's pages, once per episode, the kind change and the split outage, the unknown
+  dialog, an old one-line marker, `--dry-run`; the nudge's hold, prompt once, still stopped,
+  the automatic continue, the limit's dialog, a spend limit and a sign-in, an unreadable screen;
+  `outage record sign-in`; the setting's validation: `tests/limits.test.ts`.
+- `infra status`'s `runtime` line: `tests/setup.test.ts`, "infra status says whether the adapter
+  finds the session".
+
+Suite: the whole `bun test --timeout 30000` did not finish within 25 minutes on the shared
+machine, so it ran file by file: 54 files, 1 304 pass, 2 fail, both in the known-flaky Google
+files (issue 229). `tests/google-mail-send.test.ts` passed on its rerun;
+`tests/google.test.ts` ("install copies the source's scripts…") failed again on the first
+rerun and passed on the next two. Neither file touches this change.
+
+Choices within the spec:
+- A failed screen read keeps an open episode, so a flaky read never pages a new cause.
+- A reset is read against the start of the silence, not the time of the read, so a reset that
+  passed while nobody looked is not moved to the next day.
+- The nudge's cooldown holds a prompt, never the check on an episode, so a still-stopped session
+  is told `limit_recheck_minutes` after the prompt rather than after the cooldown.
+- Message wordings: the field's own, Anthropic's help page on error messages, and strings in the
+  installed Claude Code (2.1.358). Not seen live: the exact separator before `resets` in every
+  form, "OAuth token has expired", "Invalid API key", the team's shared limits.
+- The sleep timer does not read the screen; a wake it types during a limit is told as before.
+
 ## Follow-ups
+
+- None tracked. A new wording is one row in `MESSAGES` and one fixture.
