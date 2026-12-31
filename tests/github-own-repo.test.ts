@@ -86,7 +86,7 @@ describe("the bot's own repository: one parse", () => {
 // ------------------------------------------------------------------ the input
 
 /** The own repo with one of each kind of activity, by the bot and by people. */
-function world(o: any = {}) {
+function world(o: any = {}): any {
   return {
     viewer: BOT,
     repos: {
