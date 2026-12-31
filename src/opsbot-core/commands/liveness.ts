@@ -225,7 +225,11 @@ export function watchdogCommand(args: string[]): Record<string, unknown> {
  * screen that cannot be read changes nothing (null). */
 export function readScreen(root: string, settings: Settings, rt: RuntimeAdapter, o: { since: string; lastCycle: string | null; write: boolean }): { episode: Episode | null } {
   const r = rt.read(settings.runtime.agent, SCREEN_LINES);
-  if (!r.ok) return { episode: null };
+  if (!r.ok) {
+    // changes nothing: an episode already open stays, so a failed read does not page a new cause
+    const e = readEpisode(root);
+    return { episode: e && !(o.lastCycle && o.lastCycle > e.seen) ? e : null };
+  }
   // the message was printed after the silence began: a reset is the first such moment after it
   const anchor = parseIso(o.since) ?? nowMs();
   const c = classifyScreen(r.text, { anchor, timezone: settings.timezone });

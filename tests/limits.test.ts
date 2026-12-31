@@ -241,3 +241,13 @@ describe("records and status", () => {
     expect(r.out + r.err).toContain("limit_recheck_minutes");
   });
 });
+
+describe("a screen that cannot be read mid-episode", () => {
+  test("keeps the episode: no second page", () => {
+    const { f, sink } = limitedBot("5-hour limit reached ∙ resets 5pm");
+    cli(bot, ["watchdog"], { now: at(70) });
+    writeFileSync(f, JSON.stringify({ status: "idle", read_error: { code: "error", message: "no pane" } }));
+    expect(cli(bot, ["watchdog"], { now: at(80) }).out).toContain("usage limit, resets Mon Mar 2, 5:00 PM EST · the operator already told");
+    expect(pages(sink)).toHaveLength(1);
+  });
+});
