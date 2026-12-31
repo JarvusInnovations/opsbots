@@ -1236,8 +1236,8 @@ shows why", while the cause and the reset time were on the session's screen. One
 **The read.** The watchdog, once it has decided *stopped* (step 4), and the nudge, before it
 prompts, read the session's last 40 screen lines through the runtime (`read`) and classify
 them. The newest line that matches wins, so a message the session has since moved past is
-not read over a newer one. A screen that cannot be read changes nothing: the decision is
-today's.
+not read over a newer one. A screen that cannot be read changes nothing: an episode already
+open stays as it was, and with none the decision is today's.
 
 **The kinds.** One table in the source holds every known message, each with a captured
 fixture in the tests. A pattern tolerates the model's name, curly or straight apostrophes,
