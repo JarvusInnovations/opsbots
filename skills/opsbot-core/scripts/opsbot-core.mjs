@@ -20,7 +20,7 @@ var VERSION;
 var init_version = __esm({
   "src/opsbot-core/version.ts"() {
     "use strict";
-    VERSION = true ? "v0.24.0-239-g30250b4" : "dev";
+    VERSION = true ? "v0.24.0-243-g0c92a67" : "dev";
   }
 });
 
@@ -15551,7 +15551,10 @@ ${kind}
 }
 function readScreen(root, settings, rt, o) {
   const r = rt.read(settings.runtime.agent, SCREEN_LINES);
-  if (!r.ok) return { episode: null };
+  if (!r.ok) {
+    const e = readEpisode(root);
+    return { episode: e && !(o.lastCycle && o.lastCycle > e.seen) ? e : null };
+  }
   const anchor = parseIso(o.since) ?? nowMs();
   const c = classifyScreen(r.text, { anchor, timezone: settings.timezone });
   return { episode: observe(root, c, { since: o.since, now: nowIso(), lastCycle: o.lastCycle, write: o.write }).episode };
