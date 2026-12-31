@@ -1,5 +1,6 @@
 ---
-status: ready
+status: done
+done: 2026-12-31
 depends:
   - opsbot-github
   - merge-command
@@ -39,32 +40,32 @@ release check, the Monitor re-arm); adding the merge allow rule to `init`'s
 
 ## Steps
 
-1. [ ] **Spec.** `opsbot-github.md`: *The bot's own repository*, *Who is the bot*, the
+1. [x] **Spec.** `opsbot-github.md`: *The bot's own repository*, *Who is the bot*, the
    `own_repo` and `operator` rows, the input's new items, the watcher's cost, `22`'s reason,
    `50-github`, `install` and `status`. `opsbot-core.md`: the validate warning, `init`'s next
    steps.
-2. [ ] **Shared parse.** `repoOfUrl` to `src/shared/github-repo.ts`; the merge command imports
+2. [x] **Shared parse.** `repoOfUrl` to `src/shared/github-repo.ts`; the merge command imports
    it.
-3. [ ] **The input.** Own repo in the first query with its default branch's rollup; review
+3. [x] **The input.** Own repo in the first query with its default branch's rollup; review
    requests; self-drop on its own account; shared-account rules; no-scope only with
    `own_repo: false`.
-4. [ ] **The watcher.** Own repo polled; `GET /user` for the login; self-drop; shared-account PR
+4. [x] **The watcher.** Own repo polled; `GET /user` for the login; self-drop; shared-account PR
    open check; idle without failing when nothing is to be polled.
-5. [ ] **The start pack's section.** The own repo's open work in the same query.
-6. [ ] **Commands.** `install` zero settings and its text; `status` rows; `settings-check` with
+5. [x] **The start pack's section.** The own repo's open work in the same query.
+6. [x] **Commands.** `install` zero settings and its text; `status` rows; `settings-check` with
    no `streams.github`.
-7. [ ] **Core.** `settings validate` warning; `init` next step.
-8. [ ] **Bundles** rebuilt as their own commit.
-9. [ ] **Docs.** README, agent-bootstrap, manual-setup, getting-started, capabilities,
+7. [x] **Core.** `settings validate` warning; `init` next step.
+8. [x] **Bundles** rebuilt as their own commit.
+9. [x] **Docs.** README, agent-bootstrap, manual-setup, getting-started, capabilities,
    operations (*Updating the kit*), troubleshooting, the skill's SKILL.md and README.
-10. [ ] **Tests.** Own repo from https and ssh remotes, a fork, no remote; nothing else
+10. [x] **Tests.** Own repo from https and ssh remotes, a fork, no remote; nothing else
     configured works; own-login events dropped, others kept; merged by someone else kept;
     `own_repo: false`; shared account; old `gh` as a status row; the watcher polls the own repo
     and drops its own login; the validate warning; `init`'s step.
 
 ## Validation
 
-- [ ] `bun run type-check`: clean.
-- [ ] `bun run check`: every built file up to date.
-- [ ] `tests/github.test.ts`, `tests/github-monitor.test.ts`, `tests/github-merge*.test.ts`,
+- [x] `bun run type-check`: clean.
+- [x] `bun run check`: every built file up to date.
+- [x] `tests/github.test.ts`, `tests/github-monitor.test.ts`, `tests/github-merge*.test.ts`,
   `tests/init.test.ts`, `tests/setup.test.ts`, `tests/skill-templates.test.ts`: pass.
