@@ -136,7 +136,8 @@ bot: that is a failed check, said out loud.
   off). A checkout that cannot fast-forward (a person's unpushed work, a diverged branch) is
   a heartbeat item naming the two commits, and the cycle goes on with what it has.
   `repo_sync: sync` also pushes the bot's own commits there (records, memory), rebasing them
-  onto origin when both moved and every one stays under `repo_sync_paths`
+  onto origin when both moved and every one stays under `repo_sync_paths`; optional settings run
+  the sync on fast cycles and name the paths where another writer's version wins a conflict
   ([opsbot-core](../skills/opsbot-core.md#the-checkout-and-its-remote)).
 - For a bot whose repo people work in: the second "live" branch, its rebase, its promotion
   commit and its repair tool. Its checkout follows the default branch like any clone, and the

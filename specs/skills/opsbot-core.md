@@ -54,6 +54,7 @@ The bot's own files the skill reads and writes:
 | `.scratch/opsbot-core/reground.md` + `reground.pending` | the cold-start pack and its flag; inside the working directory, so reading the pack needs no permission beyond the checkout |
 | `memory/` (`memory.dir`) | the session's Claude Code auto memory: `MEMORY.md`, the index Claude Code loads at every session start, and one small file per memory, which the model writes on its own; committed with the cycles; see *Auto memory* below |
 | `.git/opsbot-hook-times.json` | each `cycle.d/begin/` script's last three wall times and when its current run over 60% of the script limit began ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); never committed |
+| `.git/opsbot-sync-dropped.json` | the items for changes the sync dropped for another writer's (*Another writer's paths*), kept from the rebase until a check has reported them; never committed |
 | `.git/opsbot-worktrees-looked` | the local date `cycle end` last looked for stale worktrees and stray processes; never committed |
 | `.git/opsbot-worktree-leases.json` | the worktrees this bot leased through `worktree get` or Claude Code's worktree hook: path, lease id, holder, label, repository, branch, when; a row is dropped when `worktree return` succeeds; read by `worktrees` to know which other repositories to look in; never committed |
 | `.git/opsbot-memory-review.json` | the snapshot `memory review --begin` takes (each memory file's name and content hash) for `--done` to diff against; removed by `--done`; never committed |
@@ -86,6 +87,8 @@ The bot's own files the skill reads and writes:
 | `streams.slack.config_dir` | optional; the one stream key the core reads: the bot's own slack-axi store, an absolute path or one under `~/`. `start` exports it as `SLACK_AXI_CONFIG_DIR` (in `--settings` `env` and the process environment) and `infra install` writes it as an `Environment=` line into every service it renders, so the listener, the reader, the escalation sink and the session all use the bot's store, never a person's login on the same Unix user; this replaces a hand-made systemd drop-in |
 | `repo_sync` | `pull` (default), `sync`, `push` or `never`. With `pull`, a full cycle's `cycle begin` fast-forwards the checkout when the tree is clean and the branch is behind its remote; a checkout that cannot is a heartbeat item naming both commits, keyed by the remote's head so it is said once per change, and the cycle goes on ([the log branch](../behaviors/log-branch.md#what-this-removes)). `sync` does the same and also pushes the bot's own commits on the program branch (records, memory), rebasing them onto origin when both moved; see *The checkout and its remote* below. `push` pushes the bot's own commits as `sync` does and never fetch-merges, fast-forwards or rebases (*Push only*, there). `pull-on-clean` and `never-pull`, the values before, are refused naming `log migrate`, which rewrites them |
 | `repo_sync_paths` | optional; a list of repo-relative path prefixes (`["records", "memory"]`): what the checkout's own commits may change for `repo_sync: sync` to rebase them onto origin. Each follows the rule `memory.dir` follows (relative, no `..`, not the repo itself, not under `.git/` or `.scratch/`), except that `.claude/CLAUDE.md` and `.claude/skills` (any `.claude/` path but the settings files) are allowed; none may be or hold a path a person merges: `bin/`, `.github/`, `.claude/settings.json`, `.claude/settings.local.json` (so not `.claude` itself). Unset, the default is derived (see *The checkout and its remote*). Read only with `sync` |
+| `repo_sync_fast` | optional; `true` or `false` (default). `true`: a fast cycle runs the same repository sync a full cycle runs at `cycle begin`, before the begin scripts and the check, for a bot whose repository has a second writer (*On fast cycles*, in *The checkout and its remote*). `true` is refused with `repo_sync: never` |
+| `repo_sync_theirs_paths` | optional; a list of repo-relative path prefixes, each under `repo_sync_paths` (as set, or as derived when unset), where another writer owns the last word: a conflict there while rebasing keeps origin's file and drops the bot's change to it, and one item says so (*Another writer's paths*, there). Refused unless `repo_sync` is `sync` |
 | `host` | optional; belongs to the `opsbot-host` skill (display, VNC and bridge ports, the browser, the worktree root); `settings validate` accepts it as an object and does not look inside, except `host.worktrees`, which the core reads too: `root` must be a string that is absolute once a leading `~` is expanded, with no `$`, not the checkout or inside it, and not inside a volatile place (`/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/proc`, `/sys`, the system temp directory); no other key is allowed there (*Worktrees*); and `host.path_prepend`, which the core reads too: a list of directories put first on every unit's `PATH`, each a string that is absolute or starts with `~/`, with no `:`, whitespace, `%`, `$`, quote or backslash ([The units' PATH](#the-units-path)) |
 | `memory` | optional; `{dir, review_days}`, defaults `memory` and `7`, or `false`. `dir` is the repo-relative directory the session's auto memory lives in; `start` passes it to Claude Code as an absolute path. `review_days` is how long after the last review the next one is due. `false` turns auto memory off for the bot. There is no value that leaves memory at Claude Code's default location outside the repo; see *Auto memory* below |
 | `routines` | optional; `{dir}`, default `routines`: where the routine definitions live, repo-relative; each run is a record of the log branch's `routines` sheet. `runs_dir`, where runs were files before, is refused naming `log migrate`. A bot with neither directory has no routines of its own and behaves as it did without the setting; see *Routines* below |
@@ -156,7 +159,7 @@ it tells its operator once. Outside a session (`CLAUDECODE` unset) nothing is ch
 | --- | --- | --- |
 | *(none)* | home: bot name, bin path, last cycle outcome and age, lock state, next wake, counts of failed inputs and open outages, one `memory` line (as `memory status` prints it, or `off`), and with `sleep` set the sleep state (`awake`, going down, `asleep since HH:MMZ, next look HH:MMZ, wake by HH:MMZ`, or woken and waiting); three help lines | 0 |
 | `check` | runs every script in `heartbeat.d/` and the core's own `routines` input (one item per due routine occurrence; see *Routines*), aggregates, records seen keys, logs, commits; prints the digest or one line; on 20 each entry of the `failed` field says whether to tell the operator yet ([A failed input](#a-failed-input)) | 0 nothing new · 10 new · 20 degraded · 2 cannot run |
-| `cycle begin [--full] [--skip-hook <name>]…` | refuses (exit 2, naming `log migrate`) a checkout still set up for the old log files, writing nothing; refuses (exit 2, naming the installed ones) a `--skip-hook` that names no script in `cycle.d/begin/`; refuses while another writer holds the checkout; takes the lock; with `repo_sync: pull` or `sync` on a full cycle fast-forwards a clean checkout that is behind, and makes one that cannot an item; with `sync` also pushes the checkout's own commits (*The checkout and its remote*); records a `stopped` outage if overdue; runs `cycle.d/begin/` but the scripts named by `--skip-hook` ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); runs `check`, or a fast check when a wake file woke it ([A fast cycle](#a-fast-cycle)); on 0 pushes what the check committed on the program branch (with `sync`, as below), releases and prints the closing line, which with `sync` says `records pushed` or `records not pushed: <why>` when there was anything of the checkout's own to push. With `loop.schedule: "monitor"`, on 0 and on 30 it also prints a `wake` field: the schedule monitor's state and the one `Monitor` call to make now | as `check`; 30 wait |
+| `cycle begin [--full] [--skip-hook <name>]…` | refuses (exit 2, naming `log migrate`) a checkout still set up for the old log files, writing nothing; refuses (exit 2, naming the installed ones) a `--skip-hook` that names no script in `cycle.d/begin/`; refuses while another writer holds the checkout; takes the lock; with `repo_sync: pull` or `sync` on a full cycle (and a fast one, with `repo_sync_fast`) fast-forwards a clean checkout that is behind, and makes one that cannot an item; with `sync` also pushes the checkout's own commits (*The checkout and its remote*); records a `stopped` outage if overdue; runs `cycle.d/begin/` but the scripts named by `--skip-hook` ([Hook times and skipping a hook](#hook-times-and-skipping-a-hook)); runs `check`, or a fast check when a wake file woke it ([A fast cycle](#a-fast-cycle)); on 0 pushes what the check committed on the program branch (with `sync`, as below), releases and prints the closing line, which with `sync` says `records pushed` or `records not pushed: <why>` when there was anything of the checkout's own to push. With `loop.schedule: "monitor"`, on 0 and on 30 it also prints a `wake` field: the schedule monitor's state and the one `Monitor` call to make now | as `check`; 30 wait |
 | `cycle end --records N [--degraded] [--summary TEXT]` | runs `cycle.d/end/`; pins the watermark to this cycle's check time; writes `finished` with what the cycle staged as one log commit; pushes it; puts back the paths gitsheets left stale in the index (*The checkout and its remote*), whatever `repo_sync` is; with `repo_sync: sync` and commits on the program branch that origin does not have, syncs them as `cycle begin` does and says `records pushed` or `records not pushed: <why>` on the closing line; releases; prints whatever `cycle.d/end/` scripts printed (due promises, owed fixes), then, when a wake file gained lines since this cycle's check, an `arrived` field and `next 0 arrived` with no `wake` field ([A fast cycle](#a-fast-cycle)), else `next <s> <reason>`; a `memory` line when the memory review is due and a `routines` field with one line per other due routine (neither alongside a `sleep` field); a `worktrees` line when a stray worktree is stale, a leased one's branch has merged or is gone, or a process is left running, looked for at the first `cycle end` of each day (*Worktrees*); with `loop.schedule: "monitor"`, then a `wake` field with the schedule monitor's state and the one `Monitor` call to make now, and no self-paced guidance | 0 · 1 refused (nothing written; the lock released) or could not commit (the lock kept) |
 | `check --peek` | runs every script in `heartbeat.d/` and the `routines` input, and prints the count of new items per input; records nothing, logs nothing, commits nothing, and leaves the watermark and the seen keys alone, so the cycle that follows sees the same items. Each script also gets `OPSBOT_PEEK=1`: an adapter that keeps state of its own (a baseline it updates) must leave that state alone when it is set, or the check that follows misses what the peek saw | 0 nothing new · 10 new · 20 degraded · 2 cannot run |
 | `sleep tick [--dry-run]` | the sleep timer's one command, a no-op unless `.git/opsbot-sleep` exists and `sleep` is set. Going down: once the session is idle by the nudge's test (the runtime's `idle` or `done`, or `working` with the session log showing the turn ended), types `/compact` through the adapter when `sleep.compact` is set, and marks the sleep begun. Every text it types is recorded in the sleep file's `typed`. Asleep: wakes the session, typing `<loop.prompt> (woken: <reason>)` through the adapter, when the operator wrote to the session since the decision (a typed prompt, never a slash command or the timer's own keystrokes; see *Sleep*), when a wake file has a line past the count its check started from, when the recorded due time has passed, when `max_minutes` since the decision is up, or when `check --peek` exits 10 or 20 (tested in that order, the peek last and only once the sleep has begun); otherwise records its look and does nothing. Any of these while going down is a wake, not a compaction. A busy session is woken at a later tick; one that cannot be reached, or sits at a dialog, is recorded as woken unsent and tried again. A wake not followed by a `cycle begin` within `watchdog_minutes` is told to the operator once through `escalate.d/` and recorded as a `stopped` outage from the wake. `--dry-run` types and writes nothing | 0 · 1 could not reach the runtime, or could not tell the operator |
@@ -1422,9 +1425,11 @@ Otherwise it runs the full check, as before. A fast check:
 - records seen keys and logs its line like any check, marked `fast: true` with the inputs it
   ran; a failed input makes the cycle degraded and the next check full;
 - runs `cycle.d/begin/` scripts only if they declare themselves quick (a file name ending
-  `.fast`), so a repository sync does not run on every message;
+  `.fast`), and does not run the repository sync, so neither costs every message a fetch. With
+  `repo_sync_fast: true` the sync does run, first (*The checkout and its remote*);
 - prints the digest with one more field, `fast: <inputs>; full check due <HH:MMZ>` (the inputs
-  comma-separated).
+  comma-separated), ending `; repo sync ran` when `repo_sync_fast` ran it, or `; repo sync
+  failed` when its fetch failed.
 
 `cycle begin --full` forces a full check. The watchdog, the outage record and `next-delay`
 count a fast cycle as a cycle. A quiet deadline (`cycle due`) is never fast.
@@ -1523,6 +1528,15 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   that committed memory files on a full cycle, and on a fast cycle whenever the checkout has
   commits its remote-tracking branch does not. `cycle end` does nothing when the checkout has
   no commit its remote-tracking branch lacks (no fetch for nothing).
+- **On fast cycles (`repo_sync_fast: true`).** A repository can have a second writer: an app with
+  its own clone that commits records to the same remote. A message from that app is what starts a
+  fast cycle, so the cycle most likely to follow its commit would be the one that does not pull
+  it, and the bot would read a stale record or commit over one. With the setting on, a fast
+  `cycle begin` runs what a full one runs for the same `repo_sync` (`pull`, `sync` or `push`), at
+  the same point: after the lock, before the begin scripts and the check. When the sync moved
+  the checkout, whether the cycle is fast is decided again from the settings and scripts it
+  brought, so a change to an input is never checked by half. Off by default: it costs each fast
+  cycle one fetch.
 - **What.** It fetches the checked-out branch from `origin`, then:
   - only origin moved: it fast-forwards, as `pull` does (a tree with uncommitted changes to
     tracked files is an item instead);
@@ -1591,6 +1605,31 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   so the two cannot disagree. Why: the direct-commit path must keep the same rule as the merge
   command, in code; the sync cannot tell a kit release from a hand edit without reading
   GitHub, so a kit update goes by pull request, where the merge command can.
+- **Another writer's paths (`repo_sync_theirs_paths`).** Prefixes inside the allowlist where
+  another writer has the last word. When rebasing one of the bot's commits conflicts and every
+  file in conflict is under one of them, the sync does not abort:
+  - each file in conflict is left as it stands on origin's side, and that commit's change to it
+    is dropped. A file origin deleted stays deleted; a file origin changed and the bot deleted
+    stays, with origin's content. When the bot's commit had moved the file, the move is dropped
+    with it: origin's file stays where origin has it, and no second copy is left at the new path
+    (both paths must be under the prefixes, else the sync aborts);
+  - the rest of the commit still applies, and a commit with nothing left is skipped;
+  - the rebase goes on, and the push follows as usual.
+
+  The unit is one commit's change to one file. An earlier commit of the bot's that merged
+  cleanly into the same file is kept, and only what was dropped is reported. Each sync that
+  dropped something is one `repo-sync` item, keyed `repo-sync:dropped:<the bot's head before
+  the rebase>`, listing each file with the short sha and subject of the commit whose change to it
+  was dropped, and telling the bot to make the change again on top of the current file if it
+  still applies. The item is written to `.git/opsbot-sync-dropped.json` before the push and
+  removed once a check has reported it, because a sync at `cycle end`, or after a quiet check,
+  has no check after it: the next `cycle begin`, fast or full, reports it. The closing line adds
+  `dropped <n> change(s) for origin's` to `records pushed` meanwhile.
+
+  A file in conflict outside the prefixes aborts the whole rebase as before, and nothing is
+  dropped. With the setting on, a new file is never moved because origin emptied the directory it
+  is in (git's directory-rename guess, which stops the rebase): records that another writer moves
+  from one folder to another would otherwise stop every new record of the bot's.
 - **A refusal changes nothing.** A commit outside the allowlist, a dirty tree, a merge commit,
   or a rebase that could not apply leaves the branch, the index and the working tree as they
   were, and is one heartbeat item for a person naming both commits and why, keyed
@@ -1611,7 +1650,8 @@ them. Each bot moving to the log branch had to write the same hook to push them.
   the index after gitsheets' writes is retired when it takes `repo_sync`; the skill says how
   ([SKILL.md § Settings](../../skills/opsbot-core/SKILL.md#settings-opsbotjson)).
 
-`pull` and `never` are unchanged.
+`pull` and `never` are unchanged, and with neither `repo_sync_fast` nor `repo_sync_theirs_paths`
+set, so is `sync`.
 
 ## Auto memory
 
