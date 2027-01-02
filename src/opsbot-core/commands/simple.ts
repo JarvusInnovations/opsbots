@@ -15,10 +15,11 @@ import { autoMemoryDirectoryProblem } from "../memory.js";
 import { DEFAULT_LOG_BRANCH, MIN_GITSHEETS, gitsheetsVersion, versionAtLeast } from "../log.js";
 import { logAppend, logRead, logSeen, logState, logUsageHelp, logWriter } from "./logbranch.js";
 import { logMigrate } from "./migrate.js";
-import { SETTINGS_FILE, buildLoopPrompt, loadSettings, parseSettingsText, pathPrependEntries, withDefaults } from "../settings.js";
+import { SETTINGS_FILE, buildLoopPrompt, loadSettings, parseSettingsText, pathPrependEntries, theirsPathProblems, withDefaults } from "../settings.js";
 import { routineProblems } from "./routines.js";
 import { queryRecall, recallSheetProblems } from "../record.js";
 import { judgeLock, pidAlive, readCycleLog, readLock, releaseLock, type LogLine } from "../state.js";
+import { syncPaths } from "../sync.js";
 import { hostWorktreesProblems } from "../treehouse.js";
 import { RECALL, RECALL_INSTALL } from "./start.js";
 import { prependWarnings, resolveOn } from "../unitpath.js";
@@ -218,6 +219,11 @@ export function settingsCommand(args: string[]): Record<string, unknown> {
     const host = raw.host as Record<string, unknown> | undefined;
     const known = new Set(hostWorktreesProblems(host));
     for (const p of hostWorktreesProblems(host, root)) if (!known.has(p)) problems.push(p);
+  }
+  // another writer's paths stay inside the allowlist; unset, that is derived from the sheets at HEAD
+  if (raw && problems.length === 0 && raw.repo_sync_paths === undefined) {
+    const s = withDefaults(raw, root);
+    if (s.repo_sync_theirs_paths.length) problems.push(...theirsPathProblems(s.repo_sync_theirs_paths, syncPaths(root, s)));
   }
   // one value, one place: Claude Code's own autocompact setting must agree
   const claude = join(root, ".claude", "settings.json");

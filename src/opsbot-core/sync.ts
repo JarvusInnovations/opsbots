@@ -11,9 +11,10 @@
  * push. Both moved: the checkout's own commits are rebased onto origin and pushed, never forced,
  * only when the tracked tree is clean and every one of them changes only paths under
  * `repo_sync_paths`; anything else leaves the checkout as it was and is one item, said once per
- * remote head.
+ * remote head. Under `repo_sync_theirs_paths` another writer has the last word: a conflict there
+ * keeps origin's file, drops the bot's change to it, and is one item (Another writer's paths).
  */
-import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, gitPath, GUARDED_PATHS, guardedCommit, guardedReason, nowIso, pushCommits, run } from "./repo.js";
 import { sheetConfig } from "./record.js";
@@ -21,14 +22,24 @@ import type { Settings } from "./settings.js";
 
 const FETCH_TIMEOUT_MS = 60_000;
 
+export interface SyncItem {
+  key: string;
+  at: string;
+  conv: string;
+  kind: string;
+  from: string;
+  text: string;
+}
+
 export interface SyncResult {
   /** `sync` only: null when there was nothing of the checkout's own to push; else whether it was
-   * pushed, and why not. */
-  push?: { ok: true } | { ok: false; why: string } | null;
+   * pushed, and why not. `dropped`: how many changes the rebase dropped for origin's;
+   * `nothing`: they were all there was, so nothing was left to push. */
+  push?: { ok: true; dropped?: number; nothing?: true } | { ok: false; why: string; dropped?: number } | null;
   /** HEAD moved: the program changed under the loop. */
   moved: boolean;
   /** The item to report when the checkout cannot fast-forward. */
-  item: { key: string; at: string; conv: string; kind: string; from: string; text: string } | null;
+  item: SyncItem | null;
   /** Why nothing was compared (no remote, the fetch failed); said on the cycle's line. */
   why: string | null;
 }
@@ -321,19 +332,128 @@ function rebaseInProgress(root: string): boolean {
   return existsSync(gitPath(root, "rebase-merge")) || existsSync(gitPath(root, "rebase-apply"));
 }
 
-/** Rebase the checkout onto `theirs`; on any failure abort and say why. Null when it applied. */
-function rebaseOnto(root: string, theirs: string, head: string): string | null {
+/** One commit's change to one file that the rebase dropped, origin's file kept. */
+interface Dropped {
+  file: string;
+  commit: string;
+  subject: string;
+}
+
+/**
+ * A rebase stopped on a conflict: when every file in it is under `prefixes` (where another writer
+ * has the last word), leave each as origin's side has it, commit what is left of the bot's commit
+ * (or skip it when nothing is), and return what was dropped. Null when it is not ours to settle;
+ * the caller then aborts.
+ *
+ * During a rebase the names are inverted: HEAD (index stage 2, "ours") is origin plus the bot's
+ * commits already replayed, and stage 3 ("theirs") is the bot's commit. So a file is set to what
+ * HEAD holds, and removed when HEAD has none.
+ */
+function settleForOrigin(root: string, prefixes: string[], env: NodeJS.ProcessEnv): Dropped[] | null {
+  const stages = new Map<string, Set<string>>();
+  for (const e of git(root, ["ls-files", "-u", "-z"]).stdout.split("\0").filter(Boolean)) {
+    const [meta, path] = [e.slice(0, e.indexOf("\t")), e.slice(e.indexOf("\t") + 1)];
+    stages.set(path, (stages.get(path) ?? new Set()).add(meta.split(" ")[2]!));
+  }
+  const c = git(root, ["rev-parse", "--verify", "-q", "REBASE_HEAD"]).stdout.trim();
+  if (stages.size === 0 || !c) return null;
+  // a file the bot's commit moved is two paths: dropping the change puts both back, or origin's
+  // file would be lost (or left beside a copy of itself at the new path)
+  const moves: Array<[string, string]> = [];
+  const mv = git(root, ["diff-tree", "-r", "-M", "--no-commit-id", "--name-status", "--diff-filter=R", "-z", c]).stdout.split("\0");
+  for (let i = 0; i + 2 < mv.length; i += 3) if (stages.has(mv[i + 1]!) || stages.has(mv[i + 2]!)) moves.push([mv[i + 1]!, mv[i + 2]!]);
+  const paths = new Set([...stages.keys(), ...moves.flat()]);
+  if (![...paths].every((p) => under(p, prefixes))) return null;
+
+  const movedTo = new Set(moves.map(([, to]) => to));
+  for (const p of paths) {
+    const at = git(root, ["ls-tree", "-z", "HEAD", "--", lit(p)]).stdout.split("\0")[0]!;
+    if (at) {
+      if (at.split(" ")[1] !== "blob" || git(root, ["checkout", "-q", "HEAD", "--", lit(p)]).code !== 0) return null;
+    } else {
+      // origin's side is in the conflict under a name HEAD does not have (a file against a
+      // directory): not a case to guess at
+      if (stages.get(p)?.has("2") && !movedTo.has(p)) return null;
+      if (git(root, ["rm", "-q", "-f", "--ignore-unmatch", "--", lit(p)]).code !== 0) return null;
+    }
+  }
+  if (git(root, ["ls-files", "-u"]).stdout.trim() || dirtyLines(root).some((l) => l[1] !== " ")) return null;
+
+  const subject = git(root, ["log", "-1", "--format=%s", c]).stdout.trim().slice(0, 80);
+  const files = moves.map(([from, to]) => `${from} (moved to ${to})`);
+  // only stage 2: where origin moved the file to, which the bot's commit never touched
+  for (const [p, st] of stages) if (!moves.some((m) => m.includes(p)) && !(st.size === 1 && st.has("2"))) files.push(p);
+  if (git(root, ["diff", "--cached", "--quiet", "HEAD"]).code !== 0) {
+    // the message and the author as they were; no hook, as for every other commit a rebase replays
+    if (run("git", ["-C", root, "commit", "-q", "--no-verify", "-C", c], { env, timeoutMs: FETCH_TIMEOUT_MS }).code !== 0) return null;
+  }
+  return files.map((file) => ({ file, commit: c, subject }));
+}
+
+/**
+ * Rebase the checkout onto `theirs`; on any failure abort and say why. A conflict wholly under
+ * `origins` is settled for origin and the rebase goes on; what that dropped is returned.
+ */
+function rebaseOnto(root: string, theirs: string, head: string, origins: string[]): { why: string } | { why: null; dropped: Dropped[] } {
   const env = { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" };
-  const r = run("git", ["-C", root, "rebase", "-q", "--no-autostash", "--no-autosquash", theirs], { env, timeoutMs: FETCH_TIMEOUT_MS });
-  if (r.code === 0 && !rebaseInProgress(root)) return null;
+  // another writer that empties a directory has not moved the bot's new files out of it
+  const cfg = origins.length ? ["-c", "merge.directoryRenames=false"] : [];
+  const rebase = (args: string[]) => run("git", ["-C", root, ...cfg, "rebase", ...args], { env, timeoutMs: FETCH_TIMEOUT_MS });
+  const dropped: Dropped[] = [];
+  let r = rebase(["-q", "--no-autostash", "--no-autosquash", theirs]);
+  if (origins.length) {
+    // each stop is one commit, so there are never more of them than commits
+    let left = Number.parseInt(git(root, ["rev-list", "--count", `${theirs}..${head}`]).stdout.trim(), 10) || 0;
+    while (r.code !== 0 && rebaseInProgress(root) && left-- > 0) {
+      const d = settleForOrigin(root, origins, env);
+      if (!d) break;
+      dropped.push(...d);
+      r = rebase(["--continue"]);
+    }
+  }
+  if (r.code === 0 && !rebaseInProgress(root)) return { why: null, dropped };
   const conflicted = git(root, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
   if (rebaseInProgress(root)) run("git", ["-C", root, "rebase", "--abort"], { env });
   // the abort puts HEAD back; make sure, so nothing is ever left half-rebased
   if (git(root, ["rev-parse", "HEAD"]).stdout.trim() !== head) git(root, ["reset", "-q", "--keep", head]);
   const first = (r.stderr.split("\n").find((l) => l.trim()) ?? r.stdout.split("\n").find((l) => l.trim()) ?? `exit ${r.code}`).trim();
-  return conflicted.length
-    ? `the rebase onto origin stopped on a conflict in ${conflicted.slice(0, 3).join(", ")}${conflicted.length > 3 ? ", …" : ""} and was aborted`
-    : `the rebase onto origin failed and was aborted: ${first.slice(0, 160)}`;
+  return {
+    why: conflicted.length
+      ? `the rebase onto origin stopped on a conflict in ${conflicted.slice(0, 3).join(", ")}${conflicted.length > 3 ? ", …" : ""} and was aborted`
+      : `the rebase onto origin failed and was aborted: ${first.slice(0, 160)}`,
+  };
+}
+
+// The items for dropped changes wait in the git dir until a check has reported them: a sync at
+// `cycle end`, or after a quiet check, has no check after it.
+const DROPPED = "opsbot-sync-dropped.json";
+
+export function droppedItems(root: string): SyncItem[] {
+  try {
+    const v = JSON.parse(readFileSync(gitPath(root, DROPPED), "utf8"));
+    return Array.isArray(v) ? (v as SyncItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The check has recorded every waiting item's key: none is waiting any more. */
+export function clearDropped(root: string): void {
+  rmSync(gitPath(root, DROPPED), { force: true });
+}
+
+function keepDropped(root: string, head: string, branch: string, dropped: Dropped[]): void {
+  const list = dropped.map((d) => `${d.file} (commit ${short(d.commit)}, ${d.subject})`).join("; ");
+  const n = dropped.length;
+  const item: SyncItem = {
+    key: `repo-sync:dropped:${head}`,
+    at: nowIso(),
+    conv: "repo",
+    kind: "repo-sync",
+    from: "opsbot-core",
+    text: `Rebasing the checkout's own commits onto origin/${branch} dropped ${n} change${n === 1 ? "" : "s"} of yours, because another writer changed the same file first and has the last word there (repo_sync_theirs_paths): ${list}. Each file is as origin has it; the rest of your commits were kept. Read each file as it is now and, if your change still applies, make it again on top; \`git show <commit>\` still shows what it was.`,
+  };
+  writeFileSync(gitPath(root, DROPPED), `${JSON.stringify([...droppedItems(root), item])}\n`);
 }
 
 /** The commits the checkout has that its remote-tracking branch does not, without a fetch. */
@@ -350,9 +470,10 @@ export function unpushedCount(root: string): number {
  * `repo_sync: sync`: fetch; fast-forward when only origin moved (as `pull`); push when only the
  * checkout is ahead; when both moved, rebase the checkout's own commits onto origin and push, only
  * when the tracked tree is clean and every one of them changes only paths under `prefixes`. A
- * refusal changes nothing and is one item keyed by origin's head.
+ * refusal changes nothing and is one item keyed by origin's head. A conflict wholly under `origins`
+ * keeps origin's files instead; what that dropped waits for the next check (`droppedItems`).
  */
-export function repoSyncPush(root: string, prefixes: string[]): SyncResult {
+export function repoSyncPush(root: string, prefixes: string[], origins: string[] = []): SyncResult {
   const none: SyncResult = { moved: false, item: null, why: null, push: null };
   const b = git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
   if (b.code !== 0) return none;
@@ -413,10 +534,15 @@ export function repoSyncPush(root: string, prefixes: string[]): SyncResult {
   const dirty = dirtyLines(root);
   const refused = dirty.length ? dirtyReason(dirty) : outsideReason(root, theirs, head, prefixes);
   if (refused) return { ...none, item: item(refused), push: { ok: false, why: refused } };
-  const rb = rebaseOnto(root, theirs, head);
-  if (rb) return { ...none, item: item(rb), push: { ok: false, why: rb } };
+  const rb = rebaseOnto(root, theirs, head, origins);
+  if (rb.why !== null) return { ...none, item: item(rb.why), push: { ok: false, why: rb.why } };
+  const n = rb.dropped.length;
+  // before the push: whatever happens next, the bot hears of it
+  if (n) keepDropped(root, head, branch, rb.dropped);
+  const gone = n ? { dropped: n } : {};
+  if (n && git(root, ["rev-parse", "HEAD"]).stdout.trim() === theirs) return { ...none, moved: true, push: { ok: true, nothing: true, ...gone } };
   const p = pushCommits(root);
-  return { ...none, moved: true, push: p ? { ok: false, why: p } : { ok: true } };
+  return { ...none, moved: true, push: p ? { ok: false, why: p, ...gone } : { ok: true, ...gone } };
 }
 
 /**
@@ -463,5 +589,12 @@ export function repoPushOnly(root: string): SyncResult {
 /** The closing line's note on the checkout's own commits: empty when there was nothing to push. */
 export function pushNote(push: SyncResult["push"]): string {
   if (!push) return "";
-  return push.ok ? " · records pushed" : ` · records not pushed: ${push.why}`;
+  const dropped = push.dropped ? ` · dropped ${push.dropped} change${push.dropped === 1 ? "" : "s"} for origin's` : "";
+  return `${push.ok ? (push.nothing ? "" : " · records pushed") : ` · records not pushed: ${push.why}`}${dropped}`;
+}
+
+/** The repository sync as `repo_sync` sets it (never `never`). */
+export function syncRepo(root: string, s: Settings): SyncResult {
+  if (s.repo_sync === "sync") return repoSyncPush(root, syncPaths(root, s), s.repo_sync_theirs_paths);
+  return s.repo_sync === "push" ? repoPushOnly(root) : repoSync(root);
 }

@@ -42,7 +42,7 @@ import {
 } from "../state.js";
 import { runCheck, type CoreInput } from "./check.js";
 import { changedMemoryFiles, memoryDueLine } from "../memory.js";
-import { pushNote, repoSync, repoSyncPush, repoPushOnly, resetStaleSheetPaths, syncPaths, unpushedCount, type SyncResult } from "../sync.js";
+import { clearDropped, droppedItems, pushNote, resetStaleSheetPaths, syncRepo, unpushedCount, type SyncItem, type SyncResult } from "../sync.js";
 import { loadRoutines, routineDueLines } from "../routines.js";
 import { worktreesDailyLine } from "../worktrees.js";
 import { sessionPointer } from "./coldstart.js";
@@ -217,7 +217,7 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
   // line that lands after this moment is past the record and reported at `cycle end`.
   const files = wakeFiles(settings);
   const counts = wakeCounts(files);
-  const decision = decideFast({
+  const decide = () => decideFast({
     s: settings,
     forceFull,
     lines: readCycleLog(root),
@@ -227,18 +227,21 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
     watermark: readWatermark(root),
     now: nowMs(),
   });
+  let decision = decide();
 
   // the checkout follows its remote (repo_sync: pull): a full cycle fast-forwards it when it is
   // clean and behind, and one that cannot is an item, said once per remote head. A fast cycle
-  // leaves it for the next full one.
+  // leaves it for the next full one, unless `repo_sync_fast` says it runs there too.
   const core: CoreInput[] = [];
+  const syncItems: SyncItem[] = [];
   let unsynced: string | null = null;
   // `sync`: what happened to the checkout's own commits; the closing line says it
   let records: SyncResult["push"] = null;
-  if (settings.repo_sync !== "never" && !decision.fast) {
-    const sync = settings.repo_sync === "sync" ? repoSyncPush(root, syncPaths(root, settings)) : settings.repo_sync === "push" ? repoPushOnly(root) : repoSync(root);
+  const synced = settings.repo_sync !== "never" && (!decision.fast || settings.repo_sync_fast);
+  if (synced) {
+    const sync = syncRepo(root, settings);
     records = sync.push ?? null;
-    if (sync.item) core.push({ input: "repo-sync", items: [sync.item] });
+    if (sync.item) syncItems.push(sync.item);
     unsynced = sync.why;
     if (sync.moved) {
       // the program changed under the loop: its settings are read again
@@ -250,8 +253,14 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
         releaseLock(root);
         throw e;
       }
+      // and so are the inputs a fast cycle would run, which the new program may have changed
+      if (decision.fast) decision = decide();
     }
   }
+  // what a sync dropped for another writer's version, here or since the last check
+  const droppedNow = droppedItems(root);
+  syncItems.push(...droppedNow);
+  if (syncItems.length) core.push({ input: "repo-sync", items: syncItems.map((it) => ({ ...it })) });
 
   // housekeeping that must run first; on a fast cycle only what declares itself quick (`.fast`)
   // each is timed, for the cycle's record and the slow-script item; a skipped one is not run
@@ -326,8 +335,9 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
     if (prev === undefined) delete process.env.OPSBOT_COMMIT_TRAILERS;
     else process.env.OPSBOT_COMMIT_TRAILERS = prev;
   }
+  if (droppedNow.length) clearDropped(root);
 
-  const fastLine = decision.fast ? `${decision.inputs.join(", ")}; full check due ${hhmm(decision.fullDue)}` : null;
+  const fastLine = decision.fast ? `${decision.inputs.join(", ")}; full check due ${hhmm(decision.fullDue)}${synced ? `; repo sync ${unsynced ? "failed" : "ran"}` : ""}` : null;
   const branch = logBranch(root);
   if (r.code === 0) {
     let sleep = sleepDecision(root, settings, text, "cycle begin");
@@ -338,10 +348,8 @@ function cycleBegin(forceFull: boolean, skip: string[] = []): Record<string, unk
     if (pushed.refused) return refusedPush(root, settings, r.line, pushed);
     // a quiet cycle has no `cycle end`: what the check committed (memory) is pushed here
     let prog: string | null = null;
-    if (settings.repo_sync === "sync") {
-      if (r.program || (decision.fast && unpushedCount(root) > 0)) records = repoSyncPush(root, syncPaths(root, settings)).push ?? records;
-    } else if (settings.repo_sync === "push") {
-      if (r.program || (decision.fast && unpushedCount(root) > 0)) records = repoPushOnly(root).push ?? records;
+    if (settings.repo_sync === "sync" || settings.repo_sync === "push") {
+      if (r.program || (decision.fast && !synced && unpushedCount(root) > 0)) records = syncRepo(root, settings).push ?? records;
     } else prog = r.program ? pushCommits(root) : null;
     const why = [pushed.why, prog].filter(Boolean).join("; ") || null;
     releaseLock(root);
@@ -495,9 +503,9 @@ function cycleEndBranch(
   let own: SyncResult["push"] = null;
   let prog: string | null = null;
   if (settings.repo_sync === "sync") {
-    if (unpushedCount(root) > 0) own = repoSyncPush(root, syncPaths(root, settings)).push ?? null;
+    if (unpushedCount(root) > 0) own = syncRepo(root, settings).push ?? null;
   } else if (settings.repo_sync === "push") {
-    own = repoPushOnly(root).push ?? null;
+    own = syncRepo(root, settings).push ?? null;
   } else prog = files.length && !progWhy ? pushCommits(root) : null;
   const pushed = pushLog(root, branch, nowMs());
   releaseLock(root);

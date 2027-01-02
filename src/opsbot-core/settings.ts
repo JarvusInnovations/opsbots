@@ -162,6 +162,10 @@ export interface Settings {
   /** `repo_sync_paths` as written, cleaned; null when unset (the default is derived where it is
    * used, `syncPaths` in sync.ts, since it reads the sheet configs at HEAD). */
   repo_sync_paths: string[] | null;
+  /** A fast cycle runs the repository sync too (default false: it leaves it to the next full one). */
+  repo_sync_fast: boolean;
+  /** `repo_sync: sync` only: prefixes inside the allowlist where origin's file wins a conflict. */
+  repo_sync_theirs_paths: string[];
   /** Files a stream's monitor appends one line per event to; the session arms a bounded
    * Monitor on each between cycles (the live wake), and the listener's nudge is the backstop.
    * `files` are the paths as written; `entries` pair each with the heartbeat.d inputs that read
@@ -340,6 +344,8 @@ export function validateSettings(raw: unknown): string[] {
     "streams",
     "repo_sync",
     "repo_sync_paths",
+    "repo_sync_fast",
+    "repo_sync_theirs_paths",
     "wake",
     "host",
     ...OLD_TOP_KEYS,
@@ -371,6 +377,19 @@ export function validateSettings(raw: unknown): string[] {
   if (raw.repo_sync_paths !== undefined) {
     if (!Array.isArray(raw.repo_sync_paths)) problems.push("repo_sync_paths must be a list of repo-relative path prefixes");
     else raw.repo_sync_paths.forEach((p, i) => problems.push(...syncPathProblems(p, `repo_sync_paths[${i}]`)));
+  }
+  if (raw.repo_sync_fast !== undefined) {
+    if (typeof raw.repo_sync_fast !== "boolean") problems.push("repo_sync_fast must be true or false");
+    else if (raw.repo_sync_fast && raw.repo_sync === "never") problems.push("repo_sync_fast has nothing to run with repo_sync: never; remove it, or set repo_sync to pull, sync or push");
+  }
+  if (raw.repo_sync_theirs_paths !== undefined) {
+    if (raw.repo_sync !== "sync") problems.push("repo_sync_theirs_paths needs repo_sync: sync, the only mode that rebases");
+    if (!Array.isArray(raw.repo_sync_theirs_paths)) problems.push("repo_sync_theirs_paths must be a list of repo-relative path prefixes");
+    else {
+      raw.repo_sync_theirs_paths.forEach((p, i) => problems.push(...syncPathProblems(p, `repo_sync_theirs_paths[${i}]`)));
+      // unset, the allowlist is derived from the sheets at HEAD: `settings validate` checks that one
+      if (Array.isArray(raw.repo_sync_paths)) problems.push(...theirsPathProblems(raw.repo_sync_theirs_paths, raw.repo_sync_paths));
+    }
   }
 
   const loop = obj(raw, "loop", "", false);
@@ -636,6 +655,16 @@ function syncPathProblems(v: unknown, key: string): string[] {
   return [];
 }
 
+/** Each `repo_sync_theirs_paths` entry that is not under one of the allowlist's prefixes. */
+export function theirsPathProblems(theirs: unknown[], allowed: unknown[]): string[] {
+  const list = allowed.map((a) => cleanDir(a, "")).filter((a) => a !== "");
+  return theirs.flatMap((t, i) => {
+    const p = cleanDir(t, "");
+    if (p === "" || list.some((a) => p === a || p.startsWith(`${a}/`))) return [];
+    return [`repo_sync_theirs_paths[${i}] ${JSON.stringify(t)} is not under repo_sync_paths (${list.join(", ") || "none"})`];
+  });
+}
+
 /** A settings directory value made canonical: `/`-separated, no empty or `.` segments. */
 function cleanDir(v: unknown, d: string): string {
   return typeof v === "string" ? v.split(/[\\/]+/).filter((x) => x !== "" && x !== ".").join("/") : d;
@@ -719,6 +748,8 @@ export function withDefaults(raw: Json, root?: string): Settings {
     streams,
     repo_sync: raw.repo_sync === "never" ? "never" : raw.repo_sync === "sync" ? "sync" : raw.repo_sync === "push" ? "push" : "pull",
     repo_sync_paths: Array.isArray(raw.repo_sync_paths) ? raw.repo_sync_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : null,
+    repo_sync_fast: raw.repo_sync_fast === true,
+    repo_sync_theirs_paths: Array.isArray(raw.repo_sync_theirs_paths) ? raw.repo_sync_theirs_paths.map((p) => cleanDir(p, "")).filter((p) => p !== "") : [],
     wake: { files: wakeList.map((e) => e.file), entries: wakeList },
     check: {
       full_minutes: isObj(raw.check) && typeof raw.check.full_minutes === "number" ? raw.check.full_minutes : DEFAULT_CHECK.full_minutes,
