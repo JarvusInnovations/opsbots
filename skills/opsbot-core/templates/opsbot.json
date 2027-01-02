@@ -1,5 +1,5 @@
 {
-  "//": "The bot's settings: the only place any loop value is set. Copy to the repo root as opsbot.json, fill in, commit, then run `scripts/opsbot-core settings validate`. A \"//\" key is a comment and is allowed at any level. Values below are examples.",
+  "//": "The bot's settings: the only place any loop value is set. Copy to the repo root as opsbot.json, fill in, commit, then run `scripts/opsbot-core settings validate`. A \"//\" key is a comment and is allowed at any level. Values below are examples. For a repository another app also commits to: repo_sync_fast true runs the sync on fast cycles too, and repo_sync_theirs_paths (only with repo_sync sync) lists path prefixes, each under repo_sync_paths, where origin's file wins a conflict, e.g. [\"records/requests\"].",
   "name": "examplebot",
   "display_name": "Example Bot",
   "mark": "🤖",
@@ -45,6 +45,7 @@
     "chat": { "lookback_minutes": 30 }
   },
   "repo_sync": "pull",
+  "repo_sync_fast": false,
   "memory": {
     "//": "Claude Code's auto memory, kept in this repo: start points the session at dir (repo-relative) and every cycle commits it. review_days: how long after the last review the next one is due. Both optional, defaults shown. Set \"memory\": false to turn auto memory off; nothing leaves it at Claude Code's default location outside the repo.",
     "dir": "memory",
