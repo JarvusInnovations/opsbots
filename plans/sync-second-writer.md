@@ -1,5 +1,7 @@
 ---
-status: in-progress
+status: done
+done: 2027-01-02
+pr: 257
 depends: [repo-sync-push, fast-wake]
 specs:
   - specs/skills/opsbot-core.md
@@ -41,12 +43,33 @@ paths*. `specs/behaviors/log-branch.md`: the line under "What this removes".
 
 ## Validation
 
-- [ ] With two clones of one bare remote: a fast cycle with `repo_sync_fast` pulls the other
+- [x] With two clones of one bare remote: a fast cycle with `repo_sync_fast` pulls the other
       clone's commit and says so; without it, it does not
-- [ ] A conflict under a theirs path keeps origin's content, pushes, and is one item naming the
+- [x] A conflict under a theirs path keeps origin's content, pushes, and is one item naming the
       file and the commit, said once; the rest of the commit applies; an emptied commit is skipped
-- [ ] Origin deleted / the bot changed, and origin changed / the bot deleted; the bot moved
-- [ ] A conflict outside, or one inside and one outside, aborts as before and drops nothing
-- [ ] A drop at `cycle end` is reported by the next `cycle begin`, also when a begin script fails
-- [ ] `settings validate` refusals
-- [ ] `bun run check`, type-check and the suite pass
+- [x] Origin deleted / the bot changed, and origin changed / the bot deleted; the bot moved
+- [x] A conflict outside, or one inside and one outside, aborts as before and drops nothing
+- [x] A drop at `cycle end` is reported by the next `cycle begin`, also when a begin script fails
+- [x] `settings validate` refusals
+- [x] `bun run check`, type-check and the suite pass
+
+## Notes
+
+Tests: `tests/sync-second-writer.test.ts`, 27 tests. The full suite, file by file: 56 files, 1351
+pass, 2 fail, 2 skipped. One failure (`tests/drift.test.ts`) happens on `develop` too when the
+suite runs inside a session `start` launched, whose `OPSBOT_IDLE_COMPACTION` the harness passes
+on; with a clean environment the file passes. The other (`tests/google-meet.test.ts`) failed once
+under load and passed on three reruns.
+
+Choices within the spec:
+- A file is set to what the rebase's `HEAD` holds, which is origin's file plus any earlier commit
+  of the bot's that merged cleanly into it. Only the conflicting commit's change is dropped, so
+  the item names everything that was lost.
+- A file the bot moved is settled as one change to two paths. Settling only the path git reports
+  would have lost origin's file or left two copies of the record.
+- The remaining change is committed with the original's message and author (`commit -C`), so a
+  message line that starts with `#` survives; `rebase --continue` alone would strip it.
+- `check --peek` does not read the waiting items: the closing line has already told the bot.
+
+Found and left alone: an untracked file in the way of a fast-forward or a rebase is refused as
+before, and the item quotes git's first line, which does not name the file.
