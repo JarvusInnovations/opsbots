@@ -303,6 +303,8 @@ so what runs is what was reviewed. `init` wrote this (your time zone is the host
 | `runtime.adapter` | no | `herdr`, the only runtime so far |
 | `runtime.agent` | yes | The name the nudge looks for in herdr. If no agent has that name, the nudge uses the one agent whose working directory is the bot's checkout |
 | `repo_sync` | no | `pull` (default): each full cycle fast-forwards a clean checkout that is behind. `sync`: also pushes the bot's own commits (its records and memory files). `push`: only pushes. `never`: leaves the checkout alone |
+| `repo_sync_fast` | no | `true`: the sync also runs on fast cycles, for a repository another app commits to (default `false`) |
+| `repo_sync_theirs_paths` | no | With `sync`: path prefixes where that other app's version wins a conflict; the bot is told which of its changes was dropped |
 
 Everything else has a working default. The full list, with comments, is the core's
 [`templates/opsbot.json`](../skills/opsbot-core/templates/opsbot.json); every key is described in

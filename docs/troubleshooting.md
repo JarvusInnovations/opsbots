@@ -62,6 +62,7 @@ $core hook status                                      # the session's hooks
 | Refused: `idleCompaction` or `autoMemoryEnabled` in `.claude/settings.json` | The kit sets both itself | Remove those keys from `.claude/settings.json`; use `memory` in `opsbot.json` |
 | `git status` shows staged changes under a sheet's folder that you did not make | `gitsheets-axi` commits records without touching the index, so the index still holds the old content | Leave them, or run `$core record refresh` to put them back now; `$core record status` counts them in its `stale` line. `cycle end` puts them back every cycle, and with `repo_sync` `pull` or `sync` so does the next full cycle. Never commit them with `git add -A` |
 | A `repo-sync` item: the checkout cannot fast-forward | Uncommitted changes, a person's unpushed commit, or a diverged branch | Commit or discard the change, or push the person's commit; the item names both commits |
+| A `repo-sync` item: rebasing dropped changes of yours | Another writer changed the same file under `repo_sync_theirs_paths`, and its version was kept | Read the file as it is now; make the change again on top if it still applies (`git show <commit>` has the old one) |
 | `records not pushed: origin/<branch> has commits this checkout does not` | `repo_sync: push` and someone pushed to the bot's branch | Pull in the bot's checkout (`git pull --ff-only`); the next cycle pushes |
 
 ## Slack
